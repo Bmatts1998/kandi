@@ -1,7 +1,7 @@
 /* Digital kandi trades — black + neon orange */
 
 .kandi-collection { margin: 18px 0 8px; }
-.kandi-col-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.kandi-col-head { display: flex; flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 12px; }
 .kandi-col-head .label { margin: 0; }
 .kandi-empty { margin: 0; }
 .kandi-col-list { display: flex; flex-direction: column; gap: 12px; }
@@ -144,7 +144,8 @@
 .kandi-bracelet.assemble .kb-s > .kandi-bead { animation: none; }
 .kandi-bracelet.assemble .kandi-charm { animation: kandi-swing 2.8s ease-in-out infinite; animation-delay: 0s; }
 
-.kandi-col-btns { display: flex; gap: 8px; flex: 0 0 auto; }
+.kandi-col-btns { display: flex; gap: 8px; width: 100%; }
+.kandi-col-btns .btn { flex: 1 1 0; min-width: 0; justify-content: center; text-align: center; }
 
 .kd-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 8px; margin: 0 -2px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .kd-scroll::-webkit-scrollbar { display: none; }

@@ -532,9 +532,9 @@ body.safety-dock-on .scroll.pf-scroll { padding-bottom: calc(96px + var(--safe-b
 .pf-sec .upcoming-row { border-radius: 14px; }
 .pf-sec .posts-toolbar { margin: 0 0 12px; }
 .pf-sec .profile-feed { margin: 0 -16px; }
-.pf-sec .kandi-col-head { align-items: center; margin-bottom: 12px; gap: 8px 12px; flex-wrap: nowrap; }
-.pf-sec .kandi-col-head > div { min-width: 0; flex: 1 1 auto; }
-.pf-sec .kandi-col-head .btn { flex: 0 0 auto; white-space: nowrap; height: 36px; padding: 0 12px; border-radius: var(--r-pill); }
+.pf-sec .kandi-col-head { flex-direction: column; align-items: stretch; margin-bottom: 12px; gap: 12px; }
+.pf-sec .kandi-col-head > div { min-width: 0; width: 100%; }
+.pf-sec .kandi-col-btns .btn { flex: 1 1 0; min-width: 0; white-space: nowrap; height: 36px; padding: 0 12px; border-radius: var(--r-pill); }
 .pf-sec .prof-crew .row { align-items: center; }
 .pf-more { width: 100%; margin-top: 10px; height: 38px; border-radius: var(--r-pill); }
 
