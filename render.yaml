@@ -1,4 +1,4 @@
-# Kandi on Render's Free web service.
+# Bassmate on Render's Free web service.
 # Data must live in Neon (or another hosted Postgres) because Free web
 # services have no persistent disk — a local SQLite file would be wiped
 # every time the service sleeps or redeploys.

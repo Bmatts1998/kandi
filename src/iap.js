@@ -2,7 +2,7 @@
 
 /**
  * Apple / Google in-app purchase hooks, behind a flag.
- * IAP_ENABLED is off for Kandi 1.0 (in App Review). Do not wire this into
+ * IAP_ENABLED is off for Bassmate 1.0 (in App Review). Do not wire this into
  * the iOS Capacitor binary or trigger a new TestFlight / App Store build.
  *
  * Product IDs (App Store subscription group "Kandi Plus"):
@@ -42,7 +42,7 @@ function installIapRoutes({ app, auth, isNativeIosClient }) {
   app.post("/api/billing/iap/verify", auth, async (req, res) => {
     if (!iapEnabled()) {
       return res.status(503).json({
-        error: "Kandi+ will be sold through the App Store when in-app purchases launch.",
+        error: "Bassmate+ will be sold through the App Store when in-app purchases launch.",
         code: "iap_coming_soon",
       });
     }

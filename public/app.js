@@ -1,4 +1,4 @@
-/* Kandi v1 client */
+/* Bassmate v1 client */
 (function () {
   window.__kandiBooted = true;
   const DAILY = 8;
@@ -961,7 +961,7 @@
     const ageRaw = String(state.drafts.editAge || "").trim();
     const age = ageRaw ? Number(ageRaw) : null;
     if (ageRaw && (!Number.isInteger(age) || age < 18 || age > 99)) {
-      return { error: "Kandi is 18+. Enter an age between 18 and 99." };
+      return { error: "Bassmate is 18+. Enter an age between 18 and 99." };
     }
     const ft = String(state.drafts.editHeightFt || "").trim();
     const inn = String(state.drafts.editHeightIn || "").trim();
@@ -1104,7 +1104,7 @@
       const r = job.result || {};
       return "Video ready ✓" + (r.trimmed ? " (first 60 seconds)" : "");
     }
-    return `Getting your video ready… ${job.pct || 0}% · keep Kandi open`;
+    return `Getting your video ready… ${job.pct || 0}% · keep Bassmate open`;
   }
   function paintVideoPrep(job) {
     document.querySelectorAll(".video-prep").forEach((node) => {
@@ -1531,7 +1531,7 @@
         <div class="pf-actions-row">
           <button type="button" class="btn sm ghost" data-act="open-composer" data-id="you">New post</button>
           <button type="button" class="btn sm ghost" data-act="trade-open">Trade kandi</button>
-          ${isNativeIos() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">Kandi Plus</button>`}
+          ${isNativeIos() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">Bassmate Plus</button>`}
         </div></div>`;
     } else if (opts.actionsHtml) {
       actions = `<div class="pf-actions"><div class="pf-actions-row">${opts.actionsHtml}</div></div>`;
@@ -1995,7 +1995,7 @@
   function friendlyNetError() {
     const e = new Error(navigator.onLine === false
       ? "You're offline. Reconnect and try again."
-      : "Kandi is taking too long to answer. The server may be waking up — try again in a few seconds.");
+      : "Bassmate is taking too long to answer. The server may be waking up — try again in a few seconds.");
     e.network = true;
     return e;
   }
@@ -2457,7 +2457,7 @@
   async function boot() {
     if (navigator.onLine === false) {
       state.view = "offline";
-      state.err = "Can't reach Kandi right now.";
+      state.err = "Can't reach Bassmate right now.";
       render();
       return;
     }
@@ -2530,7 +2530,7 @@
       clearTimeout(slow1); clearTimeout(slow2); state.bootSlow = 0;
       state.view = e && e.status === 401 ? "auth" : "offline";
       if (state.view === "auth" && isAdminPath()) { state.pendingAdmin = true; state.pendingAdminSection = adminSectionFromPath(); }
-      state.err = state.view === "offline" ? (e.message || "Can't reach Kandi right now.") : "";
+      state.err = state.view === "offline" ? (e.message || "Can't reach Bassmate right now.") : "";
       render();
       return;
     }
@@ -2678,8 +2678,8 @@
   }
   function iosTip() {
     if (!isIosSafari()) return "";
-    return `<div class="ios-tip"><strong>Add Kandi to your Home Screen</strong>
-      <p>In Safari, tap the Share button (the square with the arrow), then <b>Add to Home Screen</b>. Kandi opens like a real app, with its own icon and a black splash.</p>
+    return `<div class="ios-tip"><strong>Add Bassmate to your Home Screen</strong>
+      <p>In Safari, tap the Share button (the square with the arrow), then <b>Add to Home Screen</b>. Bassmate opens like a real app, with its own icon and a black splash.</p>
       <div class="row"><button class="btn sm primary" data-act="dismiss-ios-tip">Got it</button></div></div>`;
   }
 
@@ -2863,7 +2863,7 @@
     if (!KV || !KV.isVideoFile(file)) { toast("Choose a video from your library.", "err"); return; }
     const vids = videosOf(state.me);
     if (vids.length >= MAX_PROFILE_VIDEOS) { toast("You can add up to " + MAX_PROFILE_VIDEOS + " videos. Remove one to add another.", "warn"); return; }
-    const job = { text: "Getting your video ready… 0% · keep Kandi open" };
+    const job = { text: "Getting your video ready… 0% · keep Bassmate open" };
     state.videoUpload = job;
     state.uploadingPhoto = true;
     state.uploadError = "";
@@ -2871,7 +2871,7 @@
     const paint = () => { document.querySelectorAll(".video-up").forEach((n) => { n.innerHTML = `<span class="spin"></span>${esc(job.text)}`; }); };
     try {
       const meta = await KV.probe(file).catch(() => ({ duration: 0 }));
-      const prepared = await KV.prepare(file, { meta, maxSeconds: MAX_VIDEO_SECONDS, maxBytes: MAX_VIDEO_BYTES, onProgress: (pct) => { job.text = "Getting your video ready… " + pct + "% · keep Kandi open"; paint(); } });
+      const prepared = await KV.prepare(file, { meta, maxSeconds: MAX_VIDEO_SECONDS, maxBytes: MAX_VIDEO_BYTES, onProgress: (pct) => { job.text = "Getting your video ready… " + pct + "% · keep Bassmate open"; paint(); } });
       const fd = new FormData();
       fd.append("video", prepared.file, prepared.file.name || "clip.mp4");
       if (prepared.poster) fd.append("poster", prepared.poster, "poster.jpg");
@@ -3184,11 +3184,11 @@
   }
   function viewUpgrade() {
     if (isNativeIos()) {
-      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span class="wordmark grad" style="font-size:15px">Kandi</span></div></div>
+      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span class="wordmark grad" style="font-size:15px">Bassmate</span></div></div>
         <div class="scroll pad">${beads(8)}
         <h2 class="h2" style="text-align:center;margin:12px 0 6px">This version is free</h2>
-        <p class="sub" style="text-align:center">Discover, events, chat, crews, and the rest of Kandi are free to use. Paid plans are not sold in this version of the app.</p>
-        <button type="button" class="btn primary" style="margin-top:18px" data-act="close">Back to Kandi</button>
+        <p class="sub" style="text-align:center">Discover, events, chat, crews, and the rest of Bassmate are free to use. Paid plans are not sold in this version of the app.</p>
+        <button type="button" class="btn primary" style="margin-top:18px" data-act="close">Back to Bassmate</button>
         </div></div>`;
     }
     const me = state.me || {};
@@ -3219,7 +3219,7 @@
     } else if (founding.open !== false) {
       status = `<div class="notice" style="text-align:center;margin:12px 0">Founding membership is granted automatically to the first ${esc(String(cap))} members. ${spots}</div>`;
     } else {
-      status = `<div class="notice" style="text-align:center;margin:12px 0">Founding spots are all claimed. You can still get Kandi+ below.</div>`;
+      status = `<div class="notice" style="text-align:center;margin:12px 0">Founding spots are all claimed. You can still get Bassmate+ below.</div>`;
     }
     const planCards = offers.map((o) => {
       const on = pending === o.interval ? " on" : "";
@@ -3237,20 +3237,20 @@
       </button>` : "";
     let cta;
     if (ios) {
-      cta = `<p class="sub" style="text-align:center;margin-top:18px">Available soon in the App Store. When it launches, Kandi+ will use Apple In-App Purchase — we will never ask you to pay outside the App Store.</p>
-        <button type="button" class="btn primary" style="margin-top:14px" data-act="close">Back to Kandi</button>`;
+      cta = `<p class="sub" style="text-align:center;margin-top:18px">Available soon in the App Store. When it launches, Bassmate+ will use Apple In-App Purchase — we will never ask you to pay outside the App Store.</p>
+        <button type="button" class="btn primary" style="margin-top:14px" data-act="close">Back to Bassmate</button>`;
     } else if (canBuy) {
       const label = pending === "founding" ? "Continue to checkout at the founding rate" : "Continue to checkout";
       cta = `<button type="button" class="btn primary" style="margin-top:18px" data-act="buy">${label}</button>
         ${me.billing && me.billing.managed ? `<button type="button" class="btn ghost" style="margin-top:8px" data-act="manage-billing">Manage membership</button>` : ""}
         <p class="tiny" style="text-align:center;margin-top:10px">Secure checkout is handled by Stripe. Cancel anytime from Settings.</p>`;
     } else {
-      cta = `<button type="button" class="btn primary" style="margin-top:18px" data-act="close">Back to Kandi</button>
+      cta = `<button type="button" class="btn primary" style="margin-top:18px" data-act="close">Back to Bassmate</button>
         <p class="tiny" style="text-align:center;margin-top:10px">Plans are set. Website checkout turns on once payments are connected.</p>`;
     }
-    return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span class="wordmark grad" style="font-size:15px">Kandi Plus</span></div></div>
+    return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span class="wordmark grad" style="font-size:15px">Bassmate Plus</span></div></div>
       <div class="scroll pad upgrade-screen">${beads(8)}
-      <h2 class="h2" style="text-align:center;margin:12px 0 6px">Upgrade to Kandi Plus</h2>
+      <h2 class="h2" style="text-align:center;margin:12px 0 6px">Upgrade to Bassmate Plus</h2>
       <p class="sub" style="text-align:center">Unlimited likes, see who likes you, filters and rewinds.</p>
       ${status}
       <div class="card" style="margin-top:8px">${features.map((f) => `<div class="feat"><span>${esc(f)}</span><span class="tiny">✓</span></div>`).join("")}</div>
@@ -3493,7 +3493,7 @@
   function notifText(n) {
     if (SC && n.kind === "crew_lost") return SC.notifText(n);
     const who = n.user ? `<strong>${esc(n.user.name)}</strong>` : "<strong>Someone</strong>";
-    if (n.kind === "like") return n.user ? `${who} liked your ${n.targetType === "prompt" ? "prompt" : (/^v\d/.test(String(n.targetId || "")) ? "video" : "photo")}${n.text ? `: “${esc(n.text)}”` : ""}` : `${who} liked your profile. <span class="tiny">${!isNativeIos() && paymentsEnabled() ? "See who with Kandi+" : "Keep exploring Discover. If you like them back, it's a match."}</span>`;
+    if (n.kind === "like") return n.user ? `${who} liked your ${n.targetType === "prompt" ? "prompt" : (/^v\d/.test(String(n.targetId || "")) ? "video" : "photo")}${n.text ? `: “${esc(n.text)}”` : ""}` : `${who} liked your profile. <span class="tiny">${!isNativeIos() && paymentsEnabled() ? "See who with Bassmate+" : "Keep exploring Discover. If you like them back, it's a match."}</span>`;
     if (n.kind === "match") return `${matchKindLabel(n.matchKind) || "You matched"} with ${who}. Say hi!`;
     if (n.kind === "post_like") return `${who} liked your post`;
     if (n.kind === "comment") return `${who} commented: “${esc(n.text)}”`;
@@ -3519,7 +3519,7 @@
   }
   async function shareProfileUrl(url) {
     try {
-      if (navigator.share) { await navigator.share({ title: "Follow me on Kandi", text: "Here's my Kandi profile — tap to follow me.", url }); return; }
+      if (navigator.share) { await navigator.share({ title: "Follow me on Bassmate", text: "Here's my Bassmate profile — tap to follow me.", url }); return; }
     } catch (e) { if (e && e.name === "AbortError") return; }
     let copied = false;
     try { await navigator.clipboard.writeText(url); copied = true; } catch (_) {}
@@ -3547,7 +3547,7 @@
   async function shareLink(path, title) {
     const url = location.origin + path;
     try {
-      if (navigator.share) { await navigator.share({ title: title || "Kandi", url }); return; }
+      if (navigator.share) { await navigator.share({ title: title || "Bassmate", url }); return; }
     } catch (e) { if (e && e.name === "AbortError") return; }
     try { await navigator.clipboard.writeText(url); toast("Link copied"); }
     catch (_) { toast(url); }
@@ -3638,10 +3638,10 @@
   }
 
   function header(title, right) {
-    if (title && title !== "Kandi") {
+    if (title && title !== "Bassmate") {
       return `<div class="header page-header"><div class="left"><h1 class="page-title">${esc(title)}</h1></div><div class="right">${right || ""}</div></div>`;
     }
-    return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Kandi</span></div><div class="right">${right || ""}</div></div>`;
+    return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Bassmate</span></div><div class="right">${right || ""}</div></div>`;
   }
   function tabbar() {
     const items = [
@@ -3686,9 +3686,9 @@
     const c = state.claim || {};
     return `<div class="screen splash top-pad"><div class="inner auth-card claim-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
+      <h1 class="wordmark grad">Bassmate</h1>
       <h2 class="h2" style="margin-top:18px">Set up your profile</h2>
-      <p class="sub">${c.name ? "Welcome, " + esc(c.name) + ". " : ""}Choose a password and enter your age. Kandi is 18+ only — we didn't guess your age.</p>
+      <p class="sub">${c.name ? "Welcome, " + esc(c.name) + ". " : ""}Choose a password and enter your age. Bassmate is 18+ only — we didn't guess your age.</p>
       ${c.username ? `<p class="muted" style="margin-top:8px">Username: @${esc(c.username)}</p>` : ""}
       <input data-field="claimPass" type="password" aria-label="New password" placeholder="Password (8+ characters)" value="${esc(state.drafts.claimPass || "")}" style="margin-top:16px" autocomplete="new-password" />
       <input data-field="claimAge" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" aria-label="Your age" placeholder="Your age (18+)" value="${esc(state.drafts.claimAge || "")}" style="margin-top:8px" />
@@ -3703,15 +3703,15 @@
         <span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I confirm I am 18 or older.</span>
       </label>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
-      <button class="btn primary" data-act="claim-finish" style="margin-top:16px">Save and enter Kandi</button>
+      <button class="btn primary" data-act="claim-finish" style="margin-top:16px">Save and enter Bassmate</button>
     </div></div>`;
   }
 
   function viewShareLanding() {
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
-      ${state.pendingShare ? shareCardHtml(state.pendingShare, false) : `<p class="sub" style="margin-top:18px">${esc(state.err || "This profile link isn't working anymore.")}</p><button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Kandi</button>`}
+      <h1 class="wordmark grad">Bassmate</h1>
+      ${state.pendingShare ? shareCardHtml(state.pendingShare, false) : `<p class="sub" style="margin-top:18px">${esc(state.err || "This profile link isn't working anymore.")}</p><button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Bassmate</button>`}
       <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
     </div></div>`;
   }
@@ -3721,16 +3721,16 @@
     if (!ev) {
       return `<div class="screen splash top-pad"><div class="inner auth-card">
         ${beads(8, "lg")}
-        <h1 class="wordmark grad">Kandi</h1>
+        <h1 class="wordmark grad">Bassmate</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That show link isn't working anymore.")}</p>
-        <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Kandi</button>
+        <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Bassmate</button>
         <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
       </div></div>`;
     }
     const when = ev.date || ev.startsAt || "";
     const place = [ev.venue, ev.city].filter(Boolean).join(" · ");
     const fallback = `<div class="show-land-fallback">
-        <div class="show-land-k">Kandi</div>
+        <div class="show-land-k">Bassmate</div>
         <div class="show-land-name">${esc(ev.name || "Show")}</div>
         ${when ? `<div class="show-land-meta">${esc(when)}</div>` : ""}
         ${place ? `<div class="show-land-meta">${esc(place)}</div>` : ""}
@@ -3743,12 +3743,12 @@
       : `<div class="show-land-art">${fallback}</div>`;
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
+      <h1 class="wordmark grad">Bassmate</h1>
       ${art}
       <div class="nm" style="font-size:24px;font-weight:600;margin-top:14px">${esc(ev.name)}</div>
       ${when ? `<div class="muted" style="margin-top:6px">${esc(when)}</div>` : ""}
       ${place ? `<div class="muted">${esc(place)}</div>` : ""}
-      <p class="sub" style="margin-top:14px">Someone invited you to this show. Create an account or log in to join them on Kandi.</p>
+      <p class="sub" style="margin-top:14px">Someone invited you to this show. Create an account or log in to join them on Bassmate.</p>
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
       <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
@@ -3760,20 +3760,20 @@
     if (!inv) {
       return `<div class="screen splash top-pad"><div class="inner auth-card">
         ${beads(8, "lg")}
-        <h1 class="wordmark grad">Kandi</h1>
+        <h1 class="wordmark grad">Bassmate</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That invite code isn't valid.")}</p>
-        <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Kandi</button>
+        <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Bassmate</button>
         <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
       </div></div>`;
     }
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
-      <p class="tagline">Find your rave crew.</p>
+      <h1 class="wordmark grad">Bassmate</h1>
+      <p class="tagline">Rave friends &amp; dating.</p>
       <p class="sub tag-sub">Make friends, find a date, go to shows together.</p>
       <div class="invite-banner">
         <div class="nm">${esc(inv.name || "A friend")} invited you</div>
-        <p class="tiny" style="margin-top:6px">Create an account with their code <strong>${esc(inv.code)}</strong> to join them on Kandi.</p>
+        <p class="tiny" style="margin-top:6px">Create an account with their code <strong>${esc(inv.code)}</strong> to join them on Bassmate.</p>
       </div>
       ${trustNote()}
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
@@ -3787,9 +3787,9 @@
     const native = isNativeIos() && appleAgePlugin();
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
-      <h2 class="h2" style="margin-top:18px">Kandi is 18+</h2>
-      <p class="sub">Apple's age check shows this Apple ID is under 18, so this account can't be used on Kandi.</p>
+      <h1 class="wordmark grad">Bassmate</h1>
+      <h2 class="h2" style="margin-top:18px">Bassmate is 18+</h2>
+      <p class="sub">Apple's age check shows this Apple ID is under 18, so this account can't be used on Bassmate.</p>
       <p class="tiny" style="margin-top:8px">If that's a mistake, or once you turn 18, share your age range with Apple again. You can update it in Settings → [your name] → Personal Information → Age Range for Apps.</p>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
@@ -3803,7 +3803,7 @@
     const me = state.me || {};
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
+      <h1 class="wordmark grad">Bassmate</h1>
       <h2 class="h2" style="margin-top:18px">Check your email</h2>
       <p class="sub">We sent a confirmation link to <strong>${esc(me.email || "your email")}</strong>. Tap it to activate your account, then come back here.</p>
       <p class="tiny" style="margin-top:6px">Don't see it? Check spam or promotions. The link expires in 24 hours.</p>
@@ -4049,7 +4049,7 @@
     if (mode === "forgot") {
       return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
+      <h1 class="wordmark grad">Bassmate</h1>
       <h2 class="h2" style="margin-top:18px">Forgot your password?</h2>
       <p class="sub">Enter the email or username on your account and we'll email you a link to choose a new one.</p>
       <input id="f-forgot" data-field="forgotLogin" type="email" aria-label="Email or username" placeholder="Email or username" value="${esc(state.drafts.forgotLogin || "")}" style="margin-top:20px" autocapitalize="none" autocomplete="email" autocorrect="off" spellcheck="false" />
@@ -4061,8 +4061,8 @@
     }
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
-      <h1 class="wordmark grad">Kandi</h1>
-      <p class="tagline">Find your rave crew.</p>
+      <h1 class="wordmark grad">Bassmate</h1>
+      <p class="tagline">Rave friends &amp; dating.</p>
       <p class="sub tag-sub">Make friends, find a date, go to shows together.</p>
       <div class="demo-tag">${isNativeIos() ? "18+ only" : "18+ only · installable web app"}</div>
       ${trustNote()}
@@ -4157,10 +4157,10 @@
     }
     const can = (s === 0 && me.vibes.length) || (s === 1 && me.looking.length && (me.meetIntent || state.drafts.meetIntent)) || s === 2 || (s === 3 && me.prompts.length >= 1) || s === 4 || s === 5;
     return `<div class="screen top-pad"><div class="scroll pad">${beads(6, "sm")}
-      <div class="wordmark grad" style="font-size:12px;margin:10px 0 18px;text-align:center">Kandi</div>
+      <div class="wordmark grad" style="font-size:12px;margin:10px 0 18px;text-align:center">Bassmate</div>
       <h2 class="h2">${titles[s]}</h2>${body}</div>
       <div style="padding:10px 18px calc(16px + var(--safe-b))">
-        <button class="btn primary" data-act="onboard-next" ${can ? "" : "disabled"}>${s === 5 ? "Enter Kandi" : "Continue"}</button>
+        <button class="btn primary" data-act="onboard-next" ${can ? "" : "disabled"}>${s === 5 ? "Enter Bassmate" : "Continue"}</button>
         ${s > 0 ? `<button class="btn ghost" data-act="onboard-back" style="margin-top:8px">Back</button>` : ""}
       </div></div>`;
   }
@@ -4197,7 +4197,7 @@
       : "";
     const mode = discoverMode();
     if (!p) {
-      return header("Kandi", right) + `<div class="scroll pad">${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
+      return header("Bassmate", right) + `<div class="scroll pad">${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
           ? (allowedDiscoverModes(state.me).includes("friends") ? "No one in Dating mode right now. Try Friends, or check back when more ravers join." : "No one in Dating mode right now. Check back when more ravers join, or rewind a pass.")
           : (allowedDiscoverModes(state.me).includes("dating") ? "No one in Friends mode right now. Try Dating, or check back when more ravers join." : "No one in Friends mode right now. Check back when more ravers join, or rewind a pass."))}</p>
         ${trustNote()}
@@ -4233,9 +4233,9 @@
       ${p.favoriteFestival ? `<div class="tiny" style="margin-top:6px">Favorite show: ${esc(p.favoriteFestival)}</div>` : ""}
       ${crewBadgesHtml(p.id)}
       ${upcomingBlock(shows, { hidden: showsHidden })}
-      <div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Kandi"}</div>
+      <div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Bassmate"}</div>
       <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
-    return header("Kandi", right) + `<div class="scroll">${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
+    return header("Bassmate", right) + `<div class="scroll">${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
         <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="Like ${esc(p.name)}">♥</button>
@@ -4246,15 +4246,15 @@
     const head = header("Likes You", `<span class="pill">${state.inbound.count || 0}</span>`);
     if (state.inbound.locked) {
       const preview = state.inbound.people || [];
-      return head + `<div class="scroll pad"><p class="sub" style="margin-bottom:14px">People who liked you. ${isNativeIos() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Kandi+ when it launches." : "Unlock Kandi+ to see who they are.")}</p>
+      return head + `<div class="scroll pad"><p class="sub" style="margin-bottom:14px">People who liked you. ${isNativeIos() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Bassmate+ when it launches." : "Unlock Bassmate+ to see who they are.")}</p>
         <div class="lock-grid">${preview.map((p, i) => `<div style="position:relative;overflow:hidden;border-radius:16px;height:180px;background:#111111">
           <div class="lock-card blurred" style="height:100%"></div>
           <div style="position:absolute;inset:0;display:grid;place-items:center;font-size:28px">🔒</div></div>`).join("")}</div>
         ${isNativeIos()
           ? `<button class="btn primary" style="margin-top:18px" data-act="tab" data-id="discover">Find them in Discover</button>
         <p class="tiny" style="text-align:center;margin-top:10px">Keep liking people in Discover. If one of them liked you too, it's an instant match.</p></div>`
-          : `<button class="btn primary" style="margin-top:18px" data-act="paywall" data-reason="likesYou">${!paymentsEnabled() ? "Kandi+ coming soon" : "See who likes you"}</button>
-        <p class="tiny" style="text-align:center;margin-top:10px">${paymentsEnabled() ? "Kandi+ unlocks who likes you, unlimited likes, and filters." : "Kandi+ isn't available to purchase yet."}</p></div>`}`;
+          : `<button class="btn primary" style="margin-top:18px" data-act="paywall" data-reason="likesYou">${!paymentsEnabled() ? "Bassmate+ coming soon" : "See who likes you"}</button>
+        <p class="tiny" style="text-align:center;margin-top:10px">${paymentsEnabled() ? "Bassmate+ unlocks who likes you, unlimited likes, and filters." : "Bassmate+ isn't available to purchase yet."}</p></div>`}`;
     }
     if (!state.inbound.people.length) {
       return head + `<div class="scroll pad"><div class="empty"><p>No new likes right now. When someone likes you, they'll land here.</p></div></div>`;
@@ -4595,7 +4595,7 @@
 
   function viewHome() {
     const following = state.feedTab !== "popular";
-    let html = header("Kandi", `<button class="icon-btn" data-act="open-composer" title="New post" aria-label="New post">＋</button>${bellBtn()}`);
+    let html = header("Bassmate", `<button class="icon-btn" data-act="open-composer" title="New post" aria-label="New post">＋</button>${bellBtn()}`);
     html += `<div class="feed-tabs">
       <button class="${following ? "on" : ""}" data-act="feed-tab" data-id="following">Following</button>
       <button class="${!following ? "on" : ""}" data-act="feed-tab" data-id="popular">Popular</button>
@@ -4717,11 +4717,11 @@
     if (r.ambassador) {
       reward = ios
         ? "You're an Ambassador. You unlocked the Ambassador reward."
-        : ("You're an Ambassador." + (r.plusUntil ? " Kandi Plus is on through " + formatPlusUntil(r.plusUntil) + "." : " You have 12 months of Kandi Plus."));
+        : ("You're an Ambassador." + (r.plusUntil ? " Bassmate Plus is on through " + formatPlusUntil(r.plusUntil) + "." : " You have 12 months of Bassmate Plus."));
     } else if (ios) {
       reward = "Reach 10 to unlock an Ambassador reward. Sign-ups count after a new friend finishes their profile with a photo and is 18+.";
     } else {
-      reward = "Reach 10 qualifying sign-ups to get 12 months of Kandi Plus and an Ambassador badge. Sign-ups count after a new friend finishes their profile with a photo and is 18+.";
+      reward = "Reach 10 qualifying sign-ups to get 12 months of Bassmate Plus and an Ambassador badge. Sign-ups count after a new friend finishes their profile with a photo and is 18+.";
     }
     const progressLabel = qualified + " of " + goal + " sign-ups";
     return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Invite friends</span></div></div>
@@ -4749,7 +4749,7 @@
     const until = state.me && state.me.plusUntil;
     const body = ios
       ? "You reached 10 qualifying sign-ups and unlocked the Ambassador reward. The Ambassador badge is on your profile."
-      : ("You reached 10 qualifying sign-ups. You now have 12 months of Kandi Plus" + (until ? " through " + formatPlusUntil(until) : "") + ", and an Ambassador badge on your profile.");
+      : ("You reached 10 qualifying sign-ups. You now have 12 months of Bassmate Plus" + (until ? " through " + formatPlusUntil(until) : "") + ", and an Ambassador badge on your profile.");
     return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">You're an Ambassador</span></div></div>
       <div class="scroll pad">
         <div class="invite-card">
@@ -4761,7 +4761,7 @@
   }
   function settingsBody() {
     const p = state.me || {};
-    const plan = p.subscription ? (p.subscription === "vip" ? "Kandi VIP" : "Kandi+") : "Free";
+    const plan = p.subscription ? (p.subscription === "vip" ? "Bassmate VIP" : "Bassmate+") : "Free";
     const row = (act, label, sub, extra) => `<button type="button" class="set-row" data-act="${act}" ${extra || ""}><div class="grow"><div>${label}</div>${sub ? `<div class="tiny">${sub}</div>` : ""}</div><span aria-hidden="true">›</span></button>`;
     const billingFlags = p.billing || {};
     const cap = (state.founding && state.founding.cap) || 3000;
@@ -4775,7 +4775,7 @@
     } else if (isPlus()) {
       plusRow = row("upgrade", plan + " is on", "View your plan", 'data-reason="upgrade"');
     } else {
-      plusRow = row("upgrade", "Upgrade to Kandi Plus", "View plans", 'data-reason="upgrade"');
+      plusRow = row("upgrade", "Upgrade to Bassmate Plus", "View plans", 'data-reason="upgrade"');
     }
     let html = `<div class="label">Account</div><div class="set-group">
         ${row("edit-profile", "Edit profile", "Name, bio, photos and prompts")}
@@ -4819,7 +4819,7 @@
         ${row("ask-logout", "Log out", "")}
         <button type="button" class="set-row danger-row" data-act="delete-account"><div class="grow">Delete account</div><span aria-hidden="true">›</span></button>
       </div>
-      <p class="tiny" style="text-align:center;margin-top:16px">Kandi v1.2</p>`;
+      <p class="tiny" style="text-align:center;margin-top:16px">Bassmate v1.2</p>`;
 
     return html;
   }
@@ -5040,7 +5040,7 @@
     const p = state.chatWith;
     const m = p && matchForUser(p.id);
     const kind = m && m.matchKind;
-    const text = kind === "friend" ? "You matched as friends. Say hi." : (kind === "date" ? "You matched for dating. Say hi." : "You matched on Kandi. Say hi.");
+    const text = kind === "friend" ? "You matched as friends. Say hi." : (kind === "date" ? "You matched for dating. Say hi." : "You matched on Bassmate. Say hi.");
     return `<div class="tiny chat-empty" style="text-align:center">${esc(text)}</div>`;
   }
   function syncChatLog(opts) {
@@ -5269,7 +5269,7 @@
     } catch (err) {
       const name = (err && err.name) || "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        toast("Microphone access is off. Enable it for Kandi in Settings, then try again.", "err");
+        toast("Microphone access is off. Enable it for Bassmate in Settings, then try again.", "err");
       } else if (name === "NotFoundError") {
         toast("No microphone was found.", "err");
       } else {
@@ -5576,7 +5576,7 @@
       }
       return `<div class="sheet-bg invite-show-bg" data-act="show-invite-close"><div class="sheet" data-stop="1" role="dialog" aria-modal="true" aria-label="Invite to ${esc(name)}"><div class="grab"></div>
         <h2 class="h2">Invite to ${esc(name)}</h2>
-        <p class="muted" style="margin-top:6px">Send a chat invite to someone you've matched with, or share a link for friends who aren't on Kandi yet.</p>
+        <p class="muted" style="margin-top:6px">Send a chat invite to someone you've matched with, or share a link for friends who aren't on Bassmate yet.</p>
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-act="show-invite-share" data-id="${esc(o.id || "")}">Share link</button>
         ${list}
@@ -5628,7 +5628,7 @@
     }
         if (o.type === "purchased") {
       return `<div class="overlay"><div class="match-wrap">${beads(8, "lg")}<h2>You're in.</h2>
-        <p class="sub">Kandi+ is on. Unlimited likes, see who likes you, filters and rewinds are ready.</p>
+        <p class="sub">Bassmate+ is on. Unlimited likes, see who likes you, filters and rewinds are ready.</p>
         <button class="btn primary" style="margin-top:24px;max-width:280px" data-act="close">Start using it</button></div></div>`;
     }
     if (o.type === "match") {
@@ -5676,7 +5676,7 @@
           <button type="button" class="chip${evf.type === "same" ? " on" : ""}" data-act="set-event-filter" data-id="same">Shows I'm going to</button>
         </div>
         ${showPickerField("filter")}`
-        : `<div class="label">Shows</div><p class="tiny">${isNativeIos() ? "Event filters aren't in this version." : `Event filters are a Kandi+ feature. <button type="button" class="tiny" data-act="paywall" data-reason="filters" style="color:var(--orange2);font-weight:700">See Kandi+</button>`}</p>`;
+        : `<div class="label">Shows</div><p class="tiny">${isNativeIos() ? "Event filters aren't in this version." : `Event filters are a Bassmate+ feature. <button type="button" class="tiny" data-act="paywall" data-reason="filters" style="color:var(--orange2);font-weight:700">See Bassmate+</button>`}</p>`;
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2" style="font-size:22px">Filters</h2>
         ${eventBlock}
@@ -5723,7 +5723,7 @@
             `<button type="button" class="chip${(e.meetNote || "") === n ? " on" : ""}" data-act="meet-note" data-id="${esc(e.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
           <div class="row" style="margin-top:8px;gap:8px"><input data-field="meetNote" aria-label="Meetup note" placeholder="Or write your own (e.g. down to rail)" value="${esc(state.drafts.meetNote != null && state.drafts.meetNote !== "" ? state.drafts.meetNote : (e.meetNote || ""))}" />
           <button type="button" class="btn sm primary" data-act="save-meet-note" data-id="${esc(e.id)}">Save</button></div></div>` : ""}
-        ${isNativeIos() ? "" : (!isVip() ? `<button class="btn ghost" style="margin-bottom:12px" data-act="paywall" data-reason="priority">Get priority at events with Kandi VIP</button>` : `<div class="notice ok" style="margin-bottom:12px">Kandi VIP priority is on.</div>`)}
+        ${isNativeIos() ? "" : (!isVip() ? `<button class="btn ghost" style="margin-bottom:12px" data-act="paywall" data-reason="priority">Get priority at events with Bassmate VIP</button>` : `<div class="notice ok" style="margin-bottom:12px">Bassmate VIP priority is on.</div>`)}
         <div class="row" style="margin:6px 0 8px"><div class="label grow" style="margin:0">Photos from this show</div>
           <button class="btn sm primary" data-act="open-composer" data-event="${esc(e.id)}">📷 Add photos</button></div>
         ${(state.eventPosts && state.eventPosts.id === e.id)
@@ -5841,7 +5841,7 @@
         <h2 class="h2" style="font-size:22px">${esc(p.name)}</h2>
         <button class="btn ghost" style="margin-top:14px" data-act="open-profile" data-id="${p.id}">View profile</button>
         <div class="card" style="margin-top:10px"><div style="font-weight:700">Did you two meet up?</div>
-          <p class="tiny" style="margin:4px 0 10px">Private — only helps Kandi get better at matches. They won't see your answer.</p>
+          <p class="tiny" style="margin:4px 0 10px">Private — only helps Bassmate get better at matches. They won't see your answer.</p>
           <div class="row"><button class="btn sm ${met === "yes" ? "primary" : "ghost"}" data-act="we-met" data-id="${p.id}" data-t="yes">We met 🎉</button>
           <button class="btn sm ${met === "no" ? "primary" : "ghost"}" data-act="we-met" data-id="${p.id}" data-t="no">Not yet</button></div></div>
         <button class="btn ghost" style="margin-top:10px" data-act="ask-unmatch" data-id="${p.id}">Unmatch</button>
@@ -6194,7 +6194,7 @@
     } catch (err) {
       appParts = null;
       renderFailures++;
-      try { console.error("Kandi render failed", err); } catch (_) {}
+      try { console.error("Bassmate render failed", err); } catch (_) {}
       if (renderFailures > 2) { showRecoveryScreen(err); return; }
       state.overlay = null; state.overlayBack = null; state.badgeSheet = null; state.storyViewer = null; state.photoViewer = null; state.openPost = null;
       try { stopStoryPlayback(); } catch (_) {}
@@ -6204,18 +6204,18 @@
   }
   function showRecoveryScreen(err) {
     const root = document.getElementById("app");
-    root.innerHTML = `<div class="screen splash top-pad"><div class="inner"><h1 class="wordmark grad">Kandi</h1>
-      <p style="margin-top:12px">Kandi hit a snag loading this screen.</p>
+    root.innerHTML = `<div class="screen splash top-pad"><div class="inner"><h1 class="wordmark grad">Bassmate</h1>
+      <p style="margin-top:12px">Bassmate hit a snag loading this screen.</p>
       <p class="tiny" style="margin-top:6px;opacity:.6">${esc((err && err.message) || "")}</p>
-      <button class="btn primary" style="margin-top:20px;max-width:280px" data-act="hard-reload">Reload Kandi</button></div></div>`;
+      <button class="btn primary" style="margin-top:20px;max-width:280px" data-act="hard-reload">Reload Bassmate</button></div></div>`;
   }
   function renderScreen() {
     const root = document.getElementById("app");
     let html = "";
-    if (state.view === "boot") html = `<div class="screen splash top-pad"><div class="inner">${beads(8, "lg")}<h1 class="wordmark grad">Kandi</h1><p class="sub" style="margin-top:12px"><span class="spin"></span> ${state.bootSlow ? "Waking up Kandi…" : "Loading…"}</p>${state.bootSlow ? `<p class="tiny" style="margin-top:8px;opacity:.7">The server naps when nobody's on. This can take up to 30 seconds.</p>${state.bootSlow > 1 ? `<button class="btn primary" style="margin-top:18px;max-width:280px" data-act="hard-reload">Try again</button>` : ""}` : ""}</div></div>`;
-    else if (state.view === "offline") html = `<div class="screen splash top-pad"><div class="inner">${beads(8, "lg")}<h1 class="wordmark grad">Kandi</h1>
-      <h2 class="h2" style="margin-top:18px">Can't reach Kandi</h2>
-      <p class="sub" style="margin-top:8px">${esc(state.err && state.err !== "Can't reach Kandi right now." ? state.err : "Check your connection, then try again.")}</p>
+    if (state.view === "boot") html = `<div class="screen splash top-pad"><div class="inner">${beads(8, "lg")}<h1 class="wordmark grad">Bassmate</h1><p class="sub" style="margin-top:12px"><span class="spin"></span> ${state.bootSlow ? "Waking up Bassmate…" : "Loading…"}</p>${state.bootSlow ? `<p class="tiny" style="margin-top:8px;opacity:.7">The server naps when nobody's on. This can take up to 30 seconds.</p>${state.bootSlow > 1 ? `<button class="btn primary" style="margin-top:18px;max-width:280px" data-act="hard-reload">Try again</button>` : ""}` : ""}</div></div>`;
+    else if (state.view === "offline") html = `<div class="screen splash top-pad"><div class="inner">${beads(8, "lg")}<h1 class="wordmark grad">Bassmate</h1>
+      <h2 class="h2" style="margin-top:18px">Can't reach Bassmate</h2>
+      <p class="sub" style="margin-top:8px">${esc(state.err && state.err !== "Can't reach Bassmate right now." ? state.err : "Check your connection, then try again.")}</p>
       <button class="btn primary" style="margin-top:20px;max-width:280px" data-act="retry-boot">Try again</button></div></div>`;
     else if (state.view === "claim") html = viewClaim();
     else if (state.view === "auth") html = viewAuth();
@@ -6432,7 +6432,7 @@
       const ev = (state.overlay && state.overlay.event) || findEvent(id);
       if (!ev) { toast("Couldn't load that show.", "err"); return; }
       const url = location.origin + "/s/" + encodeURIComponent(ev.id);
-      const text = "Come to " + ev.name + (ev.venue ? " at " + ev.venue : "") + " — join me on Kandi.";
+      const text = "Come to " + ev.name + (ev.venue ? " at " + ev.venue : "") + " — join me on Bassmate.";
       try {
         if (navigator.share) { await navigator.share({ title: ev.name, text, url }); return; }
       } catch (e) { if (e && e.name === "AbortError") return; }
@@ -6571,7 +6571,7 @@
         render(); return;
       }
       if (act === "ask-logout") {
-        state.overlay = { type: "confirm", title: "Log out of Kandi?", body: "You can log back in anytime with your username and password.", okLabel: "Log out", okAct: "logout", returnTo: state.overlay };
+        state.overlay = { type: "confirm", title: "Log out of Bassmate?", body: "You can log back in anytime with your username and password.", okLabel: "Log out", okAct: "logout", returnTo: state.overlay };
         render(); return;
       }
       if (act === "confirm-ok") {
@@ -6594,14 +6594,14 @@
         if (o.okAct) return handle(o.okAct, el);
         render(); return;
       }
-      if (act === "share-post") { await shareLink("/?post=" + id, "A post on Kandi"); return; }
+      if (act === "share-post") { await shareLink("/?post=" + id, "A post on Bassmate"); return; }
       if (act === "share-profile") {
         if (state.me && String(id || state.me.id) === String(state.me.id)) {
           const data = await api("/api/me/share-link");
           await shareProfileUrl(data.url);
           return;
         }
-        await shareLink("/?u=" + id, "A raver on Kandi"); return;
+        await shareLink("/?u=" + id, "A raver on Bassmate"); return;
       }
       if (act === "share-reset") {
         state.overlay = { type: "confirm", title: "Reset your share link?", body: "Links you've already sent stop working. People who already follow you stay.", okLabel: "Reset link", okAct: "share-reset-ok", returnTo: state.overlay };
@@ -6642,10 +6642,10 @@
       if (act === "share-login" || act === "share-signup") {
         state.view = "auth"; state.err = "";
         if (state.pendingReferral && state.pendingReferral.code) {
-          state.info = (state.pendingReferral.name || "A friend") + " invited you to Kandi.";
+          state.info = (state.pendingReferral.name || "A friend") + " invited you to Bassmate.";
           state.drafts.referralCode = state.drafts.referralCode || state.pendingReferral.code;
         } else if (state.pendingShow && state.pendingShow.event) {
-          state.info = "Log in or create an account to join " + (state.pendingShow.event.name || "this show") + " on Kandi.";
+          state.info = "Log in or create an account to join " + (state.pendingShow.event.name || "this show") + " on Bassmate.";
         } else {
           state.info = "Log in or create an account to follow " + ((state.pendingShare && state.pendingShare.profile && state.pendingShare.profile.name) || "them") + ".";
         }
@@ -7113,9 +7113,9 @@
         const path = r.path || (r.code ? "/join/" + r.code : "");
         if (!path) return;
         const url = location.origin + path;
-        const text = r.code ? "Join me on Kandi — find your rave crew. Use my code " + r.code + " or this link:" : "Join me on Kandi — find your rave crew.";
+        const text = r.code ? "Join me on Bassmate — rave friends & dating. Use my code " + r.code + " or this link:" : "Join me on Bassmate — rave friends & dating.";
         try {
-          if (navigator.share) { await navigator.share({ title: "Join me on Kandi", text, url }); return; }
+          if (navigator.share) { await navigator.share({ title: "Join me on Bassmate", text, url }); return; }
         } catch (e) { if (e && e.name === "AbortError") return; }
         try { await navigator.clipboard.writeText(url + (r.code ? "  (" + r.code + ")" : "")); toast("Invite link copied"); }
         catch (_) { toast(url); }

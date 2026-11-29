@@ -3,7 +3,7 @@
 
 /**
  * Fetch upcoming Salt Lake City / Utah raves and concerts from no-browser
- * sources, normalize, dedupe, upsert into the Kandi database, and optionally
+ * sources, normalize, dedupe, upsert into the Bassmate database, and optionally
  * write data/slc-events-2026.json.
  *
  * Ticketmaster Discovery is used only when TICKETMASTER_API_KEY or TM_API_KEY

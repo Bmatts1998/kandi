@@ -276,10 +276,10 @@ async function auth(req, res, next) {
     const user = await getUserFromReq(req);
     if (!user) return res.status(401).json({ error: "Sign in required" });
     if (ageCheck.isUnder18(user) && !allowedWhileAgeBlocked(req)) {
-      return res.status(403).json({ error: "Kandi is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" });
+      return res.status(403).json({ error: "Bassmate is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" });
     }
     if (mailer.isLocked(user) && !allowedWhileUnverified(req)) {
-      return res.status(403).json({ error: "Confirm your email to start using Kandi.", code: "email_unverified" });
+      return res.status(403).json({ error: "Confirm your email to start using Bassmate.", code: "email_unverified" });
     }
     req.user = await expireComplimentaryIfNeeded(user);
     engagement.recordActivity(user.id).catch(() => {});
@@ -496,7 +496,7 @@ function parseProfileDob(raw, { required = false } = {}) {
   }
   const value = founding.parseDob(raw);
   if (!value) return { error: "Enter your birthday as YYYY-MM-DD." };
-  if (!founding.isAdultDob(value)) return { error: "Kandi is 18+. Check the birthday you entered." };
+  if (!founding.isAdultDob(value)) return { error: "Bassmate is 18+. Check the birthday you entered." };
   return { value, age: founding.ageFromDob(value) };
 }
 
@@ -513,7 +513,7 @@ app.post("/api/signup", async (req, res) => {
   if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
   if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
   if (name.length > 40) return res.status(400).json({ error: "Keep your name to 40 characters or fewer." });
-  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: "Kandi is 18+. Enter an age between 18 and 99." });
+  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: "Bassmate is 18+. Enter an age between 18 and 99." });
   if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Use and Privacy Policy to create an account." });
   const nameBad = contentRejected(name);
   if (nameBad) return res.status(400).json({ error: nameBad });
@@ -527,7 +527,7 @@ app.post("/api/signup", async (req, res) => {
   const gender = normalizeGender(req.body.gender);
   const exists = await db.prepare(`SELECT id FROM users WHERE lower(username)=?`).get(username);
   if (exists) return res.status(409).json({ error: "That username is taken." });
-  if (await emailTaken(email)) return res.status(409).json({ error: "That email is already on a Kandi account. Log in instead, or use a different email.", field: "email" });
+  if (await emailTaken(email)) return res.status(409).json({ error: "That email is already on a Bassmate account. Log in instead, or use a different email.", field: "email" });
   const hash = bcrypt.hashSync(password, 10);
   const mustVerify = mailer.verificationActive() ? 1 : 0;
   let info;
@@ -590,7 +590,7 @@ app.post("/api/age-check", auth, async (req, res) => {
     user: publicUser(user, selfBillingExtra(user, req)),
   };
   if (payload.blocked) {
-    return res.status(403).json(Object.assign({ error: "Kandi is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" }, payload));
+    return res.status(403).json(Object.assign({ error: "Bassmate is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" }, payload));
   }
   res.json(payload);
 });
@@ -737,7 +737,7 @@ app.put("/api/me", auth, async (req, res) => {
   if (body.age != null && body.age !== "") {
     age = Number(body.age);
     if (!Number.isInteger(age) || age < 18 || age > 99) {
-      return res.status(400).json({ error: "Kandi is 18+. Enter an age between 18 and 99." });
+      return res.status(400).json({ error: "Bassmate is 18+. Enter an age between 18 and 99." });
     }
   }
   const gender = body.gender != null ? normalizeGender(body.gender) : normalizeGender(req.user.gender);
@@ -924,7 +924,7 @@ async function completeDirectProfileVideo(req, res) {
   }
   const head = await objectStore.headObject(key);
   if (!head) return res.status(400).json({ error: "We couldn't find that upload. Try again." });
-  if (head.contentLength && head.contentLength > MAX_VIDEO_BYTES) return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Kandi, then try again." });
+  if (head.contentLength && head.contentLength > MAX_VIDEO_BYTES) return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again." });
   const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
   const list = parsePhotos(fresh && fresh.photos);
   if (!photosOnly(list).length) return res.status(400).json({ error: "Add a photo first. Your first slot is always a photo so people can see your face." });
@@ -959,7 +959,7 @@ app.post("/api/me/video", auth, (req, res) => {
     try {
       if (err) {
         const msg = err.code === "LIMIT_FILE_SIZE"
-          ? "That video didn't get shrunk before sending. Close and reopen Kandi, then try again."
+          ? "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again."
           : (err.message || "Upload failed");
         return res.status(400).json({ error: msg });
       }
@@ -971,7 +971,7 @@ app.post("/api/me/video", auth, (req, res) => {
       const list = parsePhotos(fresh && fresh.photos);
       if (!photosOnly(list).length) return res.status(400).json({ error: "Add a photo first. Your first slot is always a photo so people can see your face." });
       if (videosOnly(list).length >= MAX_PROFILE_VIDEOS) return res.status(400).json({ error: "You can add up to " + MAX_PROFILE_VIDEOS + " videos. Remove one to add another." });
-      if (videoFile.size > MAX_VIDEO_BYTES) return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Kandi, then try again." });
+      if (videoFile.size > MAX_VIDEO_BYTES) return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again." });
       const room = await storageGuard.videoUploadAllowed(db);
       if (!room.ok) return res.status(507).json({ error: room.error, code: "storage_full" });
       const { sniffVideoMime } = require("./media");
@@ -1033,7 +1033,7 @@ app.get("/api/discover", auth, async (req, res) => {
   const mode = resolveMode(req.user, req.query.mode || req.query.meet);
   const ageMin = Number(req.query.ageMin);
   const ageMax = Number(req.query.ageMax);
-  // Genre badges are a core, free Discover filter. Event-specific filters stay Kandi+,
+  // Genre badges are a core, free Discover filter. Event-specific filters stay Bassmate+,
   // except "going to the same show," which is free.
   const genreId = genre !== "all" ? (getGenre(genre) && getGenre(genre).id) : null;
   if (genre !== "all" && !genreId) {
@@ -1073,7 +1073,7 @@ app.get("/api/discover", auth, async (req, res) => {
     });
   });
   if (genreId) people = people.filter((p) => p.vibes.includes(genreId));
-  // Event-specific filters stay Kandi+, except "same show," which is free.
+  // Event-specific filters stay Bassmate+, except "same show," which is free.
   // Set-time matching is also free, including inside the iOS app.
   if (event !== "all" && event !== "same" && !isPlus(req.user)) event = "all";
   if (event === "same") {
@@ -1176,9 +1176,9 @@ async function bumpRewind(userId) {
 }
 
 app.post("/api/rewind", auth, async (req, res) => {
-  if (!isPlus(req.user)) return res.status(402).json({ error: "Rewind is a Kandi+ feature.", code: "plus_required", reason: "rewind" });
+  if (!isPlus(req.user)) return res.status(402).json({ error: "Rewind is a Bassmate+ feature.", code: "plus_required", reason: "rewind" });
   if (req.user.subscription !== "vip" && await rewindsUsedToday(req.user.id) >= PLUS_REWINDS) {
-    return res.status(402).json({ error: "You're out of rewinds today. Kandi VIP has unlimited rewinds.", code: "plus_required", reason: "rewind" });
+    return res.status(402).json({ error: "You're out of rewinds today. Bassmate VIP has unlimited rewinds.", code: "plus_required", reason: "rewind" });
   }
   const last = await db.prepare(`SELECT to_id, created_at FROM passes WHERE from_id=? ORDER BY created_at DESC LIMIT 1`).get(req.user.id);
   if (!last) return res.status(400).json({ error: "Nothing to rewind." });
@@ -1402,7 +1402,7 @@ app.patch("/api/admin/events/:id", auth, async (req, res) => {
 });
 
 app.post("/api/events/:id/going", auth, async (req, res) => {
-  if (!isAdult(req.user)) return res.status(403).json({ error: "Kandi is 18+ only." });
+  if (!isAdult(req.user)) return res.status(403).json({ error: "Bassmate is 18+ only." });
   const ev = await resolveEvent(db, req.params.id);
   if (!ev || ev.is_example || String(ev.status || "active") === "removed") {
     return res.status(404).json({ error: "Event not found." });
@@ -1420,7 +1420,7 @@ app.post("/api/events/:id/going", auth, async (req, res) => {
 });
 
 app.post("/api/events/:id/meet", auth, async (req, res) => {
-  if (!isAdult(req.user)) return res.status(403).json({ error: "Kandi is 18+ only." });
+  if (!isAdult(req.user)) return res.status(403).json({ error: "Bassmate is 18+ only." });
   const ev = await resolveEvent(db, req.params.id);
   if (!ev || ev.is_example || String(ev.status || "active") === "removed") {
     return res.status(404).json({ error: "Event not found." });
@@ -1575,7 +1575,7 @@ app.post("/api/plus/claim-founding", auth, async (req, res) => {
     message: result.granted
       ? (result.leftPaid
         ? "You're a founding member. Your existing paid plan was left as-is."
-        : "You're a founding member. Kandi+ is on for a year.")
+        : "You're a founding member. Bassmate+ is on for a year.")
       : result.already
         ? "You're already a founding member."
         : result.reason === "full"
@@ -1590,18 +1590,18 @@ app.post("/api/plus/claim-founding", auth, async (req, res) => {
 
 app.post("/api/subscribe", auth, async (req, res) => {
   if (isNativeIosClient(req)) {
-    return res.status(403).json({ error: "Kandi+ is coming soon and will be sold only through Apple In-App Purchase.", code: "plus_coming_soon" });
+    return res.status(403).json({ error: "Bassmate+ is coming soon and will be sold only through Apple In-App Purchase.", code: "plus_coming_soon" });
   }
   const config = billing.getConfig();
   if (config.enabled) {
     return res.status(400).json({ error: "Start a membership from checkout.", code: "use_checkout" });
   }
-  return res.status(503).json({ error: "Kandi+ payments are not available yet.", code: "billing_disabled" });
+  return res.status(503).json({ error: "Bassmate+ payments are not available yet.", code: "billing_disabled" });
 });
 
 app.post("/api/subscribe/cancel", auth, async (req, res) => {
   if (isNativeIosClient(req)) {
-    return res.status(403).json({ error: "Kandi+ is coming soon and will be sold only through Apple In-App Purchase.", code: "plus_coming_soon" });
+    return res.status(403).json({ error: "Bassmate+ is coming soon and will be sold only through Apple In-App Purchase.", code: "plus_coming_soon" });
   }
   const config = billing.getConfig();
   if (config.enabled && req.user.stripe_customer_id) {
@@ -1641,7 +1641,7 @@ app.post("/api/claim", async (req, res) => {
   if (!token) return res.status(400).json({ error: "Missing setup token." });
   if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
   if (!Number.isInteger(age) || age < 18 || age > 99) {
-    return res.status(400).json({ error: "Kandi is 18+. Enter your real age, between 18 and 99." });
+    return res.status(400).json({ error: "Bassmate is 18+. Enter your real age, between 18 and 99." });
   }
   if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Use and Privacy Policy to continue." });
   const row = await db.prepare(`SELECT * FROM setup_tokens WHERE token_hash=?`).get(sha256(token));
@@ -1762,7 +1762,7 @@ app.post("/api/email/resend", auth, async (req, res) => {
   if (req.body && req.body.email != null && mailer.normalizeEmail(req.body.email) !== mailer.normalizeEmail(user.email)) {
     const check = mailer.validateEmail(req.body.email);
     if (check.error) return res.status(400).json({ error: check.error, field: "email" });
-    if (await emailTaken(check.value, user.id)) return res.status(409).json({ error: "That email is already on another Kandi account.", field: "email" });
+    if (await emailTaken(check.value, user.id)) return res.status(409).json({ error: "That email is already on another Bassmate account.", field: "email" });
     await db.prepare(`UPDATE users SET email=?, email_verified_at=NULL WHERE id=?`).run(check.value, user.id);
     user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(user.id);
   }
@@ -1787,7 +1787,7 @@ app.post("/api/me/email", auth, async (req, res) => {
   const same = mailer.normalizeEmail(user.email) === check.value;
   if (same && user.email_verified_at) return res.json({ ok: true, user: publicUser(user, selfEmailExtra(user)) });
   if (!same) {
-    if (await emailTaken(check.value, user.id)) return res.status(409).json({ error: "That email is already on another Kandi account.", field: "email" });
+    if (await emailTaken(check.value, user.id)) return res.status(409).json({ error: "That email is already on another Bassmate account.", field: "email" });
     await db.prepare(`UPDATE users SET email=?, email_verified_at=NULL, email_verify_token_hash=NULL, email_verify_expires_at=NULL WHERE id=?`).run(check.value, user.id);
     user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(user.id);
   }
@@ -1812,9 +1812,9 @@ app.post("/api/email/verify", async (req, res) => {
   const ip = String(req.ip || "");
   if (!mailer.rateLimit("verify-ip:" + ip, 30, 3600000).ok) return res.status(429).json({ error: "Too many tries. Try again later." });
   const user = await db.prepare(`SELECT * FROM users WHERE email_verify_token_hash=?`).get(mailer.hashToken(token));
-  if (!user) return res.status(404).json({ error: "That confirmation link was already used or has been replaced by a newer one. If you're not confirmed yet, open Kandi and tap Resend." });
+  if (!user) return res.status(404).json({ error: "That confirmation link was already used or has been replaced by a newer one. If you're not confirmed yet, open Bassmate and tap Resend." });
   if (!user.email_verify_expires_at || Date.parse(user.email_verify_expires_at) < Date.now()) {
-    return res.status(410).json({ error: "That confirmation link expired. Open Kandi and tap Resend to get a new one." });
+    return res.status(410).json({ error: "That confirmation link expired. Open Bassmate and tap Resend to get a new one." });
   }
   await db.prepare(`UPDATE users SET email_verified_at=?, email_verify_token_hash=NULL, email_verify_expires_at=NULL WHERE id=?`)
     .run(new Date().toISOString(), user.id);
@@ -1824,7 +1824,7 @@ app.post("/api/email/verify", async (req, res) => {
 });
 
 app.post("/api/password/forgot", async (req, res) => {
-  const generic = { ok: true, message: "If that matches a Kandi account with an email, a reset link is on its way." };
+  const generic = { ok: true, message: "If that matches a Bassmate account with an email, a reset link is on its way." };
   if (!mailer.canSend()) return res.status(503).json({ error: "Password reset by email isn't available yet. Contact support from the Support page." });
   const raw = String((req.body && (req.body.email || req.body.username || req.body.login)) || "").trim().toLowerCase();
   if (!raw) return res.status(400).json({ error: "Enter your email or username." });
@@ -2159,7 +2159,7 @@ async function boot() {
     console.error("Founding backfill failed:", err && err.message);
   }
   server.listen(PORT, HOST, () => {
-    console.log(`Kandi v1 listening on http://${HOST}:${PORT}`);
+    console.log(`Bassmate v1 listening on http://${HOST}:${PORT}`);
     if (objectStore.enabled()) {
       console.log("object-store: enabled (uploads go to the configured bucket)");
       objectStore.applyBucketCorsOnce();
@@ -2169,6 +2169,6 @@ async function boot() {
 }
 
 boot().catch((err) => {
-  console.error("Failed to start Kandi:", err);
+  console.error("Failed to start Bassmate:", err);
   process.exit(1);
 });

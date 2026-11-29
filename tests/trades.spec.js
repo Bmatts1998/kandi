@@ -108,7 +108,7 @@ test.describe("Digital kandi trades (iPhone WebKit)", () => {
     await ip.getByRole("button", { name: "Settings", exact: true }).click();
     const body = ip.locator(".overlay");
     await expect(body).toContainText("Trade kandi");
-    await expect(body).not.toContainText("Upgrade to Kandi Plus");
+    await expect(body).not.toContainText("Upgrade to Bassmate Plus");
     await expect(body).not.toContainText("$");
     await ip.locator('.set-group [data-act="trade-open"]').click();
     await expect(ip.locator(".trade-overlay")).toBeVisible();

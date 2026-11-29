@@ -286,7 +286,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
       try {
         if (err) {
           const msg = err.code === "LIMIT_FILE_SIZE"
-            ? "That video didn't get shrunk before sending. Update Kandi (close and reopen it) and try again."
+            ? "That video didn't get shrunk before sending. Update Bassmate (close and reopen it) and try again."
             : err.code === "LIMIT_UNEXPECTED_FILE" ? ("You can add up to " + MAX_POST_PHOTOS + " photos per post.")
             : (err.message || "Upload failed");
           return res.status(400).json({ error: msg });
@@ -309,7 +309,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
         const photoIds = [];
         if (videoFile) {
           if (videoFile.size > videoCap) {
-            return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Kandi, then try again." });
+            return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again." });
           }
           const room = await require("./storage-guard").videoUploadAllowed(db());
           if (!room.ok) return res.status(507).json({ error: room.error, code: "storage_full" });

@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Single source of truth for Kandi Plus prices and IAP product IDs.
+ * Single source of truth for Bassmate Plus prices and IAP product IDs.
  * Change amounts here (and the matching Stripe / App Store prices) in one place.
  * Yearly is $59.99, confirmed.
  */

@@ -1,4 +1,4 @@
-/* Kandi video prep: if a clip already fits the upload cap, send the original
+/* Bassmate video prep: if a clip already fits the upload cap, send the original
    .mov/.mp4 (iOS WKWebView transcode often drops AAC). Larger files are
    shrunk in the browser to ~720p H.264, trimmed to the first N seconds, with
    a poster frame. Shared by posts, stories, chat and profile video:
@@ -416,7 +416,7 @@
         else if (srcNode && playStartedAt && t < 0.01 && Date.now() - playStartedAt > 5000) {
           const e = new Error("Playback with sound stalled"); e.code = "audio_stall"; fail(e);
         }
-        else if (Date.now() - lastProgressAt > STALL_MS) fail(new Error("Your video stopped while getting ready. Keep Kandi open and try again."));
+        else if (Date.now() - lastProgressAt > STALL_MS) fail(new Error("Your video stopped while getting ready. Keep Bassmate open and try again."));
         else if (v.paused && !v.ended) { v.play().catch(() => {}); }
       }, 200);
       cleanups.push(() => clearInterval(watcher));
@@ -515,7 +515,7 @@
         if (!msg) {
           if (xhr.status === 413) msg = "That video is too big to send. Try a shorter clip.";
           else if (xhr.status === 401) msg = "Your session ended. Log in again.";
-          else if (xhr.status >= 502) msg = "Kandi is waking up. Wait a few seconds and tap Post again.";
+          else if (xhr.status >= 502) msg = "Bassmate is waking up. Wait a few seconds and tap Post again.";
           else msg = "Upload failed. Try again.";
         }
         const err = new Error(msg);

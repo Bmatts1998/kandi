@@ -13,18 +13,18 @@
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, data: d }; }); });
   }
   function done(title, text, cls) {
-    page.innerHTML = '<h1>' + esc(title) + '</h1><p class="' + (cls || "") + '">' + esc(text) + '</p><a class="btn" href="/">Open Kandi</a>';
+    page.innerHTML = '<h1>' + esc(title) + '</h1><p class="' + (cls || "") + '">' + esc(text) + '</p><a class="btn" href="/">Open Bassmate</a>';
   }
 
   if (page.getAttribute("data-page") === "verify") {
-    if (!token) { done("Link missing", "That confirmation link looks incomplete. Open the latest email from Kandi and tap the button again.", "err"); return; }
+    if (!token) { done("Link missing", "That confirmation link looks incomplete. Open the latest email from Bassmate and tap the button again.", "err"); return; }
     post("/api/email/verify", { token: token }).then(function (res) {
       if (res.ok) {
-        done("You're confirmed! ✨", "Your email is verified" + (res.data.username ? " for @" + res.data.username : "") + ". Head back to Kandi — if the app is already open, tap “I confirmed it” to jump in.", "ok");
+        done("You're confirmed! ✨", "Your email is verified" + (res.data.username ? " for @" + res.data.username : "") + ". Head back to Bassmate — if the app is already open, tap “I confirmed it” to jump in.", "ok");
       } else {
-        done("Couldn't confirm", res.data.error || "That link didn't work. Open Kandi and tap Resend.", "err");
+        done("Couldn't confirm", res.data.error || "That link didn't work. Open Bassmate and tap Resend.", "err");
       }
-    }).catch(function () { done("Can't reach Kandi", "Check your connection and open the link again.", "err"); });
+    }).catch(function () { done("Can't reach Bassmate", "Check your connection and open the link again.", "err"); });
     return;
   }
 
@@ -32,7 +32,7 @@
     var form = document.getElementById("reset-form");
     var msg = document.getElementById("msg");
     var btn = document.getElementById("go");
-    if (!token) { done("Link missing", "That reset link looks incomplete. Ask for a new one from the Kandi login screen.", "err"); return; }
+    if (!token) { done("Link missing", "That reset link looks incomplete. Ask for a new one from the Bassmate login screen.", "err"); return; }
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var a = document.getElementById("pw1").value;
@@ -44,7 +44,7 @@
       post("/api/password/reset", { token: token, password: a }).then(function (res) {
         if (res.ok) done("Password updated", "You can log in" + (res.data.username ? " as @" + res.data.username : "") + " with your new password.", "ok");
         else { btn.disabled = false; msg.textContent = res.data.error || "That didn't work. Try again."; }
-      }).catch(function () { btn.disabled = false; msg.textContent = "Can't reach Kandi. Check your connection."; });
+      }).catch(function () { btn.disabled = false; msg.textContent = "Can't reach Bassmate. Check your connection."; });
     });
   }
 })();
