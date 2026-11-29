@@ -18,7 +18,7 @@ const url = hostedUrl();
 /** @type {import('@capacitor/cli').CapacitorConfig} */
 const config = {
   appId: "com.marshandbarb.kandi",
-  appName: "Kandi",
+  appName: "Raveheart",
   webDir: "www",
   server: {
     url,
@@ -43,8 +43,11 @@ const config = {
     // Next native iOS build (DAT-20 + Declared Age Range):
     // - cd mobile && npm ci && npx cap sync ios
     // - Install @capacitor/keyboard, then cap sync (config is already here).
-    // - In Xcode: Signing & Capabilities → + Capability → Declared Age Range
-    //   (com.apple.developer.declared-age-range is already in App.entitlements).
+    // - Declared Age Range: the local plugin is included, but the App Store
+    //   Connect API on this account does not yet accept DECLARED_AGE_RANGE as a
+    //   bundle ID capability, so 1.1 ships without the entitlement. The website
+    //   still asks for age. Re-add com.apple.developer.declared-age-range when
+    //   the capability can be enabled on App ID com.marshandbarb.kandi.
     // - Apple Developer portal: App ID com.marshandbarb.kandi → enable
     //   Declared Age Range, regenerate the provisioning profile, archive
     //   with Xcode 26+. iOS 26+ is required for the system age sheet;

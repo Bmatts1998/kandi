@@ -208,9 +208,22 @@ function buildMime({ from, to, subject, text, html }) {
   ].filter((l) => l !== null).join("\r\n");
 }
 
+
+// If EMAIL_FROM still uses an old product display name, keep the address and
+// send as Raveheart. Never log the value.
+function brandFromName(from) {
+  const s = String(from || "").trim();
+  const m = s.match(/^(?:"?([^"<]*)"?\s*)<([^>]+)>$/);
+  if (!m) return s;
+  const name = m[1].trim();
+  const addr = m[2].trim();
+  if (/^(Kandi|Bassmate)$/i.test(name)) return "Raveheart <" + addr + ">";
+  return s;
+}
+
 async function sendMail({ to, subject, text, html, tag }, env = process.env) {
   const provider = detectProvider(env);
-  const from = String(env.EMAIL_FROM || "").trim();
+  const from = brandFromName(String(env.EMAIL_FROM || "").trim());
   if (provider === "none") return { sent: false, provider };
   if (provider === "console") {
     console.log(`[email:dev] to=${to} subject="${subject}"\n${text}`);

@@ -102,12 +102,12 @@ jobs:
               print(f"Disabled signing in {count} Pods buildSettings blocks.")
           PY
 
-      - name: Set marketing version 1.0 and build number from github.run_number
+      - name: Set marketing version 1.1 and build number from github.run_number
         run: |
           set -euo pipefail
           cd ios/App
           if command -v agvtool >/dev/null 2>&1; then
-            agvtool new-marketing-version 1.0
+            agvtool new-marketing-version 1.1
             agvtool new-version -all "${{ github.run_number }}"
           else
             echo "agvtool missing; xcodebuild will set MARKETING_VERSION and CURRENT_PROJECT_VERSION."
@@ -400,7 +400,7 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "${ARCHIVE_PATH}" \
-            MARKETING_VERSION=1.0 \
+            MARKETING_VERSION=1.1 \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}"
 
       - name: Export IPA and upload to App Store Connect
