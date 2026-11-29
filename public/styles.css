@@ -247,7 +247,7 @@
     .post-actions .spacer { flex: 1; }
     .post-body { padding: 0 14px; }
     .post-body .likes { font-weight: 800; font-size: 13px; margin: 2px 0 6px; }
-    .post-body .cap { font-size: 14px; line-height: 1.4; }
+    .post-body .cap { font-size: 14px; line-height: 1.4; white-space: pre-line; }
     .post-body .cap strong { margin-right: 6px; }
     .post-body .event-tag { display: inline-flex; margin-top: 6px; }
     .post-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 2px; margin-top: 12px; }
@@ -476,7 +476,7 @@
     .post-photos { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
     .post-photos .post-photo { flex: 0 0 100%; scroll-snap-align: start; aspect-ratio: 1; }
     .post-photo.post-text { display: grid; place-items: center; padding: 24px; aspect-ratio: auto; min-height: 160px; }
-    .post-text-inner { font-size: 20px; font-weight: 700; line-height: 1.4; padding: 12px; text-align: center; }
+    .post-text-inner { font-size: 20px; font-weight: 700; line-height: 1.4; padding: 12px; text-align: center; white-space: pre-line; }
     .height-row { gap: 8px; align-items: center; }
     .height-row select, .height-row input { flex: 1; min-width: 0; }
     .composer-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

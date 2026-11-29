@@ -208,7 +208,7 @@ body.net-busy::before { background: linear-gradient(90deg, transparent, var(--ac
 .prof-hero .nm { font-size: var(--fs-h2); letter-spacing: -.02em; }
 .post-hd .who .nm { font-size: var(--fs-callout); }
 .post-hd .who .un { font-size: var(--fs-cap); color: var(--text-3); }
-.post-body .cap { font-size: var(--fs-callout); line-height: var(--lh-body); }
+.post-body .cap { font-size: var(--fs-callout); line-height: var(--lh-body); white-space: pre-line; }
 .post-body .likes { font-size: var(--fs-foot); color: var(--text-2); }
 .post { border-bottom-color: var(--line); }
 
