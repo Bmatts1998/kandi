@@ -1,6 +1,6 @@
 "use strict";
 
-// Unit tests for Bassmate+ Stripe billing. Uses fixtures and a temp SQLite DB.
+// Unit tests for Raveheart+ Stripe billing. Uses fixtures and a temp SQLite DB.
 // Never prints secrets or connection strings.
 process.env.DATABASE_URL = "";
 process.env.SEED_ON_BOOT = "0";
@@ -160,7 +160,7 @@ describe("entitlement webhooks", () => {
     STRIPE_PRICE_IDS: JSON.stringify(PRICE),
   });
 
-  test("checkout.session.completed grants Bassmate+", async () => {
+  test("checkout.session.completed grants Raveheart+", async () => {
     const user = await addUser({ username: "checkoutgrant" });
     const result = await billing.handleStripeEvent(db, {
       type: "checkout.session.completed",
@@ -184,7 +184,7 @@ describe("entitlement webhooks", () => {
     assert.equal(got.subscription_status, "active");
   });
 
-  test("customer.subscription.updated past_due keeps Bassmate+", async () => {
+  test("customer.subscription.updated past_due keeps Raveheart+", async () => {
     const user = await addUser({
       username: "pastdue",
       subscription: "plus",
@@ -210,7 +210,7 @@ describe("entitlement webhooks", () => {
     assert.equal(got.subscription_status, "past_due");
   });
 
-  test("customer.subscription.deleted revokes Bassmate+", async () => {
+  test("customer.subscription.deleted revokes Raveheart+", async () => {
     const user = await addUser({
       username: "revoked",
       subscription: "plus",

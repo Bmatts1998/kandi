@@ -25,7 +25,7 @@ function contentRejected(text) {
   if (!raw.trim()) return null;
   const n = normalize(raw);
   if (MINOR_SEX.test(n) || MINOR_AND_SEX.test(n) || MINOR_SEX.test(raw.toLowerCase())) {
-    return "That text is not allowed on Bassmate. Sexual content involving anyone under 18 is prohibited.";
+    return "That text is not allowed on Raveheart. Sexual content involving anyone under 18 is prohibited.";
   }
   return null;
 }

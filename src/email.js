@@ -1,6 +1,6 @@
 "use strict";
 
-// Transactional email for Bassmate: email verification and password reset.
+// Transactional email for Raveheart: email verification and password reset.
 //
 // Everything here is gated on env vars. With no provider configured in production,
 // email is still collected at sign-up but nobody is blocked waiting for a message
@@ -11,7 +11,7 @@
 //   postmark POSTMARK_SERVER_TOKEN
 //   gmail    GMAIL_CLIENT_ID + GMAIL_CLIENT_SECRET + GMAIL_REFRESH_TOKEN (Gmail API over HTTPS)
 //   console  dev fallback (NODE_ENV !== production): links are written to the server log
-// EMAIL_FROM        "Bassmate <hello@yourdomain.com>" (required for resend/postmark; gmail defaults to the account)
+// EMAIL_FROM        "Raveheart <hello@yourdomain.com>" (required for resend/postmark; gmail defaults to the account)
 // EMAIL_VERIFICATION=off  keep collecting email but never require verification
 
 const crypto = require("crypto");
@@ -74,7 +74,7 @@ function hashToken(token) {
   return crypto.createHash("sha256").update(String(token)).digest("hex");
 }
 
-// True when this account must confirm its email before using Bassmate.
+// True when this account must confirm its email before using Raveheart.
 // Accounts created before verification existed (email_verify_required=0) are never locked.
 function isLocked(user, env = process.env) {
   if (!user) return false;
@@ -115,37 +115,37 @@ function escapeHtml(s) {
 function layout(title, intro, buttonText, url, footer) {
   const html = `<!DOCTYPE html><html><body style="margin:0;background:#000;padding:32px 16px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#fff7f0">
 <div style="max-width:480px;margin:0 auto;background:#0d0d0d;border:1px solid #2a1a0d;border-radius:20px;padding:32px 24px;text-align:center">
-<div style="font-size:30px;font-weight:800;color:#ff8a1a;letter-spacing:-0.03em">Bassmate</div>
+<div style="font-size:30px;font-weight:800;color:#ff8a1a;letter-spacing:-0.03em">Raveheart</div>
 <h1 style="font-size:20px;margin:20px 0 8px;color:#fff7f0">${escapeHtml(title)}</h1>
 <p style="color:#c8b8aa;font-size:15px;line-height:1.5;margin:0 0 24px">${escapeHtml(intro)}</p>
 <a href="${escapeHtml(url)}" style="display:inline-block;background:#ff6a00;background:linear-gradient(90deg,#ff8a1a,#ff5c00);color:#fff;text-decoration:none;font-weight:700;font-size:16px;padding:14px 28px;border-radius:999px">${escapeHtml(buttonText)}</a>
 <p style="color:#8a7a6c;font-size:12px;line-height:1.5;margin:24px 0 0">Or paste this link into your browser:<br><span style="word-break:break-all;color:#c8b8aa">${escapeHtml(url)}</span></p>
 <p style="color:#8a7a6c;font-size:12px;line-height:1.5;margin:16px 0 0">${escapeHtml(footer)}</p>
 </div></body></html>`;
-  const text = `${title}\n\n${intro}\n\n${buttonText}: ${url}\n\n${footer}\n\n— Bassmate`;
+  const text = `${title}\n\n${intro}\n\n${buttonText}: ${url}\n\n${footer}\n\n— Raveheart`;
   return { html, text };
 }
 
 function verifyMessage({ name, url }) {
   const body = layout(
     "Confirm your email",
-    `${name ? "Hey " + name + "! " : ""}Tap the button below to confirm your email and activate your Bassmate account.`,
+    `${name ? "Hey " + name + "! " : ""}Tap the button below to confirm your email and activate your Raveheart account.`,
     "Confirm my email",
     url,
-    "This link works once and expires in 24 hours. If you didn't sign up for Bassmate, you can ignore this email."
+    "This link works once and expires in 24 hours. If you didn't sign up for Raveheart, you can ignore this email."
   );
-  return { subject: "Confirm your Bassmate email", ...body };
+  return { subject: "Confirm your Raveheart email", ...body };
 }
 
 function resetMessage({ name, username, url }) {
   const body = layout(
     "Reset your password",
-    `${name ? "Hey " + name + ". " : ""}Someone asked to reset the password for @${username || "your account"} on Bassmate. Tap below to choose a new one.`,
+    `${name ? "Hey " + name + ". " : ""}Someone asked to reset the password for @${username || "your account"} on Raveheart. Tap below to choose a new one.`,
     "Choose a new password",
     url,
     "This link works once and expires in 1 hour. If you didn't ask for this, ignore this email and your password stays the same."
   );
-  return { subject: "Reset your Bassmate password", ...body };
+  return { subject: "Reset your Raveheart password", ...body };
 }
 
 async function fetchJson(url, opts) {

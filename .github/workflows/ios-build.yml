@@ -1,4 +1,4 @@
-# Build Bassmate for iOS and upload the archive to App Store Connect / TestFlight.
+# Build Raveheart for iOS and upload the archive to App Store Connect / TestFlight.
 # Signing is App Store distribution only (manual). The team has no registered
 # devices, so automatic / development profiles cannot be generated.
 #

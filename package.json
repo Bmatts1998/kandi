@@ -2,7 +2,7 @@
   "name": "kandi",
   "version": "1.0.0",
   "private": true,
-  "description": "Bassmate — rave friends & dating. Mobile-first PWA.",
+  "description": "Raveheart — rave friends & dating. Mobile-first PWA.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

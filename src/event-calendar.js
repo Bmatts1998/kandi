@@ -105,7 +105,7 @@ function buildIcs(ev) {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Bassmate//SLC Events//EN",
+    "PRODID:-//Raveheart//SLC Events//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",

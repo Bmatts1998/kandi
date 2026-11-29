@@ -1,6 +1,6 @@
 "use strict";
 
-// Instagram / Facebook / Spotify profile links on a Bassmate profile.
+// Instagram / Facebook / Spotify profile links on a Raveheart profile.
 // We only ever store a normalized handle (never a raw URL) and build the https link ourselves,
 // so nothing like javascript: or a look-alike domain can reach another user's screen.
 

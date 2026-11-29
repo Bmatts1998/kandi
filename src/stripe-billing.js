@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Bassmate+ website billing via Stripe Checkout (subscription mode).
+ * Raveheart+ website billing via Stripe Checkout (subscription mode).
  * Disabled until STRIPE_SECRET_KEY and STRIPE_PRICE_IDS are set.
  * Never expose Stripe or any outside-payment link inside the iOS Capacitor app.
  * Never log secrets or raw key material.
@@ -159,7 +159,7 @@ function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false
       },
       founding: catalog.founding,
       yearlyConfirmed: true,
-      note: "Bassmate+ will be sold through Apple In-App Purchase.",
+      note: "Raveheart+ will be sold through Apple In-App Purchase.",
     };
   }
   const paymentsEnabled = Boolean(config && config.enabled);
@@ -175,7 +175,7 @@ function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false
     yearlyConfirmed: true,
     note: paymentsEnabled
       ? "Checkout is handled securely by Stripe. Cancel anytime from Manage membership."
-      : "Bassmate+ plans are listed below. Website checkout turns on once payments are connected.",
+      : "Raveheart+ plans are listed below. Website checkout turns on once payments are connected.",
   };
 }
 
@@ -470,13 +470,13 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
   app.post("/api/billing/checkout", auth, async (req, res) => {
     if (isNativeIosClient(req)) {
       return res.status(403).json({
-        error: "Bassmate+ is coming soon and will be sold only through Apple In-App Purchase.",
+        error: "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase.",
         code: "plus_coming_soon",
       });
     }
     const config = getConfig();
     if (!config.enabled) {
-      return res.status(503).json({ error: "Bassmate+ payments are not available yet.", code: "billing_disabled" });
+      return res.status(503).json({ error: "Raveheart+ payments are not available yet.", code: "billing_disabled" });
     }
     const plan = req.body && req.body.plan === "founding" ? "founding" : (req.body && req.body.plan === "vip" ? "vip" : "plus");
     const interval = (req.body && req.body.interval) || "monthly";
@@ -524,13 +524,13 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
   app.post("/api/billing/portal", auth, async (req, res) => {
     if (isNativeIosClient(req)) {
       return res.status(403).json({
-        error: "Bassmate+ is coming soon and will be sold only through Apple In-App Purchase.",
+        error: "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase.",
         code: "plus_coming_soon",
       });
     }
     const config = getConfig();
     if (!config.enabled) {
-      return res.status(503).json({ error: "Bassmate+ payments are not available yet.", code: "billing_disabled" });
+      return res.status(503).json({ error: "Raveheart+ payments are not available yet.", code: "billing_disabled" });
     }
     if (!req.user.stripe_customer_id) {
       return res.status(400).json({ error: "There's no membership to manage yet.", code: "no_customer" });

@@ -172,7 +172,7 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
     const seen = await db().prepare(`SELECT seen_at FROM notif_seen WHERE user_id=?`).get(me);
     const seenMs = seen ? toMs(seen.seen_at) : 0;
     const out = top.map((it) => {
-      const hidden = it.kind === "like" && !plus; // Hinge-style: who liked you is a Bassmate+ perk
+      const hidden = it.kind === "like" && !plus; // Hinge-style: who liked you is a Raveheart+ perk
       const u = people.get(it.fromId);
       return {
         kind: it.kind,

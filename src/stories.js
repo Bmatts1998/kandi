@@ -254,7 +254,7 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
       try {
         if (err) {
           const msg = err.code === "LIMIT_FILE_SIZE"
-            ? "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again."
+            ? "That video didn't get shrunk before sending. Close and reopen Raveheart, then try again."
             : (err.message || "Upload failed");
           return res.status(400).json({ error: msg });
         }
@@ -300,7 +300,7 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
           const room = await require("./storage-guard").videoUploadAllowed(db());
           if (!room.ok) return res.status(507).json({ error: room.error, code: "storage_full" });
           if (file.size > MAX_STORY_VIDEO_BYTES) {
-            return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again." });
+            return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Raveheart, then try again." });
           }
           const hasPoster = Boolean(posterFile && sniffImageMime(posterFile.buffer));
           const done = await finishVideo(file.buffer, videoMime, { maxSeconds: MAX_STORY_VIDEO_SECONDS, wantPoster: !hasPoster });

@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Ping Bassmate
+      - name: Ping Raveheart
         run: |
           set -euo pipefail
           url="https://kandi-6rih.onrender.com/healthz"

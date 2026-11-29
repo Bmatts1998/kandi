@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set GitHub Actions secrets for the Bassmate TestFlight workflow.
+# Set GitHub Actions secrets for the Raveheart TestFlight workflow.
 # Never prints secret values. Does not start the workflow.
 #
 # Required environment variables:

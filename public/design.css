@@ -1,5 +1,5 @@
 /* =====================================================================
-   Bassmate design system (v2) — loaded after styles.css.
+   Raveheart design system (v2) — loaded after styles.css.
    Minimal, black, calm hierarchy; neon orange used sparingly as the accent.
    ===================================================================== */
 
@@ -146,7 +146,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 
 /* ---------- Header + tab bar ---------- */
 .header { min-height: calc(56px + var(--safe-t)); padding: calc(8px + var(--safe-t)) var(--s4) var(--s2); }
-/* Bassmate is longer than the old wordmark, so the in-app header uses tighter
+/* Raveheart is longer than the old wordmark, so the in-app header uses tighter
    tracking, and the Discover likes-left chip hides the bead row so they don't overlap. */
 .header .wordmark,
 .header .wordmark.grad[style] {

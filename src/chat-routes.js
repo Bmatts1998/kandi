@@ -43,7 +43,7 @@ function maybeChatUpload(req, res, next) {
     ])(req, res, (err) => {
       if (!err) return next();
       const msg = err.code === "LIMIT_FILE_SIZE"
-        ? "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again."
+        ? "That video didn't get shrunk before sending. Close and reopen Raveheart, then try again."
         : (err.message || "Upload failed");
       const e = new Error(msg);
       e.status = 400;
@@ -374,7 +374,7 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
         mediaId = savedVoice.id;
       } else {
         if (mediaFile.buffer.length > MAX_VIDEO_BYTES) {
-          return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Bassmate, then try again." });
+          return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Raveheart, then try again." });
         }
         mime = isAllowedVideo(mediaFile.mimetype, sniffed);
         if (!mime && sniffed && sniffed.mime === "video/mp4") mime = "video/mp4";

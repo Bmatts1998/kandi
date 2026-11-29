@@ -9,7 +9,7 @@
 //   unavailable The API is missing: older iOS, no Apple ID, no native plugin, or a system error
 //
 // Handling:
-//   under18     — the account is blocked (Bassmate is 18+). They can still
+//   under18     — the account is blocked (Raveheart is 18+). They can still
 //                 load /api/me, log out, delete the account, or submit a
 //                 new age check (for example after turning 18).
 //   declined    — allowed to use the app, marked unverified. We do not

@@ -805,7 +805,7 @@ function installSets({
   });
 
   app.post("/api/events/:id/sets", auth, async (req, res) => {
-    if (!isAdult(req.user)) return res.status(403).json({ error: "Bassmate is 18+ only." });
+    if (!isAdult(req.user)) return res.status(403).json({ error: "Raveheart is 18+ only." });
     const ev = await resolveEvent(db(), req.params.id);
     if (!ev || ev.is_example || String(ev.status || "active") === "removed") {
       return res.status(404).json({ error: "Event not found." });
@@ -836,7 +836,7 @@ function installSets({
   });
 
   app.post("/api/sets/:id/catch", auth, async (req, res) => {
-    if (!isAdult(req.user)) return res.status(403).json({ error: "Bassmate is 18+ only." });
+    if (!isAdult(req.user)) return res.status(403).json({ error: "Raveheart is 18+ only." });
     const set = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(req.params.id));
     if (!set || set.status !== "approved") return res.status(404).json({ error: "Set not found." });
     const ev = await resolveEvent(db(), set.event_id);

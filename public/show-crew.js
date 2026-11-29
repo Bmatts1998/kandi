@@ -1,4 +1,4 @@
-/* Bassmate — Find My Crew (show-day crews). Loaded before app.js; app.js calls KandiShowCrew.init(ctx).
+/* Raveheart — Find My Crew (show-day crews). Loaded before app.js; app.js calls KandiShowCrew.init(ctx).
    Server API: src/show-crew.js. Everything here is web-only (browser geolocation, no native plugins). */
 (function () {
   "use strict";
@@ -87,7 +87,7 @@
         } catch (err) { if (!quietFail) ctx.toast(err.message, "err"); resolve(false); }
       }, (err) => {
         if (!quietFail) {
-          ctx.toast(err && err.code === 1 ? "Location is off for Bassmate. You can still share a location note." : "Couldn't get your location. Try again in a spot with better signal.", "err");
+          ctx.toast(err && err.code === 1 ? "Location is off for Raveheart. You can still share a location note." : "Couldn't get your location. Try again in a spot with better signal.", "err");
         }
         if (err && err.code === 1) { setWantsShare(eventId, false); stopGps(); }
         resolve(false);
@@ -327,7 +327,7 @@
       if (wantsShare(id)) await sendPosition(id, true);
       const note = (d && d.me && d.me.note) || "";
       const data = await post(id, "/lost", { note });
-      ctx.toast(data.notified ? "Pinged " + data.notified + (data.notified === 1 ? " person" : " people") + " in your crew." : "Your crew will see it when they open Bassmate.");
+      ctx.toast(data.notified ? "Pinged " + data.notified + (data.notified === 1 ? " person" : " people") + " in your crew." : "Your crew will see it when they open Raveheart.");
       ctx.render(); return true;
     }
     if (act === "screw-found") {

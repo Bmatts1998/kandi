@@ -72,14 +72,14 @@ test.describe("QA pass regressions (iPhone WebKit)", () => {
     await expect(body).not.toContainText("meetup note");
     await expect(body).not.toContainText("coming soon");
     await expect(body).not.toContainText("Coming with the next");
-    await expect(body).not.toContainText("Upgrade to Bassmate Plus");
+    await expect(body).not.toContainText("Upgrade to Raveheart Plus");
     await expect(body).not.toContainText("Stripe");
     await expect(body).not.toContainText("$7.99");
     await expect(page.locator('[data-act="upgrade"]')).toHaveCount(0);
     await expect(page.locator(".ios-tip")).toHaveCount(0);
     await page.locator('[data-act="close"]').click();
     await expect(page.locator("body")).not.toContainText("Check my founding spot");
-    await expect(page.locator("body")).not.toContainText("a year of Bassmate+ free");
+    await expect(page.locator("body")).not.toContainText("a year of Raveheart+ free");
     const claim = await page.request.post("/api/plus/claim-founding", {
       headers: { "X-Kandi-Client": "ios" },
       data: { dateOfBirth: "1998-01-01", homeLocation: "Springville, UT" },
