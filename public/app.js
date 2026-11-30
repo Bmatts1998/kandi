@@ -2612,10 +2612,11 @@
   }
   // After a refresh or re-login mid-onboarding, pick up where they left off instead of step 1.
   function onboardResumeStep(u) {
-    if (!u || !(u.vibes || []).length) return 0;
-    if (!(u.looking || []).length || !u.meetIntent) return 1;
-    if (!(u.prompts || []).length) return 2;
-    return 4;
+    if (!u || !u.homeLocation) return 0;
+    if (!(u.vibes || []).length) return 1;
+    if (!(u.looking || []).length || !u.meetIntent) return 2;
+    if (!(u.prompts || []).length) return 3;
+    return 5;
   }
   function needsOnboard(u) {
     return !u || !u.age || u.needsProfile || !u.vibes.length || !u.looking.length || !u.prompts.length;
@@ -4160,6 +4161,114 @@
       <div class="scroll pad">${sectionBar}${tabBar}${list}</div>${delSheet}</div>`;
   }
 
+  // ---- Home city picker (bundled US Census city list, no paid APIs) ----
+  let cityIndexPromise = null;
+  let cityIndex = null;
+  function loadCityIndex() {
+    if (cityIndex) return Promise.resolve(cityIndex);
+    if (!window.RaveCities) return Promise.reject(new Error("City search didn't load. Reload Raveheart and try again."));
+    if (!cityIndexPromise) {
+      cityIndexPromise = fetch("/us-cities.json", { credentials: "same-origin" })
+        .then((r) => { if (!r.ok) throw new Error("City list unavailable"); return r.json(); })
+        .then((d) => { cityIndex = window.RaveCities.makeIndex(d.cities || []); return cityIndex; })
+        .catch((err) => { cityIndexPromise = null; throw err; });
+    }
+    return cityIndexPromise;
+  }
+  function cityField(ctx) { return ctx === "edit" ? "editHomeLocation" : "cityQ"; }
+  function cityPickerHtml(ctx) {
+    const field = cityField(ctx);
+    const geo = typeof navigator !== "undefined" && navigator.geolocation;
+    return `<div class="city-picker" data-city-ctx="${ctx}">
+      <div class="city-input-wrap">
+        <svg class="city-pin" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+        <input data-field="${field}" data-city-input="${ctx}" type="search" aria-label="Search for your city" placeholder="Search your city, e.g. Provo" value="${esc(state.drafts[field] || "")}" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="search" />
+      </div>
+      ${geo ? `<button type="button" class="city-gps" data-act="city-use-location" data-ctx="${ctx}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.94 3A9 9 0 0 0 13 3.06V1h-2v2.06A9 9 0 0 0 3.06 11H1v2h2.06A9 9 0 0 0 11 20.94V23h2v-2.06A9 9 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>Use my current location</button>` : ""}
+      <div class="city-results" data-city-results="${ctx}" role="listbox" aria-label="Matching cities"></div>
+      <div class="city-err" data-city-err="${ctx}" role="alert">${esc((state.cityErr && state.cityErr[ctx]) || "")}</div>
+    </div>`;
+  }
+  function setCityErr(ctx, msg) {
+    state.cityErr = state.cityErr || {};
+    state.cityErr[ctx] = msg || "";
+    const el = document.querySelector('[data-city-err="' + ctx + '"]');
+    if (el) el.textContent = msg || "";
+  }
+  function paintCityResults(ctx, opts) {
+    const box = document.querySelector('[data-city-results="' + ctx + '"]');
+    if (!box) return;
+    const q = String(state.drafts[cityField(ctx)] || "");
+    // In Edit Profile the list only opens once you start typing.
+    if (ctx === "edit" && !(opts && opts.typed)) { box.innerHTML = ""; return; }
+    if (!cityIndex) {
+      box.innerHTML = `<div class="city-loading"><span class="spin"></span> Loading cities…</div>`;
+      loadCityIndex().then(() => paintCityResults(ctx, opts)).catch((err) => { box.innerHTML = ""; setCityErr(ctx, (err && err.message) || "Couldn't load cities."); });
+      return;
+    }
+    const C = window.RaveCities;
+    const hits = C.search(cityIndex, q, 8);
+    let html = "";
+    if (!q.trim()) html += `<div class="city-head">Popular in Utah</div>`;
+    html += hits.map((c) => `<button type="button" class="city-opt" role="option" data-act="city-pick" data-ctx="${ctx}" data-label="${esc(C.label(c))}"><span class="nm">${esc(c.name)}</span><span class="st">${esc(C.STATES[c.st] || c.st)}</span></button>`).join("");
+    if (q.trim()) {
+      const n = C.normalize(cityIndex, q);
+      if (n.value && !n.known) {
+        html += `<button type="button" class="city-opt custom" role="option" data-act="city-pick" data-ctx="${ctx}" data-label="${esc(n.value)}"><span class="nm">Use “${esc(n.value)}”</span><span class="st">Not listed</span></button>`;
+      } else if (!hits.length) {
+        html += `<div class="city-empty">No match yet. Add the state, like <b>Kamas, UT</b>.</div>`;
+      }
+    }
+    box.innerHTML = html;
+  }
+  function hydrateCityPickers() {
+    document.querySelectorAll("[data-city-input]").forEach((inp) => {
+      const ctx = inp.getAttribute("data-city-input");
+      if (ctx === "onboard") paintCityResults(ctx);
+    });
+  }
+  async function pickHomeCity(ctx, value) {
+    setCityErr(ctx, "");
+    if (ctx === "edit") {
+      state.drafts.editHomeLocation = value;
+      const inp = document.querySelector('[data-city-input="edit"]');
+      if (inp) { inp.value = value; inp.blur(); }
+      const box = document.querySelector('[data-city-results="edit"]');
+      if (box) box.innerHTML = "";
+      return;
+    }
+    try {
+      const data = await api("/api/me", { method: "PUT", body: { homeLocation: value, homeCityStrict: true } });
+      if (data && data.user) state.me = data.user;
+      state.drafts.cityQ = "";
+      state.cityChanging = false;
+      render();
+    } catch (err) {
+      setCityErr(ctx, (err && err.message) || "Couldn't save your city. Try again.");
+    }
+  }
+  function currentPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) return reject(new Error("Location isn't available on this device."));
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        (err) => reject(new Error(err && err.code === 1 ? "Location is off for Raveheart. Search for your city instead." : "Couldn't find your location. Search for your city instead.")),
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 10 * 60 * 1000 }
+      );
+    });
+  }
+  async function useLocationForCity(ctx) {
+    setCityErr(ctx, "");
+    try {
+      const [idx, pos] = await Promise.all([loadCityIndex(), currentPosition()]);
+      const hit = window.RaveCities.nearest(idx, pos.lat, pos.lng, 40);
+      if (!hit) { setCityErr(ctx, "We couldn't match your location to a US city. Search for it instead."); return; }
+      await pickHomeCity(ctx, hit.label);
+    } catch (err) {
+      setCityErr(ctx, (err && err.message) || "Couldn't find your location.");
+    }
+  }
+
   function viewAuth() {
     const mode = state.overlay && state.overlay.type === "signup" ? "signup" : (state.overlay && state.overlay.type === "forgot" ? "forgot" : "login");
     const cfg = state.authConfig || {};
@@ -4226,13 +4335,20 @@
   function viewOnboard() {
     const s = state.onboardStep;
     const me = state.me || { vibes: [], looking: [], events: [], prompts: [], photos: [] };
-    const titles = ["What's your sound?", "Who are you looking for?", "Where might you be?", "Add a prompt", "Add a photo", "PLUR, always."];
+    const titles = ["Where do you live?", "What's your sound?", "Who are you looking for?", "Where might you be?", "Add a prompt", "Add a photo", "PLUR, always."];
     let body = "";
     if (s === 0) {
+      const city = me.homeLocation || "";
+      body = city && !state.cityChanging
+        ? `<p class="sub" style="margin-bottom:14px">Your city shows on your profile so people nearby can find you. Only your city, never your exact location.</p>
+          <div class="city-chosen"><svg class="city-pin" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+            <div class="nm">${esc(city)}</div><button type="button" class="city-change" data-act="city-change">Change</button></div>`
+        : `<p class="sub" style="margin-bottom:14px">Pick the city you live in. It shows on your profile so people nearby can find you. Only your city, never your exact location.</p>${cityPickerHtml("onboard")}`;
+    } else if (s === 1) {
       body = `<div class="label">Your genre badges</div><p class="sub" style="margin-bottom:8px">Pick up to ${MAX_GENRES}. These show on your profile and in Discover.</p><div class="chips">${genreCatalog().map((g) =>
         `<button type="button" class="chip genre-pick g-${esc(g.id)}${me.vibes.includes(g.id) ? " on" : ""}" data-act="toggle-vibe" data-id="${esc(g.id)}">${esc(g.name)}</button>`
       ).join("")}</div>`;
-    } else if (s === 1) {
+    } else if (s === 2) {
       body = `<div class="label">Gender <span class="tiny" style="font-weight:500">(optional)</span></div>
         <div class="chips">${GENDERS.map((g) =>
           `<button type="button" class="chip${(me.gender || state.drafts.gender) === g.id ? " on" : ""}" data-act="set-onboard-gender" data-id="${g.id}">${esc(g.label)}</button>`
@@ -4245,10 +4361,10 @@
         <div class="label">Open to</div><div class="chips">${LOOKING.map((v) =>
         `<button class="chip${me.looking.includes(v.id) ? " on" : ""}" data-act="toggle-look" data-id="${v.id}">${esc(v.label)}</button>`
       ).join("")}</div><p class="sub">Be honest — consent starts here.</p>`;
-    } else if (s === 2) {
+    } else if (s === 3) {
       body = `<div class="label">Shows I'm going to</div><p class="sub" style="margin-bottom:8px">Real SLC raves and concerts. Pick the ones you might hit — search or scroll by date.</p>${
         (state.eventsLoaded && !pickableEvents().length) ? `<p class="muted">No upcoming shows are listed right now. Tap Continue — you can pick shows later from the Events tab.</p>` : showPickerField("onboard")}`;
-    } else if (s === 3) {
+    } else if (s === 4) {
       body = `<p class="sub" style="margin-bottom:12px">People can like a specific prompt, Hinge-style.</p>`;
       (me.prompts || []).forEach((pr, i) => {
         body += `<div class="prompt" style="padding-bottom:20px;margin-bottom:10px"><div class="q">${esc(pr.q)}</div><div class="a" style="font-size:18px">${esc(pr.a)}</div>
@@ -4263,7 +4379,7 @@
             <button class="btn sm primary" style="margin-top:10px" data-act="add-prompt">Add this prompt</button>`;
         }
       }
-    } else if (s === 4) {
+    } else if (s === 5) {
       const hasPhoto = hasRealPhoto(me.photos);
       body = `<p class="sub">${hasPhoto ? "Looking good. You can add up to 6 photos, set a main, or rearrange them." : "Add a photo so people can recognize you on the floor. Take one or pick from your library. You can skip and add one later, but profiles with photos get more likes."}</p>
         <div style="display:flex;justify-content:center;margin:16px 0 8px">${profileAvatarEditor(me)}</div>
@@ -4272,12 +4388,12 @@
       body = `<div class="notice warn"><strong>PLUR, always.</strong> Ask before you touch, wait for a yes, and look out for each other. Dates and hookups are fine — pressure is not.</div>
         <p class="sub">You can share a meetup note with a friend at a show, and you can report or block anyone at any time.</p>`;
     }
-    const can = (s === 0 && me.vibes.length) || (s === 1 && me.looking.length && (me.meetIntent || state.drafts.meetIntent)) || s === 2 || (s === 3 && me.prompts.length >= 1) || s === 4 || s === 5;
+    const can = (s === 0 && Boolean(me.homeLocation)) || (s === 1 && me.vibes.length) || (s === 2 && me.looking.length && (me.meetIntent || state.drafts.meetIntent)) || s === 3 || (s === 4 && me.prompts.length >= 1) || s === 5 || s === 6;
     return `<div class="screen top-pad"><div class="scroll pad">${beads(6, "sm")}
       <div class="wordmark grad" style="font-size:12px;margin:10px 0 18px;text-align:center">Raveheart</div>
       <h2 class="h2">${titles[s]}</h2>${body}</div>
       <div style="padding:10px 18px calc(16px + var(--safe-b))">
-        <button class="btn primary" data-act="onboard-next" ${can ? "" : "disabled"}>${s === 5 ? "Enter Raveheart" : "Continue"}</button>
+        <button class="btn primary" data-act="onboard-next" ${can ? "" : "disabled"}>${s === 6 ? "Enter Raveheart" : "Continue"}</button>
         ${s > 0 ? `<button class="btn ghost" data-act="onboard-back" style="margin-top:8px">Back</button>` : ""}
       </div></div>`;
   }
@@ -4335,6 +4451,7 @@
     prompts.slice(1).forEach((pr) => parts.push(promptEl(p, pr)));
     const discoChips = [];
     if (p.age) discoChips.push(`<span class="chip soft">${esc(p.age)}</span>`);
+    if (p.homeLocation) discoChips.push(`<span class="chip soft city-chip">${esc(p.homeLocation)}</span>`);
     if (meetIntentChip(p)) discoChips.push(meetIntentChip(p));
     if ((p.looking || []).length) {
       discoChips.push(`<span class="chip soft">Looking for ${(p.looking || []).map((lid) => lookingLabel(lid)).join(", ")}</span>`);
@@ -4993,7 +5110,7 @@
       <input data-field="editDob" type="date" value="${esc(state.drafts.editDob || "")}" />
       <p class="tiny">Used to confirm you're 18+.</p>
       <div class="label" style="margin-top:12px">Home city</div>
-      <input data-field="editHomeLocation" placeholder="e.g. Salt Lake City, Springville, or a local ZIP" value="${esc(state.drafts.editHomeLocation || "")}" />
+      ${cityPickerHtml("edit")}
       <div class="label" style="margin-top:12px">Bio</div>
       <textarea data-field="editBio" placeholder="A little about you...">${esc(state.drafts.editBio || "")}</textarea>`);
     const aboutSec = sec("About you", "", `
@@ -6391,6 +6508,7 @@
       if (busyActs.has(k)) { n.classList.add("busy"); n.setAttribute("aria-busy", "true"); }
     });
     hydrateLazy(root);
+    try { hydrateCityPickers(); } catch (_) {}
     if (window.KandiTrades && KandiTrades.afterRender) {
       try { KandiTrades.afterRender(); } catch (_) {}
     }
@@ -7338,9 +7456,13 @@
         state.me = data.user; render(); return;
       }
       if (act === "onboard-next") {
-        if (state.onboardStep < 5) { state.onboardStep += 1; if (state.onboardStep === 2 && !state.events.length) await loadEvents(); render(); return; }
+        state.cityChanging = false;
+        if (state.onboardStep < 6) { state.onboardStep += 1; if (state.onboardStep === 3 && !state.events.length) await loadEvents(); render(); return; }
         state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); maybeShowAmbassadorNotice(); render(); return;
       }
+      if (act === "city-pick") { await pickHomeCity(el.getAttribute("data-ctx") || "onboard", el.getAttribute("data-label") || ""); return; }
+      if (act === "city-use-location") { await useLocationForCity(el.getAttribute("data-ctx") || "onboard"); return; }
+      if (act === "city-change") { state.cityChanging = true; state.drafts.cityQ = ""; render(); const inp = document.querySelector('[data-city-input="onboard"]'); if (inp) inp.focus(); return; }
       if (act === "onboard-back") { state.onboardStep = Math.max(0, state.onboardStep - 1); render(); return; }
       if (act === "tab") {
         if (state.storyViewer) { stopStoryPlayback(); state.storyViewer = null; }
@@ -8604,7 +8726,7 @@
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
     "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-suggest-set", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "admin-delete-user", "admin-delete-cancel",
-    "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters",
+    "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",
     "clear-composer-media", "remove-composer-photo", "same-show", "pick-same-event", "meet-event",
@@ -8869,6 +8991,8 @@
     }
     state.drafts[field] = v;
     if (field === "showPickQ" && state.showPicker) { state.showPicker.q = v; filterShowPicker(); }
+    const cityCtx = e.target.getAttribute("data-city-input");
+    if (cityCtx) { setCityErr(cityCtx, ""); paintCityResults(cityCtx, { typed: true }); }
   });
   root.addEventListener("change", (e) => {
     const field = e.target.getAttribute("data-field");

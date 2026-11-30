@@ -47,6 +47,7 @@ const mailer = require("./email");
 const songs = require("./song");
 const followRules = require("./follow-rules");
 const ageCheck = require("./age-check");
+const homeCity = require("./home-city");
 const showCrew = require("./show-crew");
 const { installSafety } = require("./safety");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
@@ -163,7 +164,7 @@ let indexHtmlCache = null;
 function sendIndex(req, res) {
   if (!indexHtmlCache) {
     indexHtmlCache = fs.readFileSync(path.join(root, "public", "index.html"), "utf8")
-      .replace(/(href|src)="\/(styles\.css|design\.css|show-crew\.css|trades\.css|app\.js|video-prep\.js|show-crew\.js|trades\.js)"/g, `$1="/$2?v=${BUILD}"`);
+      .replace(/(href|src)="\/(styles\.css|design\.css|show-crew\.css|trades\.css|app\.js|video-prep\.js|show-crew\.js|trades\.js|city-picker\.js)"/g, `$1="/$2?v=${BUILD}"`);
   }
   noStore(res);
   try { referrals.stamp(req, res); } catch (_) {}
@@ -523,7 +524,7 @@ app.post("/api/signup", async (req, res) => {
   if (dob && dob.age != null && dob.age !== age) {
     // Birthday is the source of truth for 18+.
   }
-  const homeLocation = clipText(req.body.homeLocation || req.body.home_location || "", 80, "");
+  const homeLocation = homeCity.cleanHomeLocation(clipText(req.body.homeLocation || req.body.home_location || "", 80, ""), 80);
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
   const exists = await db.prepare(`SELECT id FROM users WHERE lower(username)=?`).get(username);
@@ -789,7 +790,17 @@ app.put("/api/me", auth, async (req, res) => {
   }
   let homeLocation = req.user.home_location || "";
   if (body.homeLocation !== undefined || body.home_location !== undefined) {
-    homeLocation = clipText(body.homeLocation != null ? body.homeLocation : body.home_location, 80, "");
+    const rawCity = body.homeLocation != null ? body.homeLocation : body.home_location;
+    if (body.homeCityStrict) {
+      // Sign-up's "Where do you live?" step: must be a real "City, ST".
+      const city = homeCity.validateHomeCity(rawCity);
+      if (city.error) return res.status(400).json({ error: city.error, field: "homeLocation" });
+      const bad = city.known ? "" : contentRejected(city.value);
+      if (bad) return res.status(400).json({ error: bad, field: "homeLocation" });
+      homeLocation = city.value;
+    } else {
+      homeLocation = homeCity.cleanHomeLocation(clipText(rawCity, 80, ""), 80);
+    }
   }
   let instagram = req.user.instagram || "";
   if (body.instagram != null) {
@@ -1563,7 +1574,7 @@ app.post("/api/plus/claim-founding", auth, async (req, res) => {
   }
   if (body.homeLocation != null || body.home_location != null) {
     updates.push("home_location=?");
-    vals.push(clipText(body.homeLocation != null ? body.homeLocation : body.home_location, 80, ""));
+    vals.push(homeCity.cleanHomeLocation(clipText(body.homeLocation != null ? body.homeLocation : body.home_location, 80, ""), 80));
   }
   if (updates.length) {
     vals.push(req.user.id);

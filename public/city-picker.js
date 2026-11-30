@@ -1,0 +1,149 @@
+/* Raveheart home-city picker core: searching the bundled US city list (public/us-cities.json,
+   built from US Census 2023 Gazetteer + population estimates by scripts/build-us-cities.py),
+   normalizing "City, ST", and finding the nearest listed city to GPS coords. No network APIs.
+   Works in the browser (window.RaveCities) and in Node (require) so the server and tests share it. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.RaveCities = api;
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+  const STATES = {
+    AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut",
+    DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois",
+    IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+    MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana",
+    NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York",
+    NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+    RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+    VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+  };
+  const STATE_BY_NAME = {};
+  Object.keys(STATES).forEach((k) => { STATE_BY_NAME[STATES[k].toLowerCase()] = k; });
+  // Shown before the user types, and boosted in search: Wasatch Front / Utah County first.
+  const POPULAR = [
+    "Salt Lake City, UT", "Provo, UT", "Orem, UT", "Sandy, UT", "Springville, UT", "Lehi, UT", "West Jordan, UT",
+    "West Valley City, UT", "South Jordan, UT", "Ogden, UT", "Layton, UT", "Draper, UT", "Spanish Fork, UT",
+    "American Fork, UT", "Murray, UT", "Herriman, UT", "Millcreek, UT", "St. George, UT",
+  ];
+  const UTAH_BOOST = 25;
+  const MAX_LEN = 80;
+
+  function fold(s) {
+    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/\bsaint\b/g, "st").replace(/\bst\.\s*/g, "st ").replace(/\bft\.?\s/g, "fort ").replace(/\bmt\.?\s/g, "mount ")
+      .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function stateCode(s) {
+    const t = String(s || "").trim().replace(/\.$/, "");
+    if (!t) return "";
+    const up = t.toUpperCase();
+    if (STATES[up]) return up;
+    return STATE_BY_NAME[t.toLowerCase()] || "";
+  }
+  function label(c) { return c.name + ", " + c.st; }
+
+  // rows: [name, st, lat, lng, population]
+  function makeIndex(rows) {
+    const list = (rows || []).map((r) => ({ name: r[0], st: r[1], lat: r[2], lng: r[3], pop: r[4] || 0, key: fold(r[0]) }));
+    const byLabel = new Map();
+    list.forEach((c) => { const k = c.key + "|" + c.st; if (!byLabel.has(k)) byLabel.set(k, c); });
+    return { list, byLabel };
+  }
+  function lookup(index, name, st) {
+    if (!index) return null;
+    return index.byLabel.get(fold(name) + "|" + st) || null;
+  }
+  // Split "Sandy, UT" / "Sandy UT" / "Sandy, Utah" into parts.
+  function splitQuery(q) {
+    const raw = String(q || "").trim();
+    let m = raw.match(/^(.*?),\s*([A-Za-z .]*)$/);
+    if (m) return { city: m[1].trim(), st: m[2].trim(), hadComma: true };
+    m = raw.match(/^(.*\S)\s+([A-Za-z]{2})$/);
+    if (m && STATES[m[2].toUpperCase()]) return { city: m[1].trim(), st: m[2], hadComma: false };
+    // "Sandy Utah", "Portland New York"
+    const words = raw.split(/\s+/);
+    for (let n = 3; n >= 1; n--) {
+      if (words.length <= n) continue;
+      const tail = words.slice(-n).join(" ");
+      if (STATE_BY_NAME[tail.toLowerCase()]) return { city: words.slice(0, -n).join(" "), st: tail, hadComma: false };
+    }
+    return { city: raw, st: "", hadComma: false };
+  }
+  function score(c) { return c.pop * (c.st === "UT" ? UTAH_BOOST : 1); }
+
+  function search(index, q, limit) {
+    const max = limit || 8;
+    if (!index) return [];
+    const parts = splitQuery(q);
+    const cq = fold(parts.city);
+    if (!cq) {
+      return POPULAR.map((l) => { const s = splitQuery(l); return lookup(index, s.city, s.st); }).filter(Boolean).slice(0, max);
+    }
+    const stq = parts.st ? parts.st.toLowerCase() : "";
+    const stFull = stateCode(parts.st);
+    const hits = [];
+    for (const c of index.list) {
+      if (stq) {
+        const ok = stFull ? c.st === stFull : (c.st.toLowerCase().startsWith(stq) || STATES[c.st].toLowerCase().startsWith(stq));
+        if (!ok) continue;
+      }
+      let tier = -1;
+      if (c.key === cq) tier = 0;
+      else if (c.key.startsWith(cq)) tier = 1;
+      else if (c.key.indexOf(" " + cq) > 0) tier = 2;
+      if (tier < 0) continue;
+      hits.push({ c, tier });
+    }
+    hits.sort((a, b) => (a.tier - b.tier) || (score(b.c) - score(a.c)));
+    return hits.slice(0, max).map((h) => h.c);
+  }
+
+  // Validate/normalize a home city. Known cities come back in canonical "City, ST" form.
+  // Unlisted towns are fine as long as they look like "Town, ST" with a real US state.
+  function normalize(index, input) {
+    const raw = String(input == null ? "" : input).replace(/\s+/g, " ").trim();
+    if (!raw) return { error: "Pick the city you live in.", code: "empty" };
+    if (raw.length > MAX_LEN) return { error: "That city name is too long.", code: "long" };
+    const parts = splitQuery(raw);
+    const st = stateCode(parts.st);
+    if (!st) return { error: "Pick a city from the list, like Provo, UT.", code: "state" };
+    const city = parts.city.replace(/[,]+$/, "").trim();
+    if (city.length < 2 || !/^[\p{L}0-9 .'’()\-\/]+$/u.test(city) || !/\p{L}/u.test(city)) {
+      return { error: "Pick a city from the list, like Provo, UT.", code: "city" };
+    }
+    const hit = lookup(index, city, st);
+    if (hit) return { value: label(hit), known: true, city: hit };
+    const titled = city.split(" ").map((w) => (w === w.toLowerCase() || w === w.toUpperCase()) ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w).join(" ");
+    return { value: titled + ", " + st, known: false };
+  }
+
+  function distanceMiles(lat1, lng1, lat2, lng2) {
+    const R = 3958.8, toRad = (d) => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+  // Nearest listed city to a GPS fix, preferring bigger places when they're about as close.
+  function nearest(index, lat, lng, maxMiles) {
+    if (!index || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    let best = null, bestD = Infinity;
+    for (const c of index.list) {
+      const d = distanceMiles(lat, lng, c.lat, c.lng);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    if (!best || bestD > (maxMiles || 40)) return null;
+    // A tiny township next door shouldn't beat the city everyone knows: among places
+    // nearly as close, take the biggest.
+    const slack = Math.max(bestD * 1.5, bestD + 1.5);
+    let pick = best, pickD = bestD;
+    for (const c of index.list) {
+      if (c.pop <= pick.pop) continue;
+      const d = distanceMiles(lat, lng, c.lat, c.lng);
+      if (d <= slack) { pick = c; pickD = d; }
+    }
+    return { city: pick, miles: pickD, label: label(pick) };
+  }
+
+  return { STATES, POPULAR, fold, stateCode, splitQuery, makeIndex, lookup, search, normalize, nearest, distanceMiles, label, MAX_LEN };
+});
