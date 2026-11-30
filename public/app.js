@@ -940,6 +940,7 @@
     state.drafts.editAge = me.age != null ? String(me.age) : "";
     state.drafts.editDob = me.dateOfBirth || "";
     state.drafts.editHomeLocation = me.homeLocation || "";
+    if (state.cityTyping) state.cityTyping.edit = false;
     state.drafts.editHeightFt = ht.ft;
     state.drafts.editHeightIn = ht.inn;
     state.drafts.editFavoriteArtists = me.favoriteArtists || "";
@@ -4224,11 +4225,14 @@
   function hydrateCityPickers() {
     document.querySelectorAll("[data-city-input]").forEach((inp) => {
       const ctx = inp.getAttribute("data-city-input");
+      // Re-renders (likes, notifications) rebuild the form; keep an open suggestion list open.
       if (ctx === "onboard") paintCityResults(ctx);
+      else if (state.cityTyping && state.cityTyping[ctx]) paintCityResults(ctx, { typed: true });
     });
   }
   async function pickHomeCity(ctx, value) {
     setCityErr(ctx, "");
+    if (state.cityTyping) state.cityTyping[ctx] = false;
     if (ctx === "edit") {
       state.drafts.editHomeLocation = value;
       const inp = document.querySelector('[data-city-input="edit"]');
@@ -8992,7 +8996,7 @@
     state.drafts[field] = v;
     if (field === "showPickQ" && state.showPicker) { state.showPicker.q = v; filterShowPicker(); }
     const cityCtx = e.target.getAttribute("data-city-input");
-    if (cityCtx) { setCityErr(cityCtx, ""); paintCityResults(cityCtx, { typed: true }); }
+    if (cityCtx) { state.cityTyping = state.cityTyping || {}; state.cityTyping[cityCtx] = true; setCityErr(cityCtx, ""); paintCityResults(cityCtx, { typed: true }); }
   });
   root.addEventListener("change", (e) => {
     const field = e.target.getAttribute("data-field");
