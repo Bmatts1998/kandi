@@ -4107,7 +4107,9 @@
     const tabBar = `<div class="chips" style="margin:4px 0 14px">${tabs.map(([id, label]) => `<button type="button" class="chip${o.status === id ? " on" : ""}" data-act="admin-verify-filter" data-id="${id}">${label}</button>`).join("")}</div>`;
     const fmtDay = (iso) => {
       if (!iso) return "";
-      const d = new Date(String(iso).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso)) ? "" : "Z"));
+      let t = String(iso).trim().replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00");
+      if (!/[zZ]|[+-]\d\d:?\d\d$/.test(t)) t += "Z";
+      const d = new Date(t);
       if (isNaN(d)) return String(iso).slice(0, 10);
       return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
     };

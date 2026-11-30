@@ -1129,6 +1129,7 @@ app.post("/api/like", auth, async (req, res) => {
   const targetId = String(req.body.targetId || "0");
   const comment = String(req.body.comment || "").slice(0, 280);
   if (!toId || toId === req.user.id) return res.status(400).json({ error: "Invalid like." });
+  if (blockIfSelfieRequired(req, res)) return;
   if ((await blockedSet(req.user.id)).has(toId)) return res.status(400).json({ error: "You can't like this person." });
   const targetUser = await db.prepare(`SELECT * FROM users WHERE id=?`).get(toId);
   if (!targetUser) return res.status(404).json({ error: "That profile isn't available." });
@@ -1142,7 +1143,6 @@ app.post("/api/like", auth, async (req, res) => {
       suggestedMode,
     });
   }
-  if (blockIfSelfieRequired(req, res)) return;
   if (!isPlus(req.user) && await likesUsedToday(req.user.id) >= DAILY_LIKES) {
     return res.status(402).json({ error: "You're out of free likes today.", code: "plus_required", reason: "likes" });
   }
