@@ -217,7 +217,7 @@ async function markDisappearRead(db, { match, readerId, messageIds, broadcastToU
   return { readIds: newly, readAt: newly.length ? now : null };
 }
 
-function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadcastToUser, sharedShows, getDemoChat }) {
+function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadcastToUser, sharedShows, getDemoChat, selfieGate }) {
   const db = () => getDb();
 
   async function requireMatch(req, res, otherId) {
@@ -302,6 +302,7 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
 
   app.post("/api/chats/:userId", auth, maybeChatUpload, async (req, res) => {
     const otherId = Number(req.params.userId);
+    if (typeof selfieGate === "function" && selfieGate(req, res)) return;
     const match = await requireMatch(req, res, otherId);
     if (!match) return;
 

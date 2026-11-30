@@ -2042,6 +2042,11 @@
             state.view = "verify"; state.overlay = null; state.err = "";
             render();
           }
+          if (res.status === 403 && data && data.code === "selfie_required" && state.me) {
+            if (data.selfie) state.me.selfie = data.selfie;
+            const note = data.error || "";
+            setTimeout(() => { openGetVerified({ gateNote: note }); }, 0);
+          }
           if (res.status === 401 && state.view === "app" && !/^\/api\/(login|signup|claim)/.test(path)) {
             state.me = null; state.view = "auth"; state.overlay = null;
             state.err = "Your session ended. Log in again.";
@@ -2251,6 +2256,17 @@
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && state.view === "verify" && state.me) { handle("verify-check", null, { quiet: true }); return; }
     if (document.hidden || !state.me || state.view !== "app") return;
+    if (!state.selfieCheckedAt || Date.now() - state.selfieCheckedAt > 2 * 60 * 1000) {
+      state.selfieCheckedAt = Date.now();
+      api("/api/verification").then((d) => {
+        if (!d || !d.selfie || !state.me) return;
+        const was = JSON.stringify(state.me.selfie || null);
+        state.me.selfie = d.selfie;
+        state.me.verificationStatus = d.status || "";
+        state.me.verified = Boolean(d.verified);
+        if (JSON.stringify(d.selfie) !== was) render();
+      }).catch(() => {});
+    }
     connectWs();
     quiet(Promise.all([loadInbound(), loadMatches(), loadNotifs()]));
   });
@@ -2626,7 +2642,7 @@
   }
   function verifiedBadge(person) {
     if (!person || !person.verified) return "";
-    return ` <span class="verified-badge" title="Selfie-verified">${kIcon("shield")}</span>`;
+    return ` <span class="verified-badge" title="Selfie-verified" aria-label="Verified">${kIcon("check")}</span>`;
   }
   function ambassadorBadge(person) {
     if (!person || !person.ambassador) return "";
@@ -2645,6 +2661,70 @@
   }
   function trustNote() {
     return `<p class="trust-note">${kIcon("shield")}<span>Real people only. Every profile can be selfie-verified, and we review reports and remove fakes and scammers fast.</span></p>`;
+  }
+  async function openGetVerified(opts) {
+    if (!state.me) return;
+    if (state.overlay && state.overlay.type === "getVerified" && !state.overlay.loading) {
+      if (opts && opts.gateNote) { state.overlay.gateNote = opts.gateNote; render(); }
+      return;
+    }
+    const returnTo = state.overlay && state.overlay.type === "settings" ? state.overlay : null;
+    state.overlay = { type: "getVerified", returnTo, loading: true, gateNote: (opts && opts.gateNote) || "" };
+    render();
+    try {
+      const data = await api("/api/verification");
+      if (data.selfie && state.me) state.me.selfie = data.selfie;
+      if (state.me && data.status != null) state.me.verificationStatus = data.status || "";
+      state.overlay = Object.assign({}, state.overlay, {
+        loading: false,
+        status: data.status || "",
+        pose: data.pose || {},
+        latest: data.latest || null,
+        retake: false,
+      });
+    } catch (err) {
+      state.overlay = Object.assign({}, state.overlay, { loading: false });
+      toast(err.message || "Couldn't open verification.", "err");
+    }
+    render();
+  }
+  function selfieInfo() {
+    return (state.me && state.me.selfie) || null;
+  }
+  // Friendly nudge for anyone without a badge. Dismissing hides it for 3 days.
+  function selfieBannerHtml() {
+    const s = selfieInfo();
+    if (!s || !s.showBanner || s.blocked) return "";
+    if (s.state === "pending") {
+      return `<div class="nudge selfie-nudge"><span class="selfie-nudge-ic">${kIcon("check")}</span><div class="grow"><strong>Selfie in review</strong><p>${s.mustVerify ? "You can like and message as soon as it's approved." : "Your verified badge shows up once it's approved."}</p></div></div>`;
+    }
+    let hidden = 0;
+    try { hidden = Number(localStorage.getItem("rh-hide-selfie-banner") || 0); } catch (_) {}
+    if (!s.mustVerify && hidden && Date.now() - hidden < 3 * 24 * 3600 * 1000) return "";
+    const line = s.mustVerify
+      ? "Take a quick selfie to get a verified badge and start liking and messaging."
+      : "Take a quick selfie to get a verified badge.";
+    return `<div class="nudge selfie-nudge"><span class="selfie-nudge-ic">${kIcon("check")}</span><div class="grow"><strong>Verify you're real</strong><p>${esc(s.state === "rejected" ? "Your last selfie didn't match. Try another quick one." : line)}</p></div>
+      <button type="button" class="btn sm primary" data-act="open-get-verified">Verify</button>
+      ${s.mustVerify ? "" : `<button type="button" class="icon-btn" data-act="dismiss-selfie-banner" aria-label="Dismiss">✕</button>`}</div>`;
+  }
+  // Blocking screen for accounts an admin flagged "verification required".
+  function viewSelfieGate() {
+    const o = state.overlay;
+    if (o && o.type === "getVerified") return viewGetVerified(o, { gate: true });
+    const me = state.me || {};
+    const s = selfieInfo() || {};
+    return `<div class="screen splash top-pad"><div class="inner auth-card">
+      <div class="selfie-gate-ic">${kIcon("check")}</div>
+      <h1 class="wordmark grad">Raveheart</h1>
+      <h2 class="h2" style="margin-top:18px">Verify you're real</h2>
+      <p class="sub">To keep Raveheart safe, we need a quick selfie before you keep going. It takes a few seconds and gets you a verified badge.</p>
+      ${s.state === "rejected" ? `<div class="notice warn" style="margin-top:12px">Your last selfie didn't match your profile photos. Try again with a clear photo of your face.</div>` : ""}
+      <button type="button" class="btn primary" data-act="open-get-verified" style="margin-top:20px">Take a selfie</button>
+      <p class="tiny" style="margin-top:10px">Your selfie stays private. Only our review team sees it.</p>
+      <button type="button" class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
+      <p class="tiny" style="margin-top:16px">@${esc(me.username || "")} · <a href="/support" style="color:var(--muted)">Support</a></p>
+    </div></div>`;
   }
   function verifyStatusCopy(status) {
     if (status === "approved") return "You're selfie-verified. The badge shows on your profile and in Discover.";
@@ -3822,8 +3902,9 @@
   }
 
 
-  function viewGetVerified(o) {
+  function viewGetVerified(o, opts) {
     const me = state.me || {};
+    const gate = Boolean(opts && opts.gate);
     const st = (o && o.status) || me.verificationStatus || "";
     const pose = (o && o.pose) || {};
     const reason = o && o.latest && o.latest.reason;
@@ -3854,15 +3935,20 @@
           <p class="muted" style="margin-top:6px">${esc(pose.hint || "Hold the pose clearly, with your face in frame.")}</p>
         </div>
         ${preview ? `<div class="verify-preview" style="background-image:url('${esc(preview)}')"></div><p class="tiny" style="margin-top:8px;text-align:center">This stays private. Only our review team sees it.</p>` : ""}
-        <label class="btn ${preview ? "ghost" : "primary"}" style="margin-top:16px;display:block;text-align:center">
+        <label class="btn ${preview ? "ghost" : "primary"}" style="margin-top:16px;display:flex;align-items:center;justify-content:center;text-align:center">
           ${preview ? "Retake selfie" : "Open camera"}
           <input class="file-sr" type="file" accept="image/*" capture="user" data-act-file="verify-selfie" aria-label="Take a live selfie" />
+        </label>
+        <label class="verify-alt">
+          Camera not opening? Choose a recent photo instead
+          <input class="file-sr" type="file" accept="image/*" data-act-file="verify-selfie" aria-label="Choose a selfie from your photos" />
         </label>
         ${preview ? `<button type="button" class="btn primary" style="margin-top:8px" data-act="verify-submit"${o.uploading ? " disabled" : ""}>${o.uploading ? "Sending…" : "Send for review"}</button>` : ""}
         <p class="tiny" style="margin-top:14px">${esc(verifyStatusCopy(""))}</p>`;
     }
-    return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Get verified</span></div></div>
-      <div class="scroll pad">${body}</div></div>`;
+    const note = o && o.gateNote && st !== "pending" ? `<div class="notice warn" style="margin-bottom:14px">${esc(o.gateNote)}</div>` : "";
+    return `<div class="${gate ? "screen" : "overlay"} top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Get verified</span></div></div>
+      <div class="scroll pad">${note}${body}</div></div>`;
   }
 
   function setTimeLabel(s) {
@@ -4017,30 +4103,59 @@
         <div class="scroll pad">${sectionBar}${list}</div></div>`;
     }
     const o = state.adminVerify || { status: "pending", requests: [], loading: true };
-    const tabs = [["pending", "Pending"], ["approved", "Approved"], ["rejected", "Rejected"], ["all", "All"]];
+    const tabs = [["pending", "Pending"], ["unverified", "Unverified"], ["approved", "Approved"], ["rejected", "Rejected"], ["all", "All"]];
     const tabBar = `<div class="chips" style="margin:4px 0 14px">${tabs.map(([id, label]) => `<button type="button" class="chip${o.status === id ? " on" : ""}" data-act="admin-verify-filter" data-id="${id}">${label}</button>`).join("")}</div>`;
+    const fmtDay = (iso) => {
+      if (!iso) return "";
+      const d = new Date(String(iso).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso)) ? "" : "Z"));
+      if (isNaN(d)) return String(iso).slice(0, 10);
+      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    };
     let list;
     if (o.loading) list = `<p class="muted">Loading…</p>`;
-    else if (!(o.requests || []).length) list = `<div class="empty"><p>No ${o.status === "all" ? "" : o.status + " "}requests right now.</p></div>`;
+    else if (!(o.requests || []).length) list = `<div class="empty"><p>${o.status === "unverified" ? "Everyone real is verified or in review." : "No " + (o.status === "all" ? "" : o.status + " ") + "requests right now."}</p></div>`;
     else list = (o.requests || []).map((r) => {
       const photos = (r.profilePhotos || []).map((url) => `<div class="admin-ph" style="background-image:url('${esc(mediaUrl(url, 480))}')"></div>`).join("");
-      const actions = r.status === "pending"
-        ? `<div class="row" style="margin-top:10px;gap:8px"><button type="button" class="btn sm primary" data-act="admin-verify-decide" data-id="${r.id}" data-decision="approve">Approve</button>
-            <button type="button" class="btn sm ghost" data-act="admin-verify-decide" data-id="${r.id}" data-decision="reject">Reject</button></div>
-            <input data-field="adminReason-${r.id}" placeholder="Optional note if you reject" value="${esc((state.drafts["adminReason-" + r.id] || ""))}" style="margin-top:8px" />`
-        : `<p class="tiny" style="margin-top:8px">${esc(r.status)}${r.reviewedAt ? " · " + esc(r.reviewedAt) : ""}${r.reason ? " · " + esc(r.reason) : ""}</p>`;
+      const facts = [r.age ? String(r.age) : "", r.city || "", r.signedUpAt ? "Joined " + fmtDay(r.signedUpAt) : ""].filter(Boolean).map(esc).join(" · ");
+      const flags = `${r.required ? `<span class="admin-flag req">Verification required</span>` : ""}${r.gated ? `<span class="admin-flag">New-account gate</span>` : ""}<span class="admin-flag">${esc(r.state || "")}</span>`;
+      const decide = r.status === "pending" && r.id
+        ? `<button type="button" class="btn sm primary" data-act="admin-verify-decide" data-id="${r.id}" data-decision="approve">Approve</button>
+            <button type="button" class="btn sm ghost" data-act="admin-verify-decide" data-id="${r.id}" data-decision="reject">Reject</button>`
+        : "";
+      const requireBtn = r.state === "verified" && r.status !== "approved"
+        ? ""
+        : `<button type="button" class="btn sm ghost" data-act="admin-require-verify" data-id="${r.userId}" data-decision="${r.required ? "clear" : "require"}">${r.required ? "Clear requirement" : "Require verification"}</button>`;
+      const delBtn = `<button type="button" class="btn sm danger-ghost" data-act="admin-delete-user" data-id="${r.userId}" data-username="${esc(r.username || "")}" data-name="${esc(r.name || "")}">Delete account</button>`;
+      const reviewed = r.status !== "pending" && r.status !== "unverified"
+        ? `<p class="tiny" style="margin-top:8px">${esc(r.status)}${r.reviewedAt ? " · " + esc(fmtDay(r.reviewedAt)) : ""}${r.reviewer ? " · by @" + esc(r.reviewer) : ""}${r.reason ? " · " + esc(r.reason) : ""}</p>`
+        : "";
+      const selfieCol = r.selfieUrl
+        ? `<div class="admin-ph selfie" style="background-image:url('${esc(r.selfieUrl)}')"></div>`
+        : `<div class="admin-ph selfie admin-ph-empty"><span class="tiny">No selfie yet</span></div>`;
       return `<div class="admin-verify-card">
         <div class="nm">${esc(r.name || "")} <span class="muted">@${esc(r.username || "")}</span></div>
-        <p class="sub" style="margin:6px 0 10px">Asked to pose: <strong>${esc(r.poseLabel || r.pose)}</strong>${r.poseHint ? " — " + esc(r.poseHint) : ""}</p>
+        <p class="tiny" style="margin-top:4px">${facts}${r.at && r.status !== "unverified" ? (facts ? " · " : "") + "Selfie " + esc(fmtDay(r.at)) : ""}</p>
+        <div class="admin-flags">${flags}</div>
+        ${r.poseLabel ? `<p class="sub" style="margin:6px 0 10px">Asked to pose: <strong>${esc(r.poseLabel || r.pose)}</strong>${r.poseHint ? " — " + esc(r.poseHint) : ""}</p>` : ""}
         <div class="admin-compare">
-          <div><div class="tiny">Selfie</div><div class="admin-ph selfie" style="background-image:url('${esc(r.selfieUrl)}')"></div></div>
+          <div><div class="tiny">Selfie</div>${selfieCol}</div>
           <div><div class="tiny">Profile photos</div><div class="admin-ph-row">${photos || "<span class='muted'>No photos</span>"}</div></div>
         </div>
-        ${actions}
+        ${r.status === "pending" && r.id ? `<input data-field="adminReason-${r.id}" placeholder="Optional note if you reject" value="${esc((state.drafts["adminReason-" + r.id] || ""))}" style="margin-top:10px" />` : ""}
+        <div class="admin-actions">${decide}${requireBtn}${delBtn}</div>
+        ${reviewed}
       </div>`;
     }).join("");
+    const del = state.adminDelete;
+    const delSheet = del ? `<div class="admin-modal-bg"><div class="admin-modal" role="dialog" aria-modal="true" aria-label="Delete account">
+        <h2 class="h2">Delete ${esc(del.name || "@" + del.username)}'s account?</h2>
+        <p class="sub" style="margin-top:8px">This permanently removes @${esc(del.username)} and their photos, posts, matches, and messages. It can't be undone.</p>
+        <input data-field="adminDeleteConfirm" placeholder="Type ${esc(del.username)} to confirm" value="${esc(state.drafts.adminDeleteConfirm || "")}" autocapitalize="none" autocorrect="off" spellcheck="false" style="margin-top:12px" />
+        <button type="button" class="btn danger" data-act="admin-delete-confirm" style="margin-top:12px">Delete account</button>
+        <button type="button" class="btn ghost" data-act="admin-delete-cancel" style="margin-top:8px">Cancel</button>
+      </div></div>` : "";
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Review verifications</span></div></div>
-      <div class="scroll pad">${sectionBar}${tabBar}${list}</div></div>`;
+      <div class="scroll pad">${sectionBar}${tabBar}${list}</div>${delSheet}</div>`;
   }
 
   function viewAuth() {
@@ -4197,7 +4312,7 @@
       : "";
     const mode = discoverMode();
     if (!p) {
-      return header("Raveheart", right) + `<div class="scroll pad">${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
+      return header("Raveheart", right) + `<div class="scroll pad">${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
           ? (allowedDiscoverModes(state.me).includes("friends") ? "No one in Dating mode right now. Try Friends, or check back when more ravers join." : "No one in Dating mode right now. Check back when more ravers join, or rewind a pass.")
           : (allowedDiscoverModes(state.me).includes("dating") ? "No one in Friends mode right now. Try Dating, or check back when more ravers join." : "No one in Friends mode right now. Check back when more ravers join, or rewind a pass."))}</p>
         ${trustNote()}
@@ -4235,7 +4350,7 @@
       ${upcomingBlock(shows, { hidden: showsHidden })}
       <div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>
       <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
-    return header("Raveheart", right) + `<div class="scroll">${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
+    return header("Raveheart", right) + `<div class="scroll">${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
         <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="Like ${esc(p.name)}">♥</button>
@@ -4602,6 +4717,7 @@
     </div>`;
     html += `<div class="scroll">`;
     html += storyBarHtml();
+    html += selfieBannerHtml();
     if (SC) html += SC.homeBannerHtml();
     if (state.me && !state.me.isDemo && !hasRealPhoto(state.me.photos) && !localStorage.getItem("kandi-hide-photo-nudge")) {
       html += `<div class="nudge"><div class="grow"><strong>Add a profile photo</strong><p>Ravers recognize you faster in the feed, in Discover, and in chat.</p></div>
@@ -6226,6 +6342,7 @@
     else if (state.view === "joinLanding") html = viewJoinLanding();
     else if (state.view === "adminVerify") html = viewAdminVerify();
     else if (state.view === "onboard") { html = viewOnboard(); if (state.showPicker) html = html.replace(/<\/div>\s*$/, viewShowPicker() + "</div>"); }
+    else if (state.me && state.me.selfie && state.me.selfie.blocked) html = viewSelfieGate();
     else {
       let body = "";
       if (state.tab === "home") body = viewHome();
@@ -7014,22 +7131,11 @@
         render(); return;
       }
       if (act === "open-get-verified") {
-        const returnTo = state.overlay && state.overlay.type === "settings" ? state.overlay : null;
-        state.overlay = { type: "getVerified", returnTo, loading: true };
-        render();
-        try {
-          const data = await api("/api/verification");
-          state.overlay = Object.assign({}, state.overlay, {
-            loading: false,
-            status: data.status || "",
-            pose: data.pose || {},
-            latest: data.latest || null,
-            retake: false,
-          });
-        } catch (err) {
-          state.overlay = Object.assign({}, state.overlay, { loading: false });
-          toast(err.message || "Couldn't open verification.", "err");
-        }
+        await openGetVerified({});
+        return;
+      }
+      if (act === "dismiss-selfie-banner") {
+        try { localStorage.setItem("rh-hide-selfie-banner", String(Date.now())); } catch (_) {}
         render(); return;
       }
       if (act === "verify-retake") {
@@ -7067,6 +7173,7 @@
           if (state.me) {
             state.me.verificationStatus = data.status || "pending";
             state.me.verified = false;
+            if (data.selfie) state.me.selfie = data.selfie;
           }
           if (o.previewUrl) try { URL.revokeObjectURL(o.previewUrl); } catch (_) {}
           state.overlay = { type: "getVerified", returnTo: o.returnTo, status: "pending", pose: data.pose || o.pose, latest: { status: "pending" }, retake: false };
@@ -7153,6 +7260,39 @@
           await loadAdminVerifications((state.adminVerify && state.adminVerify.status) || "pending");
         } catch (err) {
           toast(err.message || "Couldn't save that review.", "err");
+        }
+        return;
+      }
+      if (act === "admin-require-verify") {
+        const decision = (el && el.getAttribute("data-decision")) === "clear" ? "clear" : "require";
+        try {
+          await api("/api/admin/users/" + id + "/verification", { method: "POST", body: { action: decision } });
+          toast(decision === "require" ? "They'll have to send a selfie next time they open Raveheart." : "Requirement cleared.");
+          await loadAdminVerifications((state.adminVerify && state.adminVerify.status) || "pending");
+        } catch (err) {
+          toast(err.message || "Couldn't update that account.", "err");
+        }
+        return;
+      }
+      if (act === "admin-delete-user") {
+        state.adminDelete = { userId: id, username: (el && el.getAttribute("data-username")) || "", name: (el && el.getAttribute("data-name")) || "" };
+        state.drafts.adminDeleteConfirm = "";
+        render(); return;
+      }
+      if (act === "admin-delete-cancel") { state.adminDelete = null; render(); return; }
+      if (act === "admin-delete-confirm") {
+        const d = state.adminDelete;
+        if (!d) return;
+        const typed = String(state.drafts.adminDeleteConfirm || "").trim().toLowerCase();
+        if (typed !== String(d.username || "").toLowerCase()) { toast("Type their username exactly to confirm.", "err"); return; }
+        try {
+          await api("/api/admin/users/" + d.userId, { method: "DELETE", body: { confirm: typed } });
+          state.adminDelete = null;
+          state.drafts.adminDeleteConfirm = "";
+          toast("@" + d.username + "'s account was deleted.");
+          await loadAdminVerifications((state.adminVerify && state.adminVerify.status) || "pending");
+        } catch (err) {
+          toast(err.message || "Couldn't delete that account.", "err");
         }
         return;
       }
@@ -8451,6 +8591,7 @@
         render();
         return;
       }
+      if (e.data && e.data.code === "selfie_required") return;
       state.err = e.message || "Something went wrong. Try again.";
       render();
       if (state.view === "app" || state.view === "onboard") toast(state.err, "err");
@@ -8460,7 +8601,7 @@
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
-    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-suggest-set", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge",
+    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-suggest-set", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "admin-delete-user", "admin-delete-cancel",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",

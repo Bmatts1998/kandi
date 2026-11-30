@@ -48,6 +48,61 @@ function publicStatus(user) {
   return "";
 }
 
+// Stored verification_status values are '', pending, approved, rejected, stale.
+// Clients and the admin queue see the plain four: unverified, pending, verified, rejected.
+function verificationState(user) {
+  const st = publicStatus(user);
+  if (st === "approved") return "verified";
+  if (st === "pending" || st === "rejected") return st;
+  return "unverified";
+}
+
+// New-account gate is on in production (Postgres) unless KANDI_SELFIE_GATE=off.
+// Local SQLite runs and tests keep it off unless KANDI_SELFIE_GATE=on.
+function selfieGateActive(env) {
+  const e = env || process.env;
+  const v = String(e.KANDI_SELFIE_GATE || "").trim().toLowerCase();
+  if (v === "on" || v === "1" || v === "true") return true;
+  if (v === "off" || v === "0" || v === "false") return false;
+  return Boolean(e.DATABASE_URL);
+}
+
+function selfieExempt(user) {
+  return !user || Boolean(Number(user.is_demo)) || isAdminUser(user);
+}
+
+// What the signed-in user's own client needs to show the banner / blocking screen.
+function selfieState(user) {
+  const state = verificationState(user);
+  const exempt = selfieExempt(user);
+  const verified = state === "verified";
+  const required = !exempt && !verified && Number(user && user.verification_required) === 1;
+  const gated = !exempt && !verified && (required || Number(user && user.verification_gate) === 1);
+  return {
+    state,
+    required,
+    mustVerify: gated,
+    blocked: required && state !== "pending",
+    showBanner: !exempt && !verified,
+    submittedAt: (user && user.verification_submitted_at) || null,
+    reviewedAt: (user && user.verification_reviewed_at) || null,
+  };
+}
+
+const SELFIE_REQUIRED_ERROR = "Verify you're real with a quick selfie to start liking and messaging.";
+
+// Same style as the email/age gates: a 403 with a code the client turns into the selfie screen.
+function blockIfSelfieRequired(req, res) {
+  const s = selfieState(req.user);
+  if (!s.mustVerify) return false;
+  res.status(403).json({
+    error: s.state === "pending" ? "Your selfie is in review. You can like and message as soon as it's approved." : SELFIE_REQUIRED_ERROR,
+    code: "selfie_required",
+    selfie: s,
+  });
+  return true;
+}
+
 async function shrinkSelfie(buffer) {
   const out = await sharp(buffer, { failOn: "none", limitInputPixels: 40e6 })
     .rotate()
@@ -68,6 +123,16 @@ async function migrateVerification(db) {
     ["verified_photo", "TEXT DEFAULT ''"],
     ["verification_status", "TEXT DEFAULT ''"],
     ["is_admin", "INTEGER DEFAULT 0"],
+    // Selfie check v2: admin can flag an account as "verification required" (blocking
+    // screen until a selfie is sent), and accounts created while the gate is on must be
+    // verified before they can like or message. The submitted/reviewed columns mirror the
+    // latest request so the admin queue and the client don't need a join.
+    ["verification_required", "INTEGER DEFAULT 0"],
+    ["verification_gate", "INTEGER DEFAULT 0"],
+    ["verification_submitted_at", "TEXT"],
+    ["verification_reviewed_at", "TEXT"],
+    ["verification_reviewer_id", "INTEGER"],
+    ["verification_selfie_key", "TEXT"],
   ];
   const tablePg = `CREATE TABLE IF NOT EXISTS verification_requests (
     id SERIAL PRIMARY KEY,
@@ -141,7 +206,7 @@ function profilePhotoUrls(photosJson) {
   }
 }
 
-function installVerification({ app, getDb, auth, upload }) {
+function installVerification({ app, getDb, auth, upload, deleteAccount }) {
   const db = () => getDb();
 
   function requireAdmin(req, res) {
@@ -161,6 +226,7 @@ function installVerification({ app, getDb, auth, upload }) {
     res.json({
       status: publicStatus(user),
       verified: publicStatus(user) === "approved",
+      selfie: selfieState(user),
       pose,
       poses: POSES,
       latest: latest ? {
@@ -214,10 +280,13 @@ function installVerification({ app, getDb, auth, upload }) {
         const info = await db().prepare(
           `INSERT INTO verification_requests (user_id, pose, selfie_data, selfie_mime, status, created_at, reason, selfie_key, selfie_storage) VALUES (?,?,?,?,?,?,?,?,?)`
         ).run(req.user.id, pose.id, selfieData, "image/jpeg", "pending", now, "", selfieKey, selfieStorage);
-        await db().prepare(`UPDATE users SET verification_status='pending' WHERE id=?`).run(req.user.id);
+        await db().prepare(`UPDATE users SET verification_status='pending', verification_submitted_at=?, verification_selfie_key=?, verified_at=NULL WHERE id=?`)
+          .run(now, selfieKey || ("db:" + Number(info.lastInsertRowid)), req.user.id);
+        const fresh = await db().prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
         res.json({
           ok: true,
           status: "pending",
+          selfie: selfieState(fresh),
           id: Number(info.lastInsertRowid),
           pose,
           message: "Thanks — we'll review your selfie and add a verified badge if it matches your profile photos.",
@@ -250,30 +319,111 @@ function installVerification({ app, getDb, auth, upload }) {
     res.send(body);
   });
 
+  function cityOf(u) {
+    return String((u && (u.home_location || u.city)) || "");
+  }
+  function adminUserFields(u) {
+    return {
+      userId: Number(u.user_id || u.id),
+      username: u.username,
+      name: u.name,
+      age: u.age == null ? null : Number(u.age),
+      city: cityOf(u),
+      signedUpAt: u.created_at_user || u.created_at || null,
+      required: Number(u.verification_required) === 1,
+      gated: Number(u.verification_gate) === 1,
+      state: verificationState(u),
+      profilePhotos: profilePhotoUrls(u.photos),
+    };
+  }
+
+  const LIST_COLS = `v.id, v.user_id, v.pose, v.status, v.created_at, v.reviewed_at, v.reason, v.reviewer_id,
+    u.username, u.name, u.age, u.home_location, u.photos, u.verified_at, u.verification_status, u.verification_required,
+    u.verification_gate, u.created_at AS created_at_user, r.username AS reviewer_username`;
+
   app.get("/api/admin/verifications", auth, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const status = String(req.query.status || "pending");
-    const want = ["pending", "approved", "rejected", "all"].includes(status) ? status : "pending";
+    const want = ["pending", "approved", "rejected", "all", "unverified"].includes(status) ? status : "pending";
+    if (want === "unverified") {
+      // Real accounts with no badge and nothing waiting for review, newest first.
+      const users = await db().prepare(`SELECT u.* FROM users u
+        WHERE COALESCE(u.is_demo,0)=0 AND u.verified_at IS NULL
+          AND COALESCE(u.verification_status,'') <> 'pending' AND COALESCE(u.verification_status,'') <> 'approved'
+        ORDER BY u.id DESC LIMIT 120`).all();
+      return res.json({
+        requests: (users || []).filter((u) => !isAdminUser(u)).map((u) => Object.assign(adminUserFields(u), {
+          id: null,
+          status: "unverified",
+          at: u.verification_submitted_at || null,
+          reviewedAt: u.verification_reviewed_at || null,
+          reason: "",
+          selfieUrl: "",
+        })),
+      });
+    }
+    const base = `SELECT ${LIST_COLS} FROM verification_requests v JOIN users u ON u.id=v.user_id LEFT JOIN users r ON r.id=v.reviewer_id`;
     const rows = want === "all"
-      ? await db().prepare(`SELECT v.id, v.user_id, v.pose, v.status, v.created_at, v.reviewed_at, v.reason, u.username, u.name, u.photos, u.verified_at, u.verification_status FROM verification_requests v JOIN users u ON u.id=v.user_id WHERE v.status<>'superseded' ORDER BY v.id DESC LIMIT 80`).all()
-      : await db().prepare(`SELECT v.id, v.user_id, v.pose, v.status, v.created_at, v.reviewed_at, v.reason, u.username, u.name, u.photos, u.verified_at, u.verification_status FROM verification_requests v JOIN users u ON u.id=v.user_id WHERE v.status=? ORDER BY v.id DESC LIMIT 80`).all(want);
+      ? await db().prepare(`${base} WHERE v.status<>'superseded' ORDER BY v.id DESC LIMIT 80`).all()
+      : await db().prepare(`${base} WHERE v.status=? ORDER BY v.id DESC LIMIT 80`).all(want);
     res.json({
-      requests: (rows || []).map((r) => ({
+      requests: (rows || []).map((r) => Object.assign(adminUserFields(r), {
         id: Number(r.id),
-        userId: Number(r.user_id),
-        username: r.username,
-        name: r.name,
         pose: r.pose,
         poseLabel: (poseById(r.pose) && poseById(r.pose).label) || r.pose,
         poseHint: (poseById(r.pose) && poseById(r.pose).hint) || "",
         status: r.status,
         at: r.created_at,
         reviewedAt: r.reviewed_at,
+        reviewer: r.reviewer_username || null,
         reason: r.reason || "",
         selfieUrl: "/api/verification/photo/" + Number(r.id),
-        profilePhotos: profilePhotoUrls(r.photos),
       })),
     });
+  });
+
+  // Flag (or unflag) an account so it gets the blocking selfie screen on next open.
+  app.post("/api/admin/users/:id/verification", auth, async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = Number(req.params.id);
+    const action = String((req.body && req.body.action) || "").toLowerCase();
+    if (!Number.isInteger(id) || id < 1 || (action !== "require" && action !== "clear")) {
+      return res.status(400).json({ error: "Choose require or clear." });
+    }
+    const user = await db().prepare(`SELECT * FROM users WHERE id=?`).get(id);
+    if (!user) return res.status(404).json({ error: "Account not found." });
+    if (Number(user.is_demo)) return res.status(400).json({ error: "Sample profiles don't need verification." });
+    if (isAdminUser(user)) return res.status(400).json({ error: "Admins don't need verification." });
+    if (action === "require") {
+      // Requiring a fresh check also pulls an existing badge.
+      await db().prepare(`UPDATE users SET verification_required=1, verified_at=NULL,
+        verification_status=CASE WHEN verification_status='pending' THEN 'pending' ELSE '' END,
+        verification_reviewed_at=?, verification_reviewer_id=? WHERE id=?`).run(new Date().toISOString(), req.user.id, id);
+    } else {
+      await db().prepare(`UPDATE users SET verification_required=0 WHERE id=?`).run(id);
+    }
+    const fresh = await db().prepare(`SELECT * FROM users WHERE id=?`).get(id);
+    res.json({ ok: true, user: adminUserFields(fresh) });
+  });
+
+  // Admin account removal reuses the same cleanup as self-delete.
+  app.delete("/api/admin/users/:id", auth, async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "Bad account id." });
+    const user = await db().prepare(`SELECT * FROM users WHERE id=?`).get(id);
+    if (!user) return res.status(404).json({ error: "Account not found." });
+    if (Number(user.id) === Number(req.user.id)) return res.status(400).json({ error: "Use Settings to delete your own account." });
+    if (Number(user.is_demo)) return res.status(400).json({ error: "Sample profiles can't be deleted here." });
+    if (isAdminUser(user)) return res.status(400).json({ error: "Admin accounts can't be deleted here." });
+    const confirm = String((req.body && req.body.confirm) || "").trim().toLowerCase();
+    if (confirm !== String(user.username || "").toLowerCase()) {
+      return res.status(400).json({ error: "Type their username to confirm." });
+    }
+    if (typeof deleteAccount !== "function") return res.status(500).json({ error: "Account deletion isn't available." });
+    await deleteAccount(user);
+    console.log("admin " + req.user.id + " deleted account " + id);
+    res.json({ ok: true, deleted: id });
   });
 
   app.post("/api/admin/verifications/:id", auth, async (req, res) => {
@@ -293,12 +443,14 @@ function installVerification({ app, getDb, auth, upload }) {
       .run(next, now, req.user.id, reason, id);
     const user = await db().prepare(`SELECT * FROM users WHERE id=?`).get(row.user_id);
     if (action === "approve") {
-      await db().prepare(`UPDATE users SET verified_at=?, verification_status='approved', verified_photo=? WHERE id=?`)
-        .run(now, mainPhotoKey(user && user.photos), row.user_id);
+      await db().prepare(`UPDATE users SET verified_at=?, verification_status='approved', verified_photo=?, verification_required=0,
+        verification_reviewed_at=?, verification_reviewer_id=? WHERE id=?`)
+        .run(now, mainPhotoKey(user && user.photos), now, req.user.id, row.user_id);
     } else {
-      await db().prepare(`UPDATE users SET verified_at=NULL, verification_status='rejected' WHERE id=?`).run(row.user_id);
+      await db().prepare(`UPDATE users SET verified_at=NULL, verification_status='rejected', verification_reviewed_at=?, verification_reviewer_id=? WHERE id=?`)
+        .run(now, req.user.id, row.user_id);
     }
-    res.json({ ok: true, status: next });
+    res.json({ ok: true, status: next, state: next === "approved" ? "verified" : "rejected" });
   });
 }
 
@@ -309,5 +461,9 @@ module.exports = {
   migrateVerification,
   maybeStaleVerification,
   publicStatus,
+  verificationState,
+  selfieState,
+  selfieGateActive,
+  blockIfSelfieRequired,
   installVerification,
 };

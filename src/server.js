@@ -15,7 +15,7 @@ const { open } = require("./db");
 const { installFeed } = require("./feed-routes");
 const { installChat, startDisappearSweeper, previewText } = require("./chat-routes");
 const { installShowInvites } = require("./show-invites");
-const { installVerification, isAdminUser, maybeStaleVerification, publicStatus } = require("./verification");
+const { installVerification, isAdminUser, maybeStaleVerification, publicStatus, selfieState, selfieGateActive, blockIfSelfieRequired } = require("./verification");
 const referrals = require("./referrals");
 const { normalizeMeetIntent, canConnect, visibleInMode, resolveMode, allowedModes, matchKindFromMode, backfillMatchKinds } = require("./meet-intent");
 const { installGroups } = require("./group-routes");
@@ -454,6 +454,7 @@ function selfEmailExtra(user) {
     hideSets: sets.publicHideSets(user),
     verificationStatus: publicStatus(user),
     verified: publicStatus(user) === "approved",
+    selfie: selfieState(user),
     ...referrals.publicSelf(user),
   };
 }
@@ -530,9 +531,11 @@ app.post("/api/signup", async (req, res) => {
   if (await emailTaken(email)) return res.status(409).json({ error: "That email is already on a Raveheart account. Log in instead, or use a different email.", field: "email" });
   const hash = bcrypt.hashSync(password, 10);
   const mustVerify = mailer.verificationActive() ? 1 : 0;
+  // Accounts created while the selfie gate is on must be verified before liking or messaging.
+  const selfieGate = selfieGateActive() ? 1 : 0;
   let info;
   try {
-    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, (dob && dob.value) || null, homeLocation || null, email, mustVerify, meetIntent, gender);
+    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,verification_gate) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, (dob && dob.value) || null, homeLocation || null, email, mustVerify, meetIntent, gender, selfieGate);
   } catch (err) {
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });
     throw err;
@@ -602,16 +605,9 @@ app.post("/api/logout", auth, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.delete("/api/account", auth, async (req, res) => {
-  if (req.user.is_demo) {
-    return res.status(403).json({ error: "Demo profiles can't be deleted." });
-  }
-  const username = String(req.body.username || "").trim().toLowerCase();
-  const confirm = String(req.body.confirm || "").trim();
-  if (username !== String(req.user.username).toLowerCase() || confirm !== "DELETE") {
-    return res.status(400).json({ error: "Type your username and DELETE (all caps) to confirm." });
-  }
-  const id = req.user.id;
+// Removes an account and everything tied to it. Used by self-delete and by the admin queue.
+async function deleteAccountData(user) {
+  const id = Number(user.id);
   const matchIds = (await db.prepare(`SELECT id FROM matches WHERE a_id=? OR b_id=?`).all(id, id)).map((r) => r.id);
   for (const mid of matchIds) {
     await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(mid);
@@ -651,10 +647,22 @@ app.delete("/api/account", auth, async (req, res) => {
   await db.prepare(`DELETE FROM chat_files WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
   await showCrew.deleteUserCrewData(db, id);
-  try { await billing.cancelStripeForUser(req.user, billing.getConfig()); } catch (err) {
+  try { await billing.cancelStripeForUser(user, billing.getConfig()); } catch (err) {
     console.error("Stripe cancel on account delete failed:", err && err.message);
   }
   await db.prepare(`DELETE FROM users WHERE id=?`).run(id);
+}
+
+app.delete("/api/account", auth, async (req, res) => {
+  if (req.user.is_demo) {
+    return res.status(403).json({ error: "Demo profiles can't be deleted." });
+  }
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const confirm = String(req.body.confirm || "").trim();
+  if (username !== String(req.user.username).toLowerCase() || confirm !== "DELETE") {
+    return res.status(400).json({ error: "Type your username and DELETE (all caps) to confirm." });
+  }
+  await deleteAccountData(req.user);
   clearSessionCookie(res);
   res.json({ ok: true });
 });
@@ -1134,6 +1142,7 @@ app.post("/api/like", auth, async (req, res) => {
       suggestedMode,
     });
   }
+  if (blockIfSelfieRequired(req, res)) return;
   if (!isPlus(req.user) && await likesUsedToday(req.user.id) >= DAILY_LIKES) {
     return res.status(402).json({ error: "You're out of free likes today.", code: "plus_required", reason: "likes" });
   }
@@ -1927,6 +1936,7 @@ installChat({
   broadcastToUser,
   sharedShows,
   getDemoChat: () => demoChat,
+  selfieGate: blockIfSelfieRequired,
 });
 
 installShowInvites({
@@ -1944,6 +1954,7 @@ installVerification({
   getDb: () => db,
   auth,
   upload,
+  deleteAccount: deleteAccountData,
 });
 
 referrals.installReferrals({
