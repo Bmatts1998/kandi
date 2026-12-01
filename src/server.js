@@ -32,6 +32,7 @@ const {
 const { parseTunes, MAX_TUNES } = require("./tunes");
 const { installStories } = require("./stories");
 const { contentRejected, rejectedFromAll } = require("./content-filter");
+const { acceptedTerms, stampAcceptance, publicTerms } = require("./terms");
 
 const { sendBuffer, MAX_VIDEO_BYTES } = require("./media");
 const videoTools = require("./video");
@@ -401,11 +402,6 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function acceptedTerms(body) {
-  const v = body && body.acceptedTerms;
-  return v === true || v === "true" || v === 1 || v === "1";
-}
-
 function isNativeIosClient(req) {
   const h = String((req.get && req.get("x-kandi-client")) || req.headers["x-kandi-client"] || "").toLowerCase();
   if (h === "ios" || h === "capacitor-ios") return true;
@@ -457,6 +453,7 @@ function selfEmailExtra(user) {
     verified: publicStatus(user) === "approved",
     selfie: selfieState(user),
     ...referrals.publicSelf(user),
+    ...publicTerms(user),
   };
 }
 
@@ -516,7 +513,7 @@ app.post("/api/signup", async (req, res) => {
   if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
   if (name.length > 40) return res.status(400).json({ error: "Keep your name to 40 characters or fewer." });
   if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: "Raveheart is 18+. Enter an age between 18 and 99." });
-  if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Use and Privacy Policy to create an account." });
+  if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Service and Privacy Policy to create an account." });
   const nameBad = contentRejected(name);
   if (nameBad) return res.status(400).json({ error: nameBad });
   const dob = parseProfileDob(req.body.dateOfBirth || req.body.date_of_birth, { required: false });
@@ -536,7 +533,8 @@ app.post("/api/signup", async (req, res) => {
   const selfieGate = selfieGateActive() ? 1 : 0;
   let info;
   try {
-    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,verification_gate) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, (dob && dob.value) || null, homeLocation || null, email, mustVerify, meetIntent, gender, selfieGate);
+    const terms = stampAcceptance();
+    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, (dob && dob.value) || null, homeLocation || null, email, mustVerify, meetIntent, gender, selfieGate, terms.at, terms.version);
   } catch (err) {
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });
     throw err;
@@ -1663,13 +1661,14 @@ app.post("/api/claim", async (req, res) => {
   if (!Number.isInteger(age) || age < 18 || age > 99) {
     return res.status(400).json({ error: "Raveheart is 18+. Enter your real age, between 18 and 99." });
   }
-  if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Use and Privacy Policy to continue." });
+  if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Service and Privacy Policy to continue." });
   const row = await db.prepare(`SELECT * FROM setup_tokens WHERE token_hash=?`).get(sha256(token));
   if (!row || new Date(row.expires_at).getTime() < Date.now()) {
     return res.status(404).json({ error: "That setup link is invalid or has expired." });
   }
   const hash = bcrypt.hashSync(password, 10);
-  await db.prepare(`UPDATE users SET password_hash=?, age=?, needs_profile=0 WHERE id=?`).run(hash, age, row.user_id);
+  const terms = stampAcceptance();
+  await db.prepare(`UPDATE users SET password_hash=?, age=?, needs_profile=0, terms_accepted_at=?, terms_version=? WHERE id=?`).run(hash, age, terms.at, terms.version, row.user_id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(row.user_id);
   const session = crypto.randomBytes(24).toString("hex");
   await db.prepare(`INSERT INTO sessions (token, user_id) VALUES (?,?)`).run(session, row.user_id);

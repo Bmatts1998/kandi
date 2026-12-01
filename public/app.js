@@ -3782,7 +3782,7 @@
       </label>
       <label class="agree-row">
         <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
-        <span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I confirm I am 18 or older.</span>
+        <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
       </label>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       <button class="btn primary" data-act="claim-finish" style="margin-top:16px">Save and enter Raveheart</button>
@@ -4315,7 +4315,7 @@
         <input id="f-ref" data-field="referralCode" aria-label="Invite code (optional)" placeholder="Invite code (optional)" value="${esc(state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "")}" style="margin-top:12px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />
         <label class="agree-row">
           <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
-          <span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I confirm I am 18 or older.</span>
+          <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
         </label>
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
@@ -6900,7 +6900,7 @@
         const password = (state.drafts.claimPass || "").trim();
         const age = Number(state.drafts.claimAge);
         if (!state.drafts.agreeTerms) {
-          state.err = "Please agree to the Terms of Use and Privacy Policy to continue.";
+          state.err = "Please agree to the Terms of Service and Privacy Policy to continue.";
           render(); return;
         }
         const data = await api("/api/claim", { method: "POST", body: { token: state.claimToken, password, age, acceptedTerms: true } });
@@ -7185,7 +7185,7 @@
       }
       if (act === "signup") {
         if (!state.drafts.agreeTerms) {
-          state.err = "Please agree to the Terms of Use and Privacy Policy to create an account.";
+          state.err = "Please agree to the Terms of Service and Privacy Policy to create an account.";
           render(); return;
         }
         if (!(state.drafts.email || "").trim()) { state.err = "Enter your email address."; render(); return; }

@@ -1057,6 +1057,7 @@ async function migrate(db) {
   await require("./show-crew").migrateShowCrew(db);
   await require("./trade-routes").migrateTrades(db);
   await sets_migrate(db);
+  await require("./terms").migrateTerms(db);
   await vibe_drop_show_vibe(db);
 }
 
