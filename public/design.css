@@ -250,7 +250,7 @@ body.net-busy::before { background: linear-gradient(90deg, transparent, var(--ac
 .kic.filled path { fill: currentColor; }
 .loved .kic path, .heart-fab.loved .kic path { fill: currentColor; }
 .round .kic { width: 26px; height: 26px; }
-.round.like .kic { width: 28px; height: 28px; }
+.round.like .kic { width: 28px; height: 28px; stroke-width: 2.6; }
 .heart-fab .kic { width: 24px; height: 24px; }
 .post-actions button { width: var(--tap); height: var(--tap); display: grid; place-items: center; }
 .post-actions .kic { width: 24px; height: 24px; }

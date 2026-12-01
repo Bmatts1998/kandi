@@ -136,7 +136,7 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
     const likes = await db().prepare(`SELECT * FROM likes WHERE to_id=? ORDER BY id DESC LIMIT 40`).all(me);
     for (const l of likes) items.push({ kind: "like", fromId: Number(l.from_id), at: l.created_at, targetType: l.target_type, comment: l.comment || "" });
     const matches = await db().prepare(`SELECT * FROM matches WHERE a_id=? OR b_id=? ORDER BY id DESC LIMIT 40`).all(me, me);
-    for (const m of matches) items.push({ kind: "match", fromId: Number(m.a_id) === me ? Number(m.b_id) : Number(m.a_id), at: m.created_at });
+    for (const m of matches) items.push({ kind: "match", fromId: Number(m.a_id) === me ? Number(m.b_id) : Number(m.a_id), at: m.created_at, matchKind: m.match_kind || "" });
     const pl = await db().prepare(`SELECT pl.user_id, pl.post_id, pl.created_at FROM post_likes pl JOIN posts p ON p.id=pl.post_id WHERE p.user_id=? AND pl.user_id != ? ORDER BY pl.created_at DESC LIMIT 40`).all(me, me);
     for (const r of pl) items.push({ kind: "post_like", fromId: Number(r.user_id), at: r.created_at, postId: Number(r.post_id) });
     const cm = await db().prepare(`SELECT c.user_id, c.post_id, c.text, c.created_at FROM comments c JOIN posts p ON p.id=c.post_id WHERE p.user_id=? AND c.user_id != ? ORDER BY c.id DESC LIMIT 40`).all(me, me);
@@ -178,6 +178,7 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
         kind: it.kind,
         at: it.ts ? new Date(it.ts).toISOString() : null,
         unread: it.ts > seenMs,
+        matchKind: it.matchKind || "",
         postId: it.postId || null,
         eventId: it.eventId || null,
         eventName: it.eventName || "",

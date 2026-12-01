@@ -142,10 +142,20 @@
     }
     return next;
   }
+  function meetCopy() {
+    return (typeof window !== "undefined" && window.RaveMeetCopy) || {};
+  }
   function matchKindLabel(kind) {
-    if (kind === "friend") return "Friend match";
+    const C = meetCopy();
+    if (C.kindLabel) return C.kindLabel(kind);
+    if (kind === "friend") return "Friends";
     if (kind === "date") return "Date match";
     return "";
+  }
+  function isFriendKind(kind) {
+    const C = meetCopy();
+    if (C.isFriendKind) return C.isFriendKind(kind);
+    return kind === "friend";
   }
   function matchKindChip(m) {
     const label = matchKindLabel(m && m.matchKind);
@@ -1844,7 +1854,7 @@
     if (state.me && Number(state.me.id) === Number(p.id)) return `<span class="tiny">You</span>`;
     const matched = (state.matches || []).some((m) => m.user && Number(m.user.id) === Number(p.id));
     if (matched) return `<button type="button" class="btn sm primary" data-act="chat" data-id="${p.id}">Message</button>`;
-    return `<button type="button" class="btn sm primary" data-act="want-like" data-id="${p.id}" data-type="photo" data-target="0">Like</button>`;
+    return `<button type="button" class="btn sm primary" data-act="want-like" data-id="${p.id}" data-type="photo" data-target="0">${esc((meetCopy().likeButtonText && meetCopy().likeButtonText(discoverMode())) || (discoverMode() === "friends" ? "Add" : "Like"))}</button>`;
   }
   function goerRow(p) {
     const note = p.openToMeet
@@ -1935,7 +1945,7 @@
     return `<svg class="kic${extraClass ? " " + extraClass : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
   }
   // Older templates still write text glyphs into icon buttons; swap them for the line icons as they render.
-  const GLYPH_ICONS = { "✕": "x", "‹": "back", "↗": "share", "⋯": "more", "⚙": "settings", "＋": "plus", "+": "plus", "🎙": "mic", "🔔": "bell", "♡": "heart", "♥": "heart:filled", "↺": "rewind", "💬": "chat", "✺": "sliders" };
+  const GLYPH_ICONS = { "✕": "x", "‹": "back", "↗": "share", "⋯": "more", "⚙": "settings", "＋": "plus", "+": "plus", "🎙": "mic", "🔔": "bell", "♡": "heart", "♥": "heart:filled", "✓": "check", "✔": "check", "↺": "rewind", "💬": "chat", "✺": "sliders" };
   const ICON_SCOPE = ".icon-btn, .heart-fab, .round, .post-actions > button, .fab-post";
   function iconize(root) {
     if (!root || !root.querySelectorAll) return;
@@ -2137,18 +2147,18 @@
         }
       } else if (msg.type === "match") {
         quiet(Promise.all([loadMatches(), loadFeed()]));
-        toast((matchKindLabel(msg.matchKind) || "It's a match") + (msg.user && msg.user.name ? " with " + msg.user.name : "") + "! Check Chats.");
+        toast((meetCopy().toastText && meetCopy().toastText(msg.matchKind, msg.user && msg.user.name)) || ((matchKindLabel(msg.matchKind) || (isFriendKind(msg.matchKind) ? "You're friends now!" : "It's a match")) + (msg.user && msg.user.name ? (isFriendKind(msg.matchKind) ? ". Welcome " + msg.user.name + " to your crew" : " with " + msg.user.name) : "") + (isFriendKind(msg.matchKind) ? ". Check Chats." : "! Check Chats.")));
       } else if (msg.type === "like") {
         quiet(Promise.all([loadInbound(), loadNotifs()]));
       } else if (msg.type === "unmatch") {
-        if (state.overlay && state.overlay.type === "chat" && state.chatWith && Number(state.chatWith.id) === Number(msg.userId)) { state.overlay = null; toast("This match ended."); }
+        if (state.overlay && state.overlay.type === "chat" && state.chatWith && Number(state.chatWith.id) === Number(msg.userId)) { const endedKind = (matchForUser(msg.userId) || {}).matchKind; state.overlay = null; toast((meetCopy().unmatchToast && meetCopy().unmatchToast(endedKind)) || (isFriendKind(endedKind) ? "You're no longer friends." : "This match ended.")); }
         quiet(Promise.all([loadMatches(), loadUnread()]));
       } else if (msg.type === "meet-plan") {
         quiet(loadMatches());
         if (state.overlay && (state.overlay.type === "chat" || state.overlay.type === "meetSpot") && Number(msg.matchId) === Number(state.chatMatchId)) {
           state.chatMeetPlan = msg.meetPlan;
         }
-        toast((msg.from && msg.from.name ? msg.from.name : "Your match") + " picked a meet spot.");
+        toast((msg.from && msg.from.name ? msg.from.name : "Someone") + " picked a meet spot.");
         if (state.overlay && state.overlay.type === "chat" && isTypingInField()) refreshOpenChat();
         else render();
       } else if (msg.type === "disappear") {
@@ -3575,8 +3585,13 @@
   function notifText(n) {
     if (SC && n.kind === "crew_lost") return SC.notifText(n);
     const who = n.user ? `<strong>${esc(n.user.name)}</strong>` : "<strong>Someone</strong>";
-    if (n.kind === "like") return n.user ? `${who} liked your ${n.targetType === "prompt" ? "prompt" : (/^v\d/.test(String(n.targetId || "")) ? "video" : "photo")}${n.text ? `: “${esc(n.text)}”` : ""}` : `${who} liked your profile. <span class="tiny">${!isNativeIos() && paymentsEnabled() ? "See who with Raveheart+" : "Keep exploring Discover. If you like them back, it's a match."}</span>`;
-    if (n.kind === "match") return `${matchKindLabel(n.matchKind) || "You matched"} with ${who}. Say hi!`;
+    if (n.kind === "like") return n.user ? `${who} liked your ${n.targetType === "prompt" ? "prompt" : (/^v\d/.test(String(n.targetId || "")) ? "video" : "photo")}${n.text ? `: “${esc(n.text)}”` : ""}` : `${who} liked your profile. <span class="tiny">${esc((meetCopy().hiddenLikeHint && meetCopy().hiddenLikeHint(!isNativeIos() && paymentsEnabled())) || (!isNativeIos() && paymentsEnabled() ? "See who with Raveheart+" : "Keep exploring Discover. If you connect back, you can start chatting."))}</span>`;
+    if (n.kind === "match") {
+      const C = meetCopy();
+      if (C.notifPlain) return esc(C.notifPlain(n.matchKind, n.user ? n.user.name : "someone")).replace(esc(n.user ? n.user.name : "someone"), who);
+      if (isFriendKind(n.matchKind)) return `You're friends now! Welcome ${who} to your crew.`;
+      return `${matchKindLabel(n.matchKind) || "You matched"} with ${who}. Say hi!`;
+    }
     if (n.kind === "post_like") return `${who} liked your post`;
     if (n.kind === "comment") return `${who} commented: “${esc(n.text)}”`;
     if (n.kind === "follow") return `${who} started following you`;
@@ -3739,7 +3754,7 @@
       let badge = "";
       if (t[0] === "likes" && state.inbound.count) badge = `<span class="badge">${state.inbound.count}</span>`;
       if (t[0] === "matches" && state.unreadMsgs) badge = `<span class="badge" aria-label="${state.unreadMsgs} unread">${state.unreadMsgs > 99 ? "99+" : state.unreadMsgs}</span>`;
-      else if (t[0] === "matches" && state.matches.some((m) => !m.lastMessage)) badge = `<span class="badge dot" aria-label="New match"></span>`;
+      else if (t[0] === "matches" && state.matches.some((m) => !m.lastMessage)) badge = `<span class="badge dot" aria-label="${esc((meetCopy().newChatAria && meetCopy().newChatAria()) || "New chat")}"></span>`;
       return `<button class="tab${on ? " on" : ""}" data-act="tab" data-id="${t[0]}" aria-label="${t[2]}"${on ? ' aria-current="page"' : ""}><span class="ic" aria-hidden="true">${t[1]}</span>${t[2]}${badge}</button>`;
     }).join("")}</nav>`;
   }
@@ -4476,7 +4491,7 @@
     return header("Raveheart", right) + `<div class="scroll">${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
-        <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="Like ${esc(p.name)}">♥</button>
+        <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="${esc((meetCopy().likeButtonLabel && meetCopy().likeButtonLabel(mode, p.name)) || (mode === "friends" ? "Add friend" : ("Like " + p.name)))}">${mode === "friends" ? "✓" : "♥"}</button>
       </div>`;
   }
 
@@ -4490,7 +4505,7 @@
           <div style="position:absolute;inset:0;display:grid;place-items:center;font-size:28px">🔒</div></div>`).join("")}</div>
         ${isNativeIos()
           ? `<button class="btn primary" style="margin-top:18px" data-act="tab" data-id="discover">Find them in Discover</button>
-        <p class="tiny" style="text-align:center;margin-top:10px">Keep liking people in Discover. If one of them liked you too, it's an instant match.</p></div>`
+        <p class="tiny" style="text-align:center;margin-top:10px">${esc((meetCopy().likesYouLockedHint && meetCopy().likesYouLockedHint()) || "Keep adding and liking people in Discover. If one of them connected with you too, you can start chatting.")}</p></div>`
           : `<button class="btn primary" style="margin-top:18px" data-act="paywall" data-reason="likesYou">${!paymentsEnabled() ? "Raveheart+ coming soon" : "See who likes you"}</button>
         <p class="tiny" style="text-align:center;margin-top:10px">${paymentsEnabled() ? "Raveheart+ unlocks who likes you, unlimited likes, and filters." : "Raveheart+ isn't available to purchase yet."}</p></div>`}`;
     }
@@ -4511,10 +4526,10 @@
           const other = err.suggestedMode || (cur === "dating" ? "friends" : "dating");
           const canSwitch = allowedDiscoverModes(state.me).includes(other) && other !== cur;
           return `<div class="notice warn" style="margin-top:12px">They're not in ${cur === "dating" ? "Dating" : "Friends"} mode, or you're looking for different things.${canSwitch ? ` Switch to ${other === "dating" ? "Dating" : "Friends"} to like them back.` : ""}</div>
-            ${canSwitch ? `<button type="button" class="btn sm primary" style="margin-top:8px" data-act="like-back-switch" data-id="${p.id}" data-mode="${other}">Switch to ${other === "dating" ? "Dating" : "Friends"} and like back</button>` : ""}`;
+            ${canSwitch ? `<button type="button" class="btn sm primary" style="margin-top:8px" data-act="like-back-switch" data-id="${p.id}" data-mode="${other}">${esc((meetCopy().likeBackSwitchLabel && meetCopy().likeBackSwitchLabel(other)) || ("Switch to " + (other === "dating" ? "Dating" : "Friends") + " and " + (other === "friends" ? "add back" : "like back")))}</button>` : ""}`;
         })()}
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-          <button class="btn sm primary" data-act="like-back" data-id="${p.id}">Like back</button>
+          <button class="btn sm primary" data-act="like-back" data-id="${p.id}">${esc((meetCopy().likeBackLabel && meetCopy().likeBackLabel(discoverMode())) || (discoverMode() === "friends" ? "Add back" : "Like back"))}</button>
           <button class="btn sm ghost" data-act="pass" data-id="${p.id}">Pass</button>
           <button class="btn sm ghost" data-act="report" data-id="${p.id}">Report / block</button>
         </div></div>`;
@@ -4569,12 +4584,12 @@
 
   function viewMatches() {
     let html = header("Chats", bellBtn()) + `<div class="scroll pad">`;
-    if (!state.matches.length) return html + `<div class="empty"><div style="font-size:40px;margin-bottom:8px">✉</div><h2 class="h2" style="font-size:22px">No matches yet</h2><p class="sub">When you and another raver like each other, you can chat here. Friend matches and date matches show up in this list.</p>
+    if (!state.matches.length) return html + `<div class="empty"><div style="font-size:40px;margin-bottom:8px">✉</div><h2 class="h2" style="font-size:22px">${esc((meetCopy().chatsEmptyTitle && meetCopy().chatsEmptyTitle()) || "No chats yet")}</h2><p class="sub">${esc((meetCopy().chatsEmptyBody && meetCopy().chatsEmptyBody()) || "When you and another raver connect, you can chat here. Friends and dates show up in this list.")}</p>
       <button class="btn primary" style="margin-top:16px" data-act="tab" data-id="discover">Find people in Discover</button>
       <button class="btn ghost" style="margin-top:8px" data-act="tab" data-id="likes">See who liked you</button></div></div>`;
     const fresh = state.matches.filter((m) => !m.lastMessage);
     if (fresh.length) {
-      html += `<div class="label">New matches</div><div class="stories" style="padding:0 0 12px">${fresh.map((m) =>
+      html += `<div class="label">${esc((meetCopy().newChatsLabel && meetCopy().newChatsLabel()) || "New chats")}</div><div class="stories" style="padding:0 0 12px">${fresh.map((m) =>
         `<button class="story" data-act="chat" data-id="${m.user.id}" aria-label="Chat with ${esc(m.user.name)}">${personAvatar(m.user, "av")}<div class="nm">${esc(m.user.name)}</div>${m.matchKind ? `<div class="tiny">${esc(matchKindLabel(m.matchKind))}</div>` : ""}</button>`).join("")}</div>
         <div class="label">Messages</div>`;
     }
@@ -4584,7 +4599,7 @@
       html += `<button class="nearby card row" style="margin-bottom:8px;width:100%;text-align:left" data-act="chat" data-id="${p.id}">
         ${personAvatar(p, "av sm")}
         <div class="grow"><div style="font-weight:600">${esc(p.name)}${matchKindChip(m)}${state.unreadByUser[p.id] ? ` <span class="unread-pill">${state.unreadByUser[p.id]} new</span>` : ""}</div>${genreRow(p, { compact: true, max: 2, tappable: false })}
-        <div class="muted${state.unreadByUser[p.id] ? " unread-text" : ""}">${esc(last ? (Number(last.fromId) === Number(state.me.id) ? "You: " : "") + lastPreview(last) : (m.matchKind === "friend" ? "Friend match. Say hi." : (m.matchKind === "date" ? "Date match. Say hi." : "You matched. Say hi.")))}</div>
+        <div class="muted${state.unreadByUser[p.id] ? " unread-text" : ""}">${esc(last ? (Number(last.fromId) === Number(state.me.id) ? "You: " : "") + lastPreview(last) : ((meetCopy().listPreview && meetCopy().listPreview(m.matchKind)) || (isFriendKind(m.matchKind) ? "You're friends now. Say hi." : (m.matchKind === "date" ? "Date match. Say hi." : "You matched. Say hi."))))}</div>
         ${m.sharedEvents && m.sharedEvents[0] ? `<div class="tiny meet-mini">Both going to ${esc(m.sharedEvents[0].name)}</div>` : ""}
         ${m.sharedSetChip ? `<div class="tiny meet-mini">${esc(m.sharedSetChip)}</div>` : ""}
         ${m.meetPlan && (m.meetPlan.spot || m.meetPlan.time) ? `<div class="tiny meet-mini">Meet: ${esc(m.meetPlan.spot || "")}${m.meetPlan.time ? " at " + esc(m.meetPlan.time) : ""}</div>` : ""}</div></button>`;
@@ -5035,7 +5050,7 @@
         ${row("trade-open", "Trade kandi", "Swap a digital bracelet when you meet")}
       </div>
       <div class="label">Notifications</div><div class="set-group">
-        ${row("open-notifs", "Activity", "Likes, matches, comments and follows")}
+        ${row("open-notifs", "Activity", (meetCopy().activitySub && meetCopy().activitySub()) || "Likes, friends, dates, comments and follows")}
       </div>
       <div class="label">Safety &amp; privacy</div><div class="set-group">
         ${row("open-safety", state.safetyCheck ? "Safety check is on" : "Safety check", state.safetyCheck ? "Tap I'm good, or end the check anytime" : "Pick buddies to check on you at a show")}
@@ -5257,7 +5272,7 @@
       </button>${actions}`;
   }
   function lastPreview(m) {
-    if (!m) return "You matched. Say hi.";
+    if (!m) return (meetCopy().listPreview && meetCopy().listPreview("")) || "Say hi.";
     if (m.preview) return m.preview;
     const typ = m.attachType;
     if (typ === "voice") return "🎤 Voice message";
@@ -5279,7 +5294,7 @@
     const p = state.chatWith;
     const m = p && matchForUser(p.id);
     const kind = m && m.matchKind;
-    const text = kind === "friend" ? "You matched as friends. Say hi." : (kind === "date" ? "You matched for dating. Say hi." : "You matched on Raveheart. Say hi.");
+    const text = (meetCopy().chatEmpty && meetCopy().chatEmpty(kind)) || (isFriendKind(kind) ? "You're friends now. Say hi." : (kind === "date" ? "You matched for dating. Say hi." : "You matched on Raveheart. Say hi."));
     return `<div class="tiny chat-empty" style="text-align:center">${esc(text)}</div>`;
   }
   function syncChatLog(opts) {
@@ -5803,9 +5818,9 @@
       const name = ev ? ev.name : "this show";
       let list;
       if (!matches.length) {
-        list = `<p class="muted" style="margin-top:12px">When you match with someone, you can invite them here. Until then, share the link.</p>`;
+        list = `<p class="muted" style="margin-top:12px">${esc((meetCopy().inviteEmpty && meetCopy().inviteEmpty()) || "When you connect with someone, you can invite them here. Until then, share the link.")}</p>`;
       } else {
-        list = `<div class="label" style="margin-top:14px">Your matches</div>` + matches.map((m) => {
+        list = `<div class="label" style="margin-top:14px">${esc((meetCopy().inviteListLabel && meetCopy().inviteListLabel()) || "Your people")}</div>` + matches.map((m) => {
           const p = m.user;
           return `<button type="button" class="nearby card row" style="margin-bottom:8px;width:100%;text-align:left" data-act="show-invite-send" data-id="${p.id}">
             ${personAvatar(p, "av sm")}
@@ -5815,7 +5830,7 @@
       }
       return `<div class="sheet-bg invite-show-bg" data-act="show-invite-close"><div class="sheet" data-stop="1" role="dialog" aria-modal="true" aria-label="Invite to ${esc(name)}"><div class="grab"></div>
         <h2 class="h2">Invite to ${esc(name)}</h2>
-        <p class="muted" style="margin-top:6px">Send a chat invite to someone you've matched with, or share a link for friends who aren't on Raveheart yet.</p>
+        <p class="muted" style="margin-top:6px">${esc((meetCopy().inviteLead && meetCopy().inviteLead()) || "Send a chat invite to a friend or date, or share a link for people who aren't on Raveheart yet.")}</p>
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-act="show-invite-share" data-id="${esc(o.id || "")}">Share link</button>
         ${list}
@@ -5872,21 +5887,25 @@
     }
     if (o.type === "match") {
       const p = o.person;
-      const kind = matchKindLabel((o.matchKind || (state.matches.find((m) => m.user && m.user.id === p.id) || {}).matchKind)) || "";
+      const rawKind = o.matchKind || (state.matches.find((m) => m.user && m.user.id === p.id) || {}).matchKind || "";
+      const C = meetCopy();
+      const title = (C.celebrationTitle && C.celebrationTitle(rawKind)) || (isFriendKind(rawKind) ? "You're friends now!" : "It's a match");
+      const sub = (C.celebrationSub && C.celebrationSub(rawKind, p.name, state.me && state.me.name)) || (isFriendKind(rawKind) ? ("Welcome " + (p.name || "them") + " to your crew") : ((state.me && state.me.name || "You") + " and " + (p.name || "they") + " liked each other."));
+      const kind = isFriendKind(rawKind) ? "" : (matchKindLabel(rawKind) || "");
       return `<div class="overlay"><div class="match-wrap">
         <div class="avatars">${personAvatar(state.me, "av")}${beads(5, "sm")}
         ${personAvatar(p, "av")}</div>
-        <h2>It's a match</h2>
+        <h2>${esc(title)}</h2>
         ${kind ? `<p class="sub" style="font-weight:700;margin-top:0">${esc(kind)}</p>` : ""}
-        <p class="sub">${esc(state.me.name)} and ${esc(p.name)} liked each other.</p>
+        <p class="sub">${esc(sub)}</p>
         ${bothGoingLine(o.sharedEvents || (state.matches.find((m) => m.user && m.user.id === p.id) || {}).sharedEvents, o.meetPlan || (state.matches.find((m) => m.user && m.user.id === p.id) || {}).meetPlan)}
         <button class="btn primary" style="margin-top:16px;max-width:280px" data-act="chat" data-id="${p.id}">Send a message</button>
         <button class="btn ghost" style="margin-top:8px;max-width:280px" data-act="close">Keep browsing</button></div></div>`;
     }
     if (o.type === "liked") {
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Like sent</h2>
-        <p class="sub">If they like you back, you'll match and can start chatting.</p>
+        <h2 class="h2" style="font-size:22px">${discoverMode() === "friends" ? "Add sent" : "Like sent"}</h2>
+        <p class="sub">${esc((meetCopy().likedSheetSub && meetCopy().likedSheetSub(discoverMode())) || (discoverMode() === "friends" ? "If they add you back, you'll be friends and can start chatting." : "If they like you back, you'll match and can start chatting."))}</p>
         <button class="btn primary" style="margin-top:18px" data-act="close">Nice</button></div></div>`;
     }
     if (o.type === "likeSheet") {
@@ -5895,12 +5914,12 @@
         || (state.profile && state.profile.user && Number(state.profile.user.id) === Number(o.id) ? state.profile.user : null)
         || o.person || { name: "" };
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Like this ${o.typeTarget}</h2>
-        <p class="sub">Send a like to ${esc(p.name)}, or add a short comment.</p>
+        <h2 class="h2" style="font-size:22px">${esc((meetCopy().likeSheetTitle && meetCopy().likeSheetTitle(discoverMode(), o.typeTarget)) || ((discoverMode() === "friends" ? "Add this " : "Like this ") + (o.typeTarget || "photo")))}</h2>
+        <p class="sub">${esc((meetCopy().likeSheetSub && meetCopy().likeSheetSub(discoverMode(), p.name)) || ((discoverMode() === "friends" ? "Send a friend add to " : "Send a like to ") + p.name + ", or add a short comment."))}</p>
         <textarea data-field="comment" placeholder="Add a comment (optional)" style="margin-top:12px">${esc(state.drafts.comment)}</textarea>
         <div class="chips" style="margin-top:8px">${["Great prompt", "I'd dance to that", "Come say hi at the totem", "Saving you a rail spot"].map((c) =>
           `<button class="chip" data-act="like-chip" data-t="${esc(c)}">${esc(c)}</button>`).join("")}</div>
-        <button class="btn primary" style="margin-top:16px" data-act="send-like">Send like${isPlus() ? "" : " · " + state.likesLeft + " left"}</button>
+        <button class="btn primary" style="margin-top:16px" data-act="send-like">${esc((meetCopy().sendLikeLabel && meetCopy().sendLikeLabel(discoverMode(), state.likesLeft, isPlus())) || ((discoverMode() === "friends" ? "Add friend" : "Send like") + (isPlus() ? "" : " · " + state.likesLeft + " left")))}</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
     if (o.type === "filters") {
@@ -6070,7 +6089,7 @@
         <div class="scroll pad">${list.length ? list.map((n) => `<button class="notif row${n.unread ? " unread" : ""}" ${notifAct(n)}>
             ${n.user ? personAvatar(n.user, "av sm") : `<span class="av sm" style="background:linear-gradient(160deg,#111,#ff5c00)">♡</span>`}
             <div class="grow"><div>${notifText(n)}</div><div class="tiny">${esc(timeAgo(n.at))}</div></div>${n.unread ? `<span class="dot-new" aria-label="New"></span>` : ""}</button>`).join("")
-          : `<div class="empty"><div style="font-size:40px;margin-bottom:8px">🔔</div><h2 class="h2" style="font-size:22px">Nothing yet</h2><p class="sub">Likes, matches, comments, follows, and safety alerts show up here.</p>
+          : `<div class="empty"><div style="font-size:40px;margin-bottom:8px">🔔</div><h2 class="h2" style="font-size:22px">Nothing yet</h2><p class="sub">${esc((meetCopy().notifsEmptyBody && meetCopy().notifsEmptyBody()) || "Likes, friends, dates, comments, follows, and safety alerts show up here.")}</p>
             <button class="btn primary" style="margin-top:16px" data-act="open-composer">Share your first post</button></div>`}</div></div>`;
     }
     if (o.type === "chatMenu") {
@@ -6080,10 +6099,10 @@
         <h2 class="h2" style="font-size:22px">${esc(p.name)}</h2>
         <button class="btn ghost" style="margin-top:14px" data-act="open-profile" data-id="${p.id}">View profile</button>
         <div class="card" style="margin-top:10px"><div style="font-weight:700">Did you two meet up?</div>
-          <p class="tiny" style="margin:4px 0 10px">Private — only helps Raveheart get better at matches. They won't see your answer.</p>
+          <p class="tiny" style="margin:4px 0 10px">Private — only helps Raveheart get better at connecting people. They won't see your answer.</p>
           <div class="row"><button class="btn sm ${met === "yes" ? "primary" : "ghost"}" data-act="we-met" data-id="${p.id}" data-t="yes">We met 🎉</button>
           <button class="btn sm ${met === "no" ? "primary" : "ghost"}" data-act="we-met" data-id="${p.id}" data-t="no">Not yet</button></div></div>
-        <button class="btn ghost" style="margin-top:10px" data-act="ask-unmatch" data-id="${p.id}">Unmatch</button>
+        <button class="btn ghost" style="margin-top:10px" data-act="ask-unmatch" data-id="${p.id}">${esc((meetCopy().unmatchButton && meetCopy().unmatchButton((matchForUser(p.id) || {}).matchKind)) || (isFriendKind((matchForUser(p.id) || {}).matchKind) ? "Remove friend" : "Unmatch"))}</button>
         <button class="btn danger" style="margin-top:8px;width:100%" data-act="report" data-id="${p.id}">Report or block</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
@@ -6808,7 +6827,9 @@
       }
       if (act === "ask-unmatch") {
         const p = state.chatWith || {};
-        state.overlay = { type: "confirm", title: "Unmatch " + (p.name || "this person") + "?", body: "Your chat will be deleted and you won't see each other again. They won't be told why.", okLabel: "Unmatch", danger: true, okAct: "unmatch", okId: String(id) };
+        const kind = (matchForUser(p.id || id) || {}).matchKind;
+        const conf = (meetCopy().unmatchConfirm && meetCopy().unmatchConfirm(kind, p.name || "this person")) || { title: (isFriendKind(kind) ? "Remove " : "Unmatch ") + (p.name || "this person") + (isFriendKind(kind) ? " as a friend?" : "?"), body: "Your chat will be deleted and you won't see each other again. They won't be told why.", okLabel: isFriendKind(kind) ? "Remove friend" : "Unmatch" };
+        state.overlay = { type: "confirm", title: conf.title, body: conf.body, okLabel: conf.okLabel, danger: true, okAct: "unmatch", okId: String(id), matchKind: kind };
         render(); return;
       }
       if (act === "ask-logout") {
@@ -6822,7 +6843,7 @@
           await api("/api/matches/" + o.okId + "/unmatch", { method: "POST", body: {} });
           state.chatWith = null; state.tab = "matches";
           await Promise.all([loadMatches(), loadUnread()]);
-          toast("Unmatched");
+          toast((meetCopy().unmatchDoneToast && meetCopy().unmatchDoneToast(o.matchKind)) || (isFriendKind(o.matchKind) ? "Removed" : "Unmatched"));
           render(); return;
         }
         if (o.okAct === "delete-post") {
