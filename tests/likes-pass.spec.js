@@ -37,5 +37,5 @@ test("Likes You: Pass removes the card, drops the badge, and stays gone after re
 
   // Clean up the throwaway account.
   const del = await page.request.delete("/api/account", { data: { username, confirm: "DELETE" } });
-  expect([200, 204, 400, 404, 405]).toContain(del.status());
+  expect(del.ok()).toBeTruthy();
 });
