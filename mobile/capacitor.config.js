@@ -75,6 +75,9 @@ const config = {
   android: {
     backgroundColor: "#000000",
     allowMixedContent: false,
+    // targetSdk 35+ forces edge-to-edge; this keeps the web app below the status bar
+    // and above the gesture bar like the old behavior.
+    adjustMarginsForEdgeToEdge: "auto",
   },
 };
 

@@ -42,16 +42,25 @@ workflows:
         submit_to_app_store: false
 
   kandi_android:
-    name: Kandi Android (Play internal)
+    name: Raveheart Android (AAB)
     instance_type: linux_x2
     max_build_duration: 45
     working_directory: mobile
     environment:
-      java: 17
+      java: 21
+      # Upload an Android keystore in Codemagic (Teams > Code signing identities) and give it
+      # the reference name raveheart_upload. Codemagic then sets CM_KEYSTORE_PATH,
+      # CM_KEYSTORE_PASSWORD, CM_KEY_ALIAS and CM_KEY_PASSWORD, which android/app/build.gradle reads.
+      # The GitHub Action in .github/workflows/android-build.yml does the same job.
+      android_signing:
+        - raveheart_upload
     scripts:
       - name: Install JS deps
         script: |
           npm ci || npm install
+      - name: Play versionCode
+        script: |
+          echo "RH_VERSION_CODE=$BUILD_NUMBER" >> "$CM_ENV"
       - name: Add Firebase config for push notifications (optional)
         script: |
           # Add GOOGLE_SERVICES_JSON (base64 of google-services.json from the Firebase
@@ -68,6 +77,7 @@ workflows:
           npx cap sync android
       - name: Build AAB
         script: |
-          cd android && ./gradlew bundleRelease
+          cd android && ./gradlew bundleRelease assembleRelease
     artifacts:
       - android/app/build/outputs/bundle/release/*.aab
+      - android/app/build/outputs/apk/release/*.apk

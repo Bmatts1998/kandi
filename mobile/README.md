@@ -127,3 +127,14 @@ The same Capacitor project can build an Android App Bundle. Codemagic’s Androi
 - No Apple, Codemagic, Expo, or Google accounts were created.
 - No store listing was submitted.
 - The iOS/Android projects are generated locally when `npx cap add` has been run; a signed `.ipa` still needs Boston’s Developer enrollment and a cloud (or Mac) build.
+
+## Android release build (Raveheart)
+
+- Package `com.marshandbarb.kandi`, targetSdk/compileSdk 36 (Google Play requires 36 for new apps and updates from Aug 31 2026), minSdk 23, Java 21, AGP 8.10.
+- Build: `cd mobile && npm ci && npx cap sync android && cd android && ./gradlew bundleRelease assembleRelease`.
+  Output: `app/build/outputs/bundle/release/app-release.aab` (upload to Play) and `app/build/outputs/apk/release/app-release.apk` (sideload).
+- Signing: set `CM_KEYSTORE_PATH`, `CM_KEYSTORE_PASSWORD`, `CM_KEY_ALIAS`, `CM_KEY_PASSWORD`, or create `android/keystore.properties` (gitignored) with `storeFile`, `storePassword`, `keyAlias`, `keyPassword`. Keystores and passwords never go in git.
+- `RH_VERSION_CODE` sets the Play versionCode (must increase each upload). `versionName` is in `android/app/build.gradle`.
+- Push: add `android/app/google-services.json` (CI: base64 secret `GOOGLE_SERVICES_JSON`). Without it the app builds and runs, just without push.
+- Icons and splash come from `resources/icon.png` and `resources/splash.png`: `npm run assets -- --android`.
+- CI: `.github/workflows/android-build.yml` (GitHub Actions) or the `kandi_android` Codemagic workflow.

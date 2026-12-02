@@ -7,8 +7,10 @@ android {
         applicationId "com.marshandbarb.kandi"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Play needs a higher versionCode for every upload. CI can pass
+        // RH_VERSION_CODE (Codemagic: $BUILD_NUMBER); local builds use the default.
+        versionCode Integer.parseInt(System.getenv("RH_VERSION_CODE") ?: "1")
+        versionName "1.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +18,33 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Upload-key signing. Secrets never live in git. Either:
+    //  - Codemagic: CM_KEYSTORE_PATH, CM_KEYSTORE_PASSWORD, CM_KEY_ALIAS, CM_KEY_PASSWORD
+    //    (set automatically when an Android keystore is attached to the workflow), or
+    //  - local: android/keystore.properties (gitignored) with storeFile, storePassword,
+    //    keyAlias, keyPassword.
+    // With neither present the release build is produced unsigned (CI sanity builds).
+    def keystoreProps = new Properties()
+    def keystorePropsFile = rootProject.file("keystore.properties")
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    }
+    def ksPath = System.getenv("CM_KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile")
+    if (ksPath) {
+        signingConfigs {
+            release {
+                storeFile file(ksPath)
+                storePassword System.getenv("CM_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+                keyAlias System.getenv("CM_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
+                keyPassword System.getenv("CM_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (ksPath) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

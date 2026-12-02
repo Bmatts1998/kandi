@@ -1,0 +1,78 @@
+# Build the Raveheart Android release (signed AAB for Google Play + a sideloadable APK).
+# Manual run: Actions > "Raveheart Android" > Run workflow. Download the artifact when done.
+#
+# Secrets:
+#   ANDROID_KEYSTORE_BASE64      upload keystore (.jks), base64
+#   ANDROID_KEYSTORE_PASSWORD    keystore password (the key uses the same one)
+#   ANDROID_KEY_ALIAS            e.g. raveheart-upload
+#   GOOGLE_SERVICES_JSON         optional: base64 of Firebase google-services.json (push notifications)
+# Without the keystore secrets the build still runs but the output is unsigned.
+name: Raveheart Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Play versionCode (must go up on every upload)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      RH_VERSION_CODE: ${{ inputs.version_code || github.run_number }}
+      KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install JS dependencies and sync Capacitor
+        run: |
+          npm ci
+          npx cap sync android
+      - name: Firebase config (optional, for push notifications)
+        run: |
+          if [ -n "$GSJ" ]; then
+            echo "$GSJ" | base64 --decode > android/app/google-services.json
+            echo "Wrote google-services.json"
+          else
+            echo "GOOGLE_SERVICES_JSON not set; building without push notifications."
+          fi
+      - name: Upload keystore
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+            echo "CM_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+            echo "CM_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "CM_KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "CM_KEY_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
+          else
+            echo "No keystore secrets; the release build will be unsigned."
+          fi
+      - name: Build AAB and APKs
+        working-directory: mobile/android
+        run: ./gradlew bundleRelease assembleRelease assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raveheart-android
+          path: |
+            mobile/android/app/build/outputs/bundle/release/*.aab
+            mobile/android/app/build/outputs/apk/release/*.apk
+            mobile/android/app/build/outputs/apk/debug/*.apk
