@@ -272,6 +272,8 @@ async function deleteKeys(keys) {
 function corsOrigins() {
   const extra = envFirst(["KANDI_S3_CORS_ORIGINS", "S3_CORS_ORIGINS"]);
   const set = new Set([
+    "https://raveheart.app",
+    "https://www.raveheart.app",
     "https://kandi-6rih.onrender.com",
     "http://localhost:8787",
     "http://127.0.0.1:8787",

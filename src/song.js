@@ -98,7 +98,7 @@ async function searchSongs(term, { userId, fetchImpl } = {}) {
   let data;
   try {
     const res = await f(SEARCH_URL + "?" + params.toString(), {
-      headers: { Accept: "application/json", "User-Agent": "Kandi/1.0 (+https://kandi-6rih.onrender.com)" },
+      headers: { Accept: "application/json", "User-Agent": "Raveheart/1.0 (+https://raveheart.app)" },
       signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
     });
     if (res.status === 403 || res.status === 429) {
@@ -184,7 +184,7 @@ async function searchArtists(term, { userId, fetchImpl } = {}) {
   let data;
   try {
     const res = await f(SEARCH_URL + "?" + params.toString(), {
-      headers: { Accept: "application/json", "User-Agent": "Kandi/1.0 (+https://kandi-6rih.onrender.com)" },
+      headers: { Accept: "application/json", "User-Agent": "Raveheart/1.0 (+https://raveheart.app)" },
       signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
     });
     if (res.status === 403 || res.status === 429) {
