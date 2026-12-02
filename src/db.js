@@ -1059,6 +1059,7 @@ async function migrate(db) {
   await require("./trade-routes").migrateTrades(db);
   await sets_migrate(db);
   await require("./terms").migrateTerms(db);
+  await require("./moderation").migrateModeration(db);
   await vibe_drop_show_vibe(db);
 }
 
@@ -1161,6 +1162,7 @@ async function migrateFounding(db) {
     }
     await db.exec(meta);
     await db.exec(`ALTER TABLE founding_meta ADD COLUMN IF NOT EXISTS offer_version INTEGER NOT NULL DEFAULT 1`);
+    await db.exec(`ALTER TABLE founding_meta ADD COLUMN IF NOT EXISTS last_number INTEGER NOT NULL DEFAULT 0`);
     try { await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_founding_number ON users(founding_number) WHERE founding_number IS NOT NULL"); } catch (err) { console.error("idx_users_founding_number:", err.message || err); }
   } else {
     for (const [col, typ] of cols) {
@@ -1168,6 +1170,7 @@ async function migrateFounding(db) {
     }
     await db.exec(meta);
     try { await db.exec(`ALTER TABLE founding_meta ADD COLUMN offer_version INTEGER NOT NULL DEFAULT 1`); } catch (_) {}
+    try { await db.exec(`ALTER TABLE founding_meta ADD COLUMN last_number INTEGER NOT NULL DEFAULT 0`); } catch (_) {}
     try { await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_founding_number ON users(founding_number)"); } catch (_) {}
   }
   const row = await db.prepare(`SELECT id FROM founding_meta WHERE id=1`).get();

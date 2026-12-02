@@ -6,13 +6,123 @@ import UIKit
 import DeclaredAgeRange
 #endif
 
+#if canImport(PermissionKit)
+import PermissionKit
+#endif
+
+// Significant Change API (Apple's June 2026 Texas guidance, developer.apple.com/news/?id=sg176nne):
+//   - AgeRangeService.requiredRegulatoryFeatures (iOS 26.4) says whether this
+//     person must acknowledge (adult) or get parental consent for (minor) a
+//     significant app change.
+//   - Adults: AgeRangeService.showSignificantUpdateAcknowledgment(in:updateDescription:) (iOS 26.4).
+//   - Minors: PermissionKit AskCenter.ask(PermissionQuestion<SignificantAppUpdateTopic>, in:) (iOS 26.2).
+// Raveheart is 18+ and blocks minors, so the parental path is only a fallback.
+// Everything is behind compiler(>=6.3) (Xcode 26.4+ SDK) and #available, so older
+// SDKs still build and older iOS resolves { status: "unavailable" }.
+
 @objc(DeclaredAgeRangePlugin)
 public class DeclaredAgeRangePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DeclaredAgeRangePlugin"
     public let jsName = "DeclaredAgeRange"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "requestAgeRange", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "requestAgeRange", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getRegulatoryFeatures", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestSignificantChange", returnType: CAPPluginReturnPromise)
     ]
+
+    @objc func getRegulatoryFeatures(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            Task { @MainActor in
+                call.resolve(await self.regulatoryPayload())
+            }
+        }
+    }
+
+    @objc func requestSignificantChange(_ call: CAPPluginCall) {
+        let description = (call.getString("description") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isMinor = call.getBool("isMinor") ?? false
+        DispatchQueue.main.async {
+            Task { @MainActor in
+                call.resolve(await self.performSignificantChange(description: description, isMinor: isMinor))
+            }
+        }
+    }
+
+    @MainActor
+    private func regulatoryPayload() async -> [String: Any] {
+        #if canImport(DeclaredAgeRange) && compiler(>=6.3)
+        if #available(iOS 26.4, *) {
+            do {
+                let features = try await AgeRangeService.shared.requiredRegulatoryFeatures
+                return [
+                    "status": "ok",
+                    "compiled": true,
+                    "features": features.map { String(describing: $0) }.sorted(),
+                    "adultNotification": features.contains(.significantAppChangeRequiresAdultNotification),
+                    "parentalConsent": features.contains(.significantAppChangeRequiresParentalConsent),
+                    "ageRangeRequired": features.contains(.declaredAgeRangeRequired)
+                ]
+            } catch {
+                return ["status": "unavailable", "reason": "not_available", "compiled": true, "features": [String]()]
+            }
+        }
+        return ["status": "unavailable", "reason": "ios_version", "compiled": true, "features": [String]()]
+        #else
+        return ["status": "unavailable", "reason": "sdk", "compiled": false, "features": [String]()]
+        #endif
+    }
+
+    @MainActor
+    private func performSignificantChange(description: String, isMinor: Bool) async -> [String: Any] {
+        if description.isEmpty {
+            return ["status": "error", "reason": "no_description"]
+        }
+        #if canImport(DeclaredAgeRange) && compiler(>=6.3)
+        if #available(iOS 26.4, *) {
+            let features: Set<AgeRangeService.RegulatoryFeature>
+            do {
+                features = try await AgeRangeService.shared.requiredRegulatoryFeatures
+            } catch {
+                return ["status": "unavailable", "reason": "not_available"]
+            }
+            if isMinor {
+                guard features.contains(.significantAppChangeRequiresParentalConsent) else {
+                    return ["status": "not_required"]
+                }
+                #if canImport(PermissionKit)
+                guard let viewController = self.bridge?.viewController else {
+                    return ["status": "unavailable", "reason": "no_view_controller"]
+                }
+                do {
+                    let topic = SignificantAppUpdateTopic(description: description)
+                    let question = PermissionQuestion<SignificantAppUpdateTopic>(significantAppUpdateTopic: topic)
+                    try await AskCenter.shared.ask(question, in: viewController)
+                    return ["status": "asked_parent"]
+                } catch {
+                    return ["status": "unavailable", "reason": "ask_failed"]
+                }
+                #else
+                return ["status": "unavailable", "reason": "sdk"]
+                #endif
+            }
+            guard features.contains(.significantAppChangeRequiresAdultNotification) else {
+                return ["status": "not_required"]
+            }
+            guard let scene = self.bridge?.viewController?.view.window?.windowScene else {
+                return ["status": "unavailable", "reason": "no_window_scene"]
+            }
+            do {
+                try await AgeRangeService.shared.showSignificantUpdateAcknowledgment(in: scene, updateDescription: description)
+                return ["status": "acknowledged"]
+            } catch {
+                return ["status": "unavailable", "reason": "acknowledgment_failed"]
+            }
+        }
+        return ["status": "unavailable", "reason": "ios_version"]
+        #else
+        return ["status": "unavailable", "reason": "sdk"]
+        #endif
+    }
 
     @objc func requestAgeRange(_ call: CAPPluginCall) {
         let gate = call.getInt("ageGate") ?? 18

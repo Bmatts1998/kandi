@@ -87,7 +87,7 @@ function authorBits(row) {
 }
 
 
-function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blockedSet, maxVideoBytes, engagement }) {
+function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blockedSet, maxVideoBytes, engagement, createReport }) {
   const bump = () => { if (engagement && typeof engagement.scheduleRefresh === "function") engagement.scheduleRefresh(); };
   function db() {
     return getDb();
@@ -473,15 +473,20 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
     const post = await db().prepare(`SELECT * FROM posts WHERE id=?`).get(id);
     if (!post) return res.status(404).json({ error: "Post not found." });
     if (Number(post.user_id) === Number(req.user.id)) return res.status(400).json({ error: "You can't report your own post." });
-    await db().prepare(`INSERT INTO reports (reporter_id, target_id, reason, post_id) VALUES (?,?,?,?)`).run(
-      req.user.id, post.user_id, reason, id
-    );
+    const target = await db().prepare(`SELECT * FROM users WHERE id=?`).get(post.user_id);
+    let reportId = null;
+    if (typeof createReport === "function") {
+      const report = await createReport({ reporter: req.user, target, reason, kind: "post", postId: id, details: req.body && req.body.details });
+      reportId = Number(report.id);
+    } else {
+      await db().prepare(`INSERT INTO reports (reporter_id, target_id, reason, post_id) VALUES (?,?,?,?)`).run(req.user.id, post.user_id, reason, id);
+    }
     await db().prepare(`INSERT OR IGNORE INTO blocks (user_id, blocked_id, reason) VALUES (?,?,?)`).run(
       req.user.id, post.user_id, reason
     );
     await followRules.removeFollowsBetween(db(), req.user.id, post.user_id);
     bump();
-    res.json({ ok: true, blocked: true });
+    res.json({ ok: true, blocked: true, reportId });
   });
 
   // Follow rule: mutual match, or the person's own share-link token (body.k). Blocks always win.

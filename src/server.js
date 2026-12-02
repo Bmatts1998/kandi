@@ -54,6 +54,7 @@ const { installSafety } = require("./safety");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
 const pushLib = require("./push");
+const moderationLib = require("./moderation");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -274,10 +275,23 @@ function allowedWhileAgeBlocked(req) {
   return false;
 }
 
+// Banned accounts can only log out or delete themselves.
+function allowedWhileBanned(req) {
+  const p = String(req.originalUrl || req.url || "").split("?")[0];
+  const m = req.method;
+  if (m === "POST" && p === "/api/logout") return true;
+  if (m === "DELETE" && p === "/api/account") return true;
+  return false;
+}
+const BANNED_ERROR = "This account was removed for breaking the Raveheart community rules. If you think this is a mistake, email raveheart.app@gmail.com.";
+
 async function auth(req, res, next) {
   try {
     const user = await getUserFromReq(req);
     if (!user) return res.status(401).json({ error: "Sign in required" });
+    if (moderationLib.isBanned(user) && !allowedWhileBanned(req)) {
+      return res.status(403).json({ error: BANNED_ERROR, code: "banned" });
+    }
     if (ageCheck.isUnder18(user) && !allowedWhileAgeBlocked(req)) {
       return res.status(403).json({ error: "Raveheart is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" });
     }
@@ -488,8 +502,21 @@ async function bumpLike(userId) {
 
 async function blockedSet(userId) {
   const rows = await db.prepare(`SELECT blocked_id AS id FROM blocks WHERE user_id=? UNION SELECT user_id AS id FROM blocks WHERE blocked_id=?`).all(userId, userId);
-  return new Set(rows.map((r) => Number(r.id)));
+  const set = new Set(rows.map((r) => Number(r.id)));
+  // Banned accounts disappear for everyone (Discover, chats, feed, events).
+  try {
+    const banned = await db.prepare(`SELECT id FROM users WHERE banned_at IS NOT NULL`).all();
+    for (const r of banned || []) if (Number(r.id) !== Number(userId)) set.add(Number(r.id));
+  } catch (_) { /* column added at boot */ }
+  return set;
 }
+
+const moderation = moderationLib.createModeration({
+  getDb: () => db,
+  isAdminUser,
+  notifyPush: (userId, payload) => { try { push.notify(userId, payload, {}).catch(() => {}); } catch (_) { /* push not ready */ } },
+  publicBase: () => mailer.publicBase(null),
+});
 
 function parseProfileDob(raw, { required = false } = {}) {
   if (raw == null || String(raw).trim() === "") {
@@ -563,7 +590,7 @@ app.post("/api/signup", async (req, res) => {
         .run(d.id, user.id, "photo", "0", "Welcome to the floor.");
     } catch (_) { /* already liked */ }
   }
-  res.json({ user: publicUser(user, selfBillingExtra(user, req)), emailSent });
+  res.json({ user: publicUser(user, { ...selfBillingExtra(user, req), notices: await moderationLib.publicNotices(user, moderation) }), emailSent });
 });
 
 app.post("/api/login", async (req, res) => {
@@ -577,11 +604,14 @@ app.post("/api/login", async (req, res) => {
   if (!bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: "Wrong username or password." });
   }
+  if (moderationLib.isBanned(user)) {
+    return res.status(403).json({ error: BANNED_ERROR, code: "banned" });
+  }
   const token = crypto.randomBytes(24).toString("hex");
   await db.prepare(`INSERT INTO sessions (token, user_id) VALUES (?,?)`).run(token, user.id);
   setSessionCookie(res, token, req);
   try { await referrals.touchUser(db, req, res, user); } catch (_) {}
-  res.json({ user: publicUser(user, selfBillingExtra(user, req)), likesLeft: isPlus(user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(user.id)) });
+  res.json({ user: publicUser(user, { ...selfBillingExtra(user, req), notices: await moderationLib.publicNotices(user, moderation) }), likesLeft: isPlus(user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(user.id)) });
 });
 
 app.post("/api/age-check", auth, async (req, res) => {
@@ -619,7 +649,8 @@ async function deleteAccountData(user) {
   await db.prepare(`DELETE FROM likes WHERE from_id=? OR to_id=?`).run(id, id);
   await db.prepare(`DELETE FROM passes WHERE from_id=? OR to_id=?`).run(id, id);
   await db.prepare(`DELETE FROM blocks WHERE user_id=? OR blocked_id=?`).run(id, id);
-  await db.prepare(`DELETE FROM reports WHERE reporter_id=? OR target_id=?`).run(id, id);
+  // Reports are kept (with their snapshot and evidence) for safety review; only stamp who left.
+  try { await moderation.onAccountDeleted(user); } catch (err) { console.error("report snapshot on account delete:", err && err.message); }
   await db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM live WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM event_going WHERE user_id=?`).run(id);
@@ -643,10 +674,11 @@ async function deleteAccountData(user) {
   try { await deleteTradesForUser(db, id); } catch (_) { /* tables may not exist yet */ }
   await removePhotoFilesForUser(db, id);
   try {
-    const chats = await db.prepare(`SELECT object_key, thumb_key FROM chat_files WHERE user_id=?`).all(id);
+    const chats = await db.prepare(`SELECT object_key, thumb_key FROM chat_files WHERE user_id=? AND COALESCE(held,0)=0`).all(id);
     await objectStore.deleteKeys((chats || []).flatMap((r) => [r.object_key, r.thumb_key]));
   } catch (err) { console.error("object-store delete chat on account close:", err && err.message); }
-  await db.prepare(`DELETE FROM chat_files WHERE user_id=?`).run(id);
+  // held=1 files are evidence attached to a report; keep them for the reviewer.
+  await db.prepare(`DELETE FROM chat_files WHERE user_id=? AND COALESCE(held,0)=0`).run(id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
   try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   await showCrew.deleteUserCrewData(db, id);
@@ -654,6 +686,10 @@ async function deleteAccountData(user) {
     console.error("Stripe cancel on account delete failed:", err && err.message);
   }
   await db.prepare(`DELETE FROM users WHERE id=?`).run(id);
+  // A deleted founder frees their founding slot.
+  if (Number(user.is_founder)) {
+    try { await founding.syncClaimed(db); } catch (err) { console.error("founding slot release:", err && err.message); }
+  }
 }
 
 app.delete("/api/account", auth, async (req, res) => {
@@ -679,6 +715,7 @@ app.get("/api/me", auth, async (req, res) => {
     user: publicUser(req.user, {
       events: going,
       upcomingShows: upcoming.shows,
+      notices: await moderationLib.publicNotices(req.user, moderation),
       ...selfBillingExtra(req.user, req),
     }),
     likesLeft: isPlus(req.user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(req.user.id)),
@@ -1513,10 +1550,25 @@ app.post("/api/block", auth, async (req, res) => {
 });
 
 app.post("/api/report", auth, async (req, res) => {
-  const id = Number(req.body.userId);
-  const reason = String(req.body.reason || "Something else").slice(0, 200);
-  if (!id) return res.status(400).json({ error: "Invalid user." });
-  await db.prepare(`INSERT INTO reports (reporter_id, target_id, reason) VALUES (?,?,?)`).run(req.user.id, id, reason);
+  const body = req.body || {};
+  const id = Number(body.userId);
+  const reason = String(body.reason || "Something else").slice(0, 200);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "Invalid user." });
+  if (id === Number(req.user.id)) return res.status(400).json({ error: "You can't report yourself." });
+  const target = await db.prepare(`SELECT * FROM users WHERE id=?`).get(id);
+  if (!target) return res.status(404).json({ error: "That account doesn't exist." });
+  let messageId = body.messageId != null ? Number(body.messageId) : null;
+  if (messageId) {
+    // Only a message from the reported person in a chat with the reporter.
+    const [ma, mb] = pairIds(req.user.id, id);
+    const msg = await db.prepare(`SELECT m.id FROM messages m JOIN matches x ON x.id=m.match_id WHERE m.id=? AND m.from_id=? AND x.a_id=? AND x.b_id=?`).get(messageId, id, ma, mb);
+    if (!msg) messageId = null;
+  }
+  let photoUrl = body.photoUrl ? String(body.photoUrl).slice(0, 300) : null;
+  if (photoUrl && !String(target.photos || "").includes(photoUrl)) photoUrl = null;
+  const kind = messageId ? "message" : (photoUrl ? "photo" : "profile");
+  // Snapshot evidence (profile, the chat, the flagged message/photo) before the chat is removed below.
+  const report = await moderation.createReport({ reporter: req.user, target, reason, kind, messageId, photoUrl, details: body.details });
   await db.prepare(`INSERT OR IGNORE INTO blocks (user_id, blocked_id, reason) VALUES (?,?,?)`).run(req.user.id, id, reason);
   await followRules.removeFollowsBetween(db, req.user.id, id);
   const [ra, rb] = pairIds(req.user.id, id);
@@ -1524,7 +1576,7 @@ app.post("/api/report", auth, async (req, res) => {
   if (reportedMatch) await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(reportedMatch.id);
   await db.prepare(`DELETE FROM matches WHERE a_id=? AND b_id=?`).run(ra, rb);
   await db.prepare(`DELETE FROM likes WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(req.user.id, id, id, req.user.id);
-  res.json({ ok: true, blocked: true });
+  res.json({ ok: true, blocked: true, reportId: Number(report.id) });
 });
 
 app.get("/api/blocks", auth, async (req, res) => {
@@ -1909,6 +1961,7 @@ app.post("/api/password/reset", async (req, res) => {
 
 installFeed({
   app,
+  createReport: (args) => moderation.createReport(args),
   getDb: () => db,
   auth,
   upload,
@@ -2017,6 +2070,16 @@ installVerification({
   deleteAccount: deleteAccountData,
 });
 
+moderationLib.installModeration({
+  app,
+  auth,
+  getDb: () => db,
+  isAdminUser,
+  moderation,
+  ageCheck,
+  deleteSessions: (userId) => db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(userId),
+});
+
 referrals.installReferrals({
   app,
   getDb: () => db,
@@ -2073,6 +2136,9 @@ app.get(["/privacy", "/privacy.html"], (_req, res) => {
 });
 app.get(["/terms", "/terms.html"], (_req, res) => {
   res.sendFile(path.join(root, "public", "terms.html"));
+});
+app.get(["/safety", "/safety.html"], (_req, res) => {
+  res.sendFile(path.join(root, "public", "safety.html"));
 });
 app.get(["/support", "/support.html"], (_req, res) => {
   res.sendFile(path.join(root, "public", "support.html"));

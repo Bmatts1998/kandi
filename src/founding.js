@@ -171,7 +171,13 @@ async function claimFounding(db, user, opts = {}) {
       `UPDATE founding_meta SET claimed = claimed + 1 WHERE id=1 AND claimed < cap RETURNING claimed`
     ).get();
     if (!slot || slot.claimed == null) return { ok: false, reason: "full" };
-    const foundingNumber = Number(slot.claimed);
+    // Founder numbers stay unique and increasing even after a founder deletes
+    // their account and frees a slot (claimed counts current founders only).
+    const top = await tx.prepare(`SELECT MAX(founding_number) AS n FROM users`).get();
+    let last = 0;
+    try { const m = await tx.prepare(`SELECT last_number FROM founding_meta WHERE id=1`).get(); last = Number(m && m.last_number) || 0; } catch (_) {}
+    const foundingNumber = Math.max(Number(slot.claimed), (Number(top && top.n) || 0) + 1, last + 1);
+    try { await tx.prepare(`UPDATE founding_meta SET last_number=? WHERE id=1`).run(foundingNumber); } catch (_) {}
     const existing = await tx.prepare(`SELECT is_founder, founding_number, subscription, plus_until, subscription_status FROM users WHERE id=?`).get(user.id);
     if (existing && Number(existing.is_founder) && existing.founding_number) {
       // Lost a slot to a race with ourselves; put it back.
@@ -209,11 +215,28 @@ async function claimFounding(db, user, opts = {}) {
   return run(db);
 }
 
+// claimed = founders who still have an account. Run at boot and after an
+// account is deleted so a deleted founder's slot is released.
+async function syncClaimed(db, env = process.env) {
+  await ensureMeta(db, foundingCap(env));
+  const before = await db.prepare(`SELECT claimed FROM founding_meta WHERE id=1`).get();
+  const row = await db.prepare(`SELECT COUNT(*) AS c FROM users WHERE is_founder=1 AND founding_number IS NOT NULL`).get();
+  const count = Number((row && row.c) || 0);
+  await db.prepare(`UPDATE founding_meta SET claimed=? WHERE id=1`).run(count);
+  try {
+    const top = await db.prepare(`SELECT MAX(founding_number) AS n FROM users`).get();
+    const n = Number(top && top.n) || 0;
+    await db.prepare(`UPDATE founding_meta SET last_number=? WHERE id=1 AND last_number < ?`).run(n, n);
+  } catch (_) { /* column added at boot */ }
+  return { before: before ? Number(before.claimed) || 0 : 0, after: count };
+}
+
 async function backfillFounders(db, opts = {}) {
   const env = opts.env || process.env;
   const now = opts.now || new Date();
   const cap = foundingCap(env);
   await ensureMeta(db, cap);
+  await syncClaimed(db, env);
   const rows = await db.prepare(
     `SELECT * FROM users WHERE (is_demo IS NULL OR is_demo=0) AND lower(username) != 'appreview' ORDER BY created_at ASC, id ASC`
   ).all();
@@ -348,6 +371,7 @@ function publicFounding(user) {
 }
 
 module.exports = {
+  syncClaimed,
   SLC_CITIES,
   SLC_ZIPS,
   isSlcMetro,

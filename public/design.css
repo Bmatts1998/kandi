@@ -723,3 +723,9 @@ button.photo-strip-item[data-act="photo-view"] {
 .chip.soft.city-chip::before { content: ""; display: inline-block; width: 9px; height: 11px; margin-right: 5px; vertical-align: -1px; background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z'/%3E%3C/svg%3E") center/contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z'/%3E%3C/svg%3E") center/contain no-repeat; }
+
+/* Per-message and per-photo report buttons (safety review). */
+.bubble-flag { display: block; margin-top: 4px; padding: 0; border: 0; background: none; color: inherit; opacity: .55; font-size: 11px; text-decoration: underline; cursor: pointer; }
+.bubble-flag:hover, .bubble-flag:focus-visible { opacity: 1; }
+.media-viewer .mv-report { position: absolute; z-index: 3; top: calc(8px + var(--safe-t, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); background: rgba(0,0,0,.45); color: #fff; }
+.safety-list li { line-height: 1.45; }

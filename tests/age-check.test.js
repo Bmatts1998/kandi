@@ -71,10 +71,12 @@ describe("age-check helpers", () => {
     assert.ok(ageCheck.resolveSubmission({ status: "nope" }).error);
   });
 
-  test("needsCheck is true until a real share or decline is stored", () => {
+  test("needsCheck is true until a real 18+ share; declines are asked again next launch", () => {
     assert.equal(ageCheck.publicAgeCheck({}).needsCheck, true);
     assert.equal(ageCheck.publicAgeCheck({ age_check_status: "unavailable" }).needsCheck, true);
-    assert.equal(ageCheck.publicAgeCheck({ age_check_status: "declined" }).needsCheck, false);
+    assert.equal(ageCheck.publicAgeCheck({ age_check_status: "declined" }).needsCheck, true);
+    assert.equal(ageCheck.publicAgeCheck({ age_check_status: "over18", age_check_minor_at: "2026-12-01" }).status, "under18");
+    assert.equal(ageCheck.isUnder18({ age_check_status: "over18", age_check_minor_at: "2026-12-01" }), true);
     assert.equal(ageCheck.publicAgeCheck({ age_check_status: "over18" }).needsCheck, false);
     assert.equal(ageCheck.publicAgeCheck({ age_check_status: "under18" }).needsCheck, false);
   });
@@ -133,7 +135,7 @@ describe("age-check API", () => {
     assert.equal((await call2("GET", "/api/me")).status, 200);
   });
 
-  test("under18 blocks the account but still allows me, logout, and a later over18 recheck", async () => {
+  test("under18 blocks the account (sticky) but still allows me and logout; a later 18+ recheck does not lift it", async () => {
     const call = client(srv.base);
     let r = await call("POST", "/api/signup", signupBody("ageunder1"));
     assert.equal(r.status, 200, r.data.error);
@@ -159,8 +161,8 @@ describe("age-check API", () => {
     assert.equal(stillDenied.status, 403);
 
     const lifted = await login("POST", "/api/age-check", { status: "sharing", lowerBound: 18, declaration: "selfDeclared" });
-    assert.equal(lifted.status, 200, lifted.data.error);
-    assert.equal(lifted.data.ageCheck.status, "over18");
-    assert.equal((await login("PUT", "/api/me", { bio: "now allowed" })).status, 200);
+    assert.equal(lifted.status, 403);
+    assert.equal(lifted.data.ageCheck.status, "under18");
+    assert.equal((await login("PUT", "/api/me", { bio: "still blocked" })).status, 403);
   });
 });

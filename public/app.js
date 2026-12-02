@@ -1300,7 +1300,8 @@
     if (!items.length) return;
     const i = Math.max(0, Math.min(items.length - 1, Number(index) || 0));
     try { stopVideo(); } catch (_) {}
-    state.photoViewer = { items, index: i };
+    const meId = state.me && state.me.id;
+    state.photoViewer = { items, index: i, userId: person && person.id && Number(person.id) !== Number(meId) ? Number(person.id) : null };
     render();
   }
   function closePhotoViewer() {
@@ -1327,6 +1328,7 @@
     const n = pv.items.length;
     return `<div class="media-viewer" data-photo-viewer="1" role="dialog" aria-modal="true" aria-label="Photo viewer">
       <button type="button" class="icon-btn mv-close" data-act="photo-view-close" aria-label="Close">✕</button>
+      ${pv.userId && item && item.type !== "emoji" ? `<button type="button" class="btn sm ghost mv-report" data-act="report-photo" aria-label="Report this photo">Report photo</button>` : ""}
       ${n > 1 ? `<div class="mv-counter" aria-live="polite">${i + 1} / ${n}</div>` : ""}
       <div class="mv-stage">
         <div class="mv-frame">${photoViewerSlideHtml(item)}</div>
@@ -2040,6 +2042,10 @@
           const err = new Error(data.error || (res.status >= 500 ? "Something went wrong on our side. Try again." : res.statusText || "Request failed"));
           err.status = res.status;
           err.data = data;
+          if (res.status === 403 && data && data.code === "banned") {
+            state.bannedMessage = data.error || "";
+            if (state.view !== "banned") { state.view = "banned"; state.overlay = null; render(); }
+          }
           if (res.status === 403 && data && data.code === "age_blocked") {
             if (data.user) state.me = Object.assign({}, state.me || {}, data.user);
             else if (state.me) state.me.ageCheck = data.ageCheck || { status: "under18" };
@@ -2400,37 +2406,79 @@
   function shouldRequestAppleAge(me) {
     if (!isNativeIos() || !me) return false;
     const ac = me.ageCheck || {};
-    return ac.needsCheck !== false && (!ac.status || ac.status === "unavailable");
+    if (ac.locked || ac.status === "under18" || ac.status === "over18") return false;
+    // Never checked, declined, or unavailable/timed out: ask again on each new launch.
+    return ac.needsCheck !== false;
   }
+  // The native sheet can hang on some devices. If it does, skip it for the rest of
+  // this launch only, and still submit its answer if it arrives late.
+  let agePluginHungThisLaunch = false;
+  let agePluginPending = null;
+  try { localStorage.removeItem("rh_age_plugin_hung"); } catch (_) {}
   function applyAgeCheckResult(data) {
     if (data && data.user) state.me = Object.assign({}, state.me || {}, data.user);
     else if (data && data.ageCheck && state.me) state.me.ageCheck = data.ageCheck;
-    if (isAgeBlocked(state.me)) enterAgeBlocked();
+    if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
+    syncSignificantChange();
+  }
+  // Apple Significant Change API (PermissionKit / Declared Age Range, iOS 26.4+).
+  // Bump the id when a release adds something Apple would treat as a significant change.
+  const SIGNIFICANT_CHANGE = {
+    id: "2026-12-push-crew-safety",
+    description: "This update adds push notifications, Find My Crew location sharing with friends you choose at a show, and new safety tools for reporting messages, photos, and misconduct.",
+  };
+  let significantChangeBusy = false;
+  async function syncSignificantChange() {
+    try {
+      if (significantChangeBusy || !isNativeIos() || !state.me || isAgeBlocked(state.me)) return;
+      const plugin = appleAgePlugin();
+      if (!plugin || typeof plugin.requestSignificantChange !== "function") return;
+      const done = state.me.notices && state.me.notices.significantChange;
+      if (done && done.id === SIGNIFICANT_CHANGE.id) return;
+      significantChangeBusy = true;
+      const ac = state.me.ageCheck || {};
+      const r = await plugin.requestSignificantChange({ description: SIGNIFICANT_CHANGE.description, isMinor: ac.status === "under18" });
+      const status = (r && r.status) || "unavailable";
+      await api("/api/significant-change", { method: "POST", body: { id: SIGNIFICANT_CHANGE.id, status, reason: (r && r.reason) || "" } });
+      if (["acknowledged", "asked_parent", "not_required"].includes(status) && state.me) {
+        state.me.notices = Object.assign({}, state.me.notices || {}, { significantChange: { id: SIGNIFICANT_CHANGE.id, status } });
+      }
+    } catch (_) { /* never block the app on this */ }
+    finally { significantChangeBusy = false; }
   }
   async function syncAppleAgeCheck(opts) {
     opts = opts || {};
     if (!isNativeIos() || !state.me) return;
-    if (!opts.force && !shouldRequestAppleAge(state.me)) return;
+    if (!opts.force && !shouldRequestAppleAge(state.me)) { syncSignificantChange(); return; }
     const plugin = appleAgePlugin();
     let result;
-    let hungBefore = false;
-    try { hungBefore = !opts.force && localStorage.getItem("rh_age_plugin_hung") === "1"; } catch (_) {}
-    if (hungBefore) {
-      // The native age sheet got stuck on this device before; don't make login wait on it again.
-      if (state.me.ageCheck && state.me.ageCheck.status === "unavailable") return;
-      result = { status: "unavailable", reason: "plugin_timeout" };
+    if (agePluginPending || (agePluginHungThisLaunch && !opts.force)) {
+      // Already waiting on (or stuck in) the native sheet this launch; don't stack another.
+      return;
     } else if (!plugin || typeof plugin.requestAgeRange !== "function") {
       if (!opts.force && state.me.ageCheck && state.me.ageCheck.status === "unavailable") return;
       result = { status: "unavailable", reason: "plugin_missing" };
     } else {
       try {
-        // Never let a stuck native sheet freeze login or app start: give up after 6s.
+        // Never let a stuck native sheet freeze login or app start: stop waiting after 6s,
+        // record "unavailable" (asked again next launch), and keep listening for the real answer.
         let timer;
+        let timedOut = false;
+        const native = Promise.resolve(plugin.requestAgeRange({ ageGate: 18 }));
+        agePluginPending = native;
+        native.then((late) => {
+          agePluginPending = null;
+          if (!timedOut || !late || !late.status) return;
+          api("/api/age-check", { method: "POST", body: late }).then(applyAgeCheckResult).catch((err) => {
+            if (err && err.data && err.data.code === "age_blocked") applyAgeCheckResult(err.data);
+          });
+        }, () => { agePluginPending = null; });
         try {
           result = await Promise.race([
-            plugin.requestAgeRange({ ageGate: 18 }),
+            native,
             new Promise((resolve) => { timer = setTimeout(() => {
-              try { localStorage.setItem("rh_age_plugin_hung", "1"); } catch (_) {}
+              timedOut = true;
+              agePluginHungThisLaunch = true;
               resolve({ status: "unavailable", reason: "plugin_timeout" });
             }, 6000); }),
           ]);
@@ -2447,9 +2495,10 @@
     }
   }
   function isAdminPath() {
-    return /^\/admin\/(verify|invites|lineups)\/?$/.test(location.pathname || "");
+    return /^\/admin\/(verify|invites|lineups|reports)\/?$/.test(location.pathname || "");
   }
   function adminSectionFromPath() {
+    if (/\/admin\/reports\/?$/.test(location.pathname || "")) return "reports";
     if (/\/admin\/invites\/?$/.test(location.pathname || "")) return "invites";
     if (/\/admin\/lineups\/?$/.test(location.pathname || "")) return "lineups";
     return "verify";
@@ -2498,13 +2547,26 @@
     }
     render();
   }
+  async function loadAdminReports(status) {
+    const st = status || (state.adminReports && state.adminReports.status) || "open";
+    state.adminReports = Object.assign({}, state.adminReports || {}, { status: st, loading: true, reports: (state.adminReports && state.adminReports.reports) || [] });
+    render();
+    try {
+      const data = await api("/api/admin/reports?status=" + encodeURIComponent(st));
+      state.adminReports = { status: st, loading: false, open: data.open || 0, reports: data.reports || [] };
+    } catch (err) {
+      state.adminReports = { status: st, loading: false, reports: [], error: err.message || "Couldn't load reports." };
+    }
+    render();
+  }
   async function openAdminSection(section) {
-    const sec = section === "invites" ? "invites" : (section === "lineups" ? "lineups" : "verify");
+    const sec = ["invites", "lineups", "reports"].includes(section) ? section : "verify";
     state.adminSection = sec;
     state.view = "adminVerify";
-    history.replaceState({}, "", sec === "invites" ? "/admin/invites" : (sec === "lineups" ? "/admin/lineups" : "/admin/verify"));
+    history.replaceState({}, "", "/admin/" + sec);
     render();
-    if (sec === "invites") await loadAdminReferrals();
+    if (sec === "reports") await loadAdminReports();
+    else if (sec === "invites") await loadAdminReferrals();
     else if (sec === "lineups") {
       if (!state.eventsLoaded) try { await loadEvents(); } catch (_) {}
       await loadAdminLineups((state.adminLineups && state.adminLineups.eventId) || "");
@@ -3923,7 +3985,7 @@
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       ${state.pendingShare ? shareCardHtml(state.pendingShare, false) : `<p class="sub" style="margin-top:18px">${esc(state.err || "This profile link isn't working anymore.")}</p><button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>`}
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -3935,7 +3997,7 @@
         <h1 class="wordmark grad">Raveheart</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That show link isn't working anymore.")}</p>
         <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
       </div></div>`;
     }
     const when = ev.date || ev.startsAt || "";
@@ -3962,7 +4024,7 @@
       <p class="sub" style="margin-top:14px">Someone invited you to this show. Create an account or log in to join them on Raveheart.</p>
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -3974,7 +4036,7 @@
         <h1 class="wordmark grad">Raveheart</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That invite code isn't valid.")}</p>
         <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
       </div></div>`;
     }
     return `<div class="screen splash top-pad"><div class="inner auth-card">
@@ -3989,25 +4051,149 @@
       ${trustNote()}
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
     </div></div>`;
   }
 
   function viewAgeBlocked() {
     const me = state.me || {};
-    const native = isNativeIos() && appleAgePlugin();
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       <h2 class="h2" style="margin-top:18px">Raveheart is 18+</h2>
       <p class="sub">Apple's age check shows this Apple ID is under 18, so this account can't be used on Raveheart.</p>
-      <p class="tiny" style="margin-top:8px">If that's a mistake, or once you turn 18, share your age range with Apple again. You can update it in Settings → [your name] → Personal Information → Age Range for Apps.</p>
+      <p class="tiny" style="margin-top:8px">If you think that's a mistake, email <a href="mailto:raveheart.app@gmail.com?subject=Age%20check%20review%20%40${encodeURIComponent(me.username || "")}" style="color:var(--muted)">raveheart.app@gmail.com</a> from the email on this account and our team will review it.</p>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
-      ${native ? `<button class="btn primary" data-act="age-check-retry" style="margin-top:18px"${state.ageCheckBusy ? " disabled" : ""}>${state.ageCheckBusy ? "Checking…" : "Share age with Apple"}</button>` : ""}
       <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
       <p class="tiny" style="margin-top:16px">@${esc(me.username || "")} · <a href="/support" style="color:var(--muted)">Support</a></p>
     </div></div>`;
+  }
+
+  function viewBanned() {
+    return `<div class="screen splash top-pad"><div class="inner auth-card">
+      ${beads(8, "lg")}
+      <h1 class="wordmark grad">Raveheart</h1>
+      <h2 class="h2" style="margin-top:18px">Account removed</h2>
+      <p class="sub">${esc(state.bannedMessage || "This account was removed for breaking the Raveheart community rules.")}</p>
+      <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
+      <p class="tiny" style="margin-top:16px"><a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
+    </div></div>`;
+  }
+
+  // Utah Online Dating Safety Act (Utah Code 13-67-103/104). Same text as /safety.
+  const NO_SCREENING_NOTICE = "Raveheart does not conduct criminal background screening of its members. We don't run criminal record or sex offender registry checks on anyone, so a selfie badge is not a background check.";
+  const SAFETY_SECTIONS = [
+    { h: "Online Dating Safety Awareness", items: [
+      NO_SCREENING_NOTICE,
+      "Getting to know someone through an online dating or friend-finding app can be risky. Follow safety precautions when you share information or meet in person.",
+      "People can put false information in a profile.",
+      "Don't put your last name, email address, home address, phone number, place of work, Social Security number, details of your daily routine, or other identifying information in your profile or first messages.",
+      "Stop talking to anyone who pressures you for personal or financial information, or tries to trick you into revealing it.",
+      "If you meet in person, tell a family member or friend where you're going and when you plan to be back.",
+      "Use your own transportation to and from the meetup, and meet in a public place with lots of people around.",
+      "Block and report any member who is suspicious, offensive, harassing, threatening, or fraudulent, or who asks for money or tries to sell you something.",
+    ] },
+    { h: "Protecting Yourself from Sexual Assault and Dating Violence", items: [
+      "Sexual contact without the other person's consent is a crime and can be prosecuted.",
+      "If you are the victim or survivor of sexual or intimate partner violence by someone you met on Raveheart, report it to Raveheart and to law enforcement. In an emergency, call 911.",
+      "It is not your fault. Free, confidential help 24/7: Utah Rape and Sexual Assault Crisis Line 1-888-421-1100 · Utah Domestic Violence LINKLine 1-800-897-5465 · RAINN 1-800-656-4673 · National Domestic Violence Hotline 1-800-799-7233.",
+      "Reporting criminal activity can help stop someone who committed rape, assault, or a financial crime from hurting others, and may be needed for Raveheart to act against them.",
+    ] },
+    { h: "Protecting Yourself from Financial Crimes", items: [
+      "Never send money to someone you met on Raveheart, especially by wire transfer, gift card, crypto, or a payment app, even if they say it's an emergency.",
+      "If you are the victim of a financial crime through someone you met here, report it to Raveheart, your bank, reportfraud.ftc.gov, ic3.gov, and local police.",
+    ] },
+    { h: "Report misconduct", items: [
+      "In the app: tap ⋯ on a profile or chat and choose Report. You can also report a single message, photo, or post.",
+      "Can't find them anymore? You → Settings → Report misconduct, or email raveheart.app@gmail.com. We review every report within 24 hours.",
+    ] },
+  ];
+  function safetySectionsHtml() {
+    return SAFETY_SECTIONS.map((sec) => `<h3 class="h2" style="font-size:18px;margin-top:16px">${esc(sec.h)}</h3>
+      <ul class="safety-list" style="margin:6px 0 0;padding-left:18px">${sec.items.map((t) => `<li class="sub" style="margin:4px 0">${esc(t)}</li>`).join("")}</ul>`).join("");
+  }
+  function meNotices() { return (state.me && state.me.notices) || {}; }
+  function pendingNoticeOverlay() {
+    if (!state.me || state.view !== "app") return null;
+    const n = state.me.notices;
+    if (!n) return null;
+    if (n.fraudNotices && n.fraudNotices.length) return { type: "fraudNotice", notice: n.fraudNotices[0] };
+    if (n.warning) return { type: "modWarning", warning: n.warning };
+    if (!n.safetyNoticeAt && !state.safetyNoticeDeferred) return { type: "safetyNotice" };
+    return null;
+  }
+  async function ackNotice(body) {
+    try {
+      const data = await api("/api/me/notices", { method: "POST", body });
+      if (data && data.notices && state.me) state.me.notices = data.notices;
+    } catch (_) {
+      // Don't trap someone behind a notice if the network blips; ask again next launch.
+      if (state.me && state.me.notices) {
+        if (body.safety) state.safetyNoticeDeferred = true;
+        if (body.screening) state.me.notices.screeningNoticeAt = state.me.notices.screeningNoticeAt || "local";
+        if (body.warning) state.me.notices.warning = null;
+        if (body.fraudNoticeId) state.me.notices.fraudNotices = (state.me.notices.fraudNotices || []).filter((x) => Number(x.id) !== Number(body.fraudNoticeId));
+      }
+    }
+  }
+  function viewSafetyNotice(o) {
+    const ack = !o.fromSettings;
+    return `<div class="overlay top-pad"><div class="header"><div class="left">${ack ? "" : `<button class="icon-btn" data-act="close" aria-label="Back">‹</button>`}<span style="font-weight:600">Safety awareness</span></div></div>
+      <div class="scroll pad">
+        <p class="sub">Please read this before you start meeting people. You can find it any time in Settings → Safety tips, or at raveheart.app/safety.</p>
+        ${safetySectionsHtml()}
+        <button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="open-misconduct">Report misconduct</button>
+        ${ack ? `<button type="button" class="btn primary" style="margin-top:10px;width:100%" data-act="ack-safety-notice">I've read this</button>` : `<button type="button" class="btn ghost" style="margin-top:10px;width:100%" data-act="close">Close</button>`}
+      </div></div>`;
+  }
+  function viewFraudNotice(o) {
+    const n = o.notice || {};
+    return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">Safety notice</span></div></div>
+      <div class="scroll pad"><div class="invite-card">
+        <h2 class="h2" style="font-size:22px">An account you messaged was banned for fraud</h2>
+        <p class="sub" style="margin-top:10px">We banned <strong>@${esc(n.bannedUsername || "")}</strong> (member ID ${esc(String(n.bannedId || ""))}) because we believe there is a significant risk it was trying to get money from members through fraud. You received and answered a message from this account.</p>
+        <p class="sub" style="margin-top:8px">This account may have been using a false identity or attempting to defraud members.</p>
+        <p class="sub" style="margin-top:8px"><strong>Never send money or personal financial information to another member</strong>, even if they say it's an emergency.</p>
+        <p class="sub" style="margin-top:8px"><a href="${esc(n.helpUrl || "https://consumer.ftc.gov/articles/what-know-about-romance-scams")}" target="_blank" rel="noopener">How to avoid online dating fraud</a> · <a href="/safety">Safety tips</a></p>
+        <p class="tiny" style="margin-top:8px">If you sent money, contact your bank and report it at reportfraud.ftc.gov and ic3.gov.</p>
+        <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-fraud-notice" data-id="${esc(String(n.id || ""))}">Got it</button>
+      </div></div></div>`;
+  }
+  function viewModWarning(o) {
+    const w = o.warning || {};
+    return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">Message from Raveheart</span></div></div>
+      <div class="scroll pad"><div class="invite-card">
+        <h2 class="h2" style="font-size:22px">A report about your account was reviewed</h2>
+        <p class="sub" style="margin-top:10px">${esc(w.note || "Please follow the Raveheart community rules.")}</p>
+        <p class="tiny" style="margin-top:8px">More reports can lead to a ban. Read the <a href="/terms">Terms</a> and <a href="/safety">Safety tips</a>.</p>
+        <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-mod-warning">I understand</button>
+      </div></div></div>`;
+  }
+  const MISCONDUCT_REASONS = ["Sexual or dating violence", "Scam or asking for money", "Harassment or threats", "Under 18", "Fake or impersonation", "Something else"];
+  function viewMisconduct(o) {
+    return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
+      <h2 class="h2" style="font-size:22px">Report misconduct</h2>
+      <p class="sub">Tell us about a member who hurt you or someone else, scammed or asked for money, or broke the rules, even if you can't find their profile anymore. We review every report within 24 hours. In an emergency, call 911.</p>
+      <div class="chips" style="margin-top:12px">${MISCONDUCT_REASONS.map((r) => `<button type="button" class="chip${o.reason === r ? " on" : ""}" data-act="misconduct-reason" data-id="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+      <input data-field="misconductUser" aria-label="Their username (optional)" placeholder="Their username (optional)" value="${esc(state.drafts.misconductUser || "")}" style="margin-top:12px" />
+      <textarea data-field="misconductDetails" aria-label="What happened" placeholder="What happened? When and where?" rows="4" style="margin-top:8px;width:100%">${esc(state.drafts.misconductDetails || "")}</textarea>
+      ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+      <button type="button" class="btn danger" style="margin-top:12px;width:100%" data-act="submit-misconduct">Send report</button>
+      <p class="tiny" style="margin-top:8px">Or email <a href="mailto:raveheart.app@gmail.com?subject=Report%20misconduct">raveheart.app@gmail.com</a>.</p>
+      <button type="button" class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
+  }
+  function screeningSheetHtml() {
+    return `<div class="sheet-bg"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Before you message"><div class="grab"></div>
+      <h2 class="h2" style="font-size:22px">Before you message</h2>
+      <p class="sub"><strong>${esc(NO_SCREENING_NOTICE)}</strong></p>
+      <p class="sub" style="margin-top:8px">Keep personal details private at first, never send money, and meet in public. Block and report anyone who makes you uncomfortable.</p>
+      <p class="tiny" style="margin-top:8px"><a href="/safety">Read the full safety tips</a></p>
+      <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-act="ack-screening-notice">I understand</button></div></div>`;
+  }
+  function needsScreeningNotice() {
+    const n = meNotices();
+    return Boolean(state.me && state.me.notices && !n.screeningNoticeAt);
   }
 
   function viewVerify() {
@@ -4214,10 +4400,59 @@
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Show lineups</span></div></div>
       <div class="scroll pad">${sectionBar}${pending}${picker}${editor}</div></div>`;
   }
+  function viewAdminReports(sectionBar) {
+    const o = state.adminReports || { status: "open", reports: [], loading: true };
+    const tabs = [["open", "Open"], ["resolved", "Resolved"], ["all", "All"]];
+    const tabBar = `<div class="chips" style="margin:4px 0 14px">${tabs.map(([tid, label]) => `<button type="button" class="chip${o.status === tid ? " on" : ""}" data-act="admin-reports-filter" data-id="${tid}">${label}${tid === "open" && o.open ? " (" + o.open + ")" : ""}</button>`).join("")}</div>`;
+    const when = (iso) => { if (!iso) return ""; const d = new Date(String(iso).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso)) ? "" : "Z")); return isNaN(d) ? String(iso) : d.toLocaleString(); };
+    let list;
+    if (o.loading) list = `<p class="muted">Loading…</p>`;
+    else if (o.error) list = `<div class="err">${esc(o.error)}</div>`;
+    else if (!(o.reports || []).length) list = `<div class="empty"><p>${o.status === "open" ? "No open reports. 🎉" : "No reports here."}</p></div>`;
+    else list = o.reports.map((r) => {
+      const ev = r.evidence || {};
+      const prof = ev.profile || {};
+      const t = r.target || {};
+      const photos = (prof.photos || []).filter((ph) => ph.url && ph.type !== "video").slice(0, 6);
+      const msgs = (ev.messages || []).slice(-40);
+      const msgHtml = msgs.length ? `<details style="margin-top:8px"><summary class="tiny">Chat evidence (${(ev.messages || []).length} messages)</summary><div style="margin-top:6px">${msgs.map((m) => {
+        const who = Number(m.fromId) === Number(r.reporter.id) ? "@" + (r.reporter.username || "reporter") : "@" + (t.username || "reported");
+        const media = m.mediaUrl ? (m.attachType === "photo" ? ` <a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener">[photo]</a>` : ` <a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener">[${esc(m.attachType || "media")}]</a>`) : "";
+        const hit = r.messageId && Number(m.id) === Number(r.messageId) ? ` style="background:rgba(255,92,0,.18);border-radius:6px;padding:2px 4px"` : "";
+        return `<div class="tiny"${hit}><strong>${esc(who)}</strong> ${esc(m.text || "")}${media} <span class="muted">${esc(when(m.at))}</span></div>`;
+      }).join("")}</div></details>` : `<p class="tiny muted" style="margin-top:6px">No chat between them.</p>`;
+      const flagged = ev.message ? `<div class="notice warn" style="margin-top:8px">Flagged message: “${esc(ev.message.text || "[" + (ev.message.attachType || "media") + "]")}”</div>` : "";
+      const flaggedPhoto = r.photoUrl ? `<div style="margin-top:8px"><div class="tiny">Flagged photo</div><img src="${esc(mediaUrl(r.photoUrl, 600))}" alt="" style="max-width:160px;border-radius:10px;margin-top:4px"></div>` : "";
+      const post = ev.post ? `<div class="card" style="margin-top:8px"><div class="tiny">Reported post</div><div>${esc(ev.post.caption || "")}</div>${(ev.post.photoUrls || []).slice(0, 3).map((u) => `<img src="${esc(mediaUrl(u, 400))}" alt="" style="max-width:96px;border-radius:8px;margin:4px 4px 0 0">`).join("")}</div>` : "";
+      const status = r.status === "open" ? `<span class="chip on" style="pointer-events:none">Open</span>` : `<span class="chip" style="pointer-events:none">${esc(r.resolution || r.status)}</span>`;
+      const gone = t.deletedAt ? ` <span class="tiny muted">(deleted their account)</span>` : (t.bannedAt ? ` <span class="tiny" style="color:#ff5c00">(banned)</span>` : (t.warnedAt ? ` <span class="tiny">(warned)</span>` : ""));
+      const actions = r.status === "open" ? `<input data-field="reportNote${r.id}" placeholder="Note to the member (warn) or internal reason" value="${esc(state.drafts["reportNote" + r.id] || "")}" style="margin-top:10px" />
+        <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+          <button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="dismiss">Dismiss</button>
+          ${t.id && !t.deletedAt ? `<button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="warn">Warn</button>
+          <button type="button" class="btn sm danger" data-act="admin-report-action" data-id="${r.id}" data-action="ban">Ban</button>
+          <button type="button" class="btn sm danger" data-act="admin-report-action" data-id="${r.id}" data-action="ban" data-fraud="1">Ban for fraud</button>` : ""}
+        </div>` : `<p class="tiny" style="margin-top:8px">${esc(r.resolution || "")} ${esc(when(r.resolvedAt))}${r.resolutionNote ? " · " + esc(r.resolutionNote) : ""}</p>
+        <button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="reopen">Reopen</button>`;
+      return `<div class="admin-verify-card">
+        <div class="row" style="justify-content:space-between;align-items:center"><div class="nm">#${r.id} · ${esc(r.reason)}</div>${status}</div>
+        <p class="tiny" style="margin-top:4px">${esc(r.kind)} report · ${esc(when(r.createdAt))} · by @${esc(r.reporter.username || String(r.reporter.id))}${r.reporter.deletedAt ? " (deleted)" : ""}${r.alertSentAt ? " · emailed" : ""}</p>
+        <div style="margin-top:8px"><strong>${esc(prof.name || t.name || "")}</strong> <span class="muted">@${esc(t.username || "(not given)")}</span>${t.id ? ` <span class="tiny muted">id ${t.id}</span>` : ""}${gone}${t.reportCount > 1 ? ` <span class="tiny" style="color:#ff5c00">${t.reportCount} people reported</span>` : ""}</div>
+        ${prof.bio ? `<p class="tiny" style="margin-top:4px">${esc(prof.bio)}</p>` : ""}
+        ${photos.length ? `<div style="margin-top:6px">${photos.map((ph) => `<img src="${esc(mediaUrl(ph.url, 200))}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;margin-right:4px">`).join("")}</div>` : ""}
+        ${r.details ? `<p class="sub" style="margin-top:8px">“${esc(r.details)}”</p>` : ""}
+        ${flagged}${flaggedPhoto}${post}${msgHtml}${actions}
+      </div>`;
+    }).join("");
+    return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Reports queue</span></div></div>
+      <div class="scroll pad">${sectionBar}${tabBar}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the Utah fraud-ban notice to members who answered this account.</p>${list}</div></div>`;
+  }
+
   function viewAdminVerify() {
     const section = state.adminSection || adminSectionFromPath() || "verify";
-    const sectionBar = `<div class="mode-toggle" style="margin:0 0 14px"><button type="button" class="${section === "verify" ? "on" : ""}" data-act="admin-section" data-id="verify">Verifications</button><button type="button" class="${section === "invites" ? "on" : ""}" data-act="admin-section" data-id="invites">Invites</button><button type="button" class="${section === "lineups" ? "on" : ""}" data-act="admin-section" data-id="lineups">Lineups</button></div>`;
+    const sectionBar = `<div class="mode-toggle" style="margin:0 0 14px"><button type="button" class="${section === "reports" ? "on" : ""}" data-act="admin-section" data-id="reports">Reports</button><button type="button" class="${section === "verify" ? "on" : ""}" data-act="admin-section" data-id="verify">Verifications</button><button type="button" class="${section === "invites" ? "on" : ""}" data-act="admin-section" data-id="invites">Invites</button><button type="button" class="${section === "lineups" ? "on" : ""}" data-act="admin-section" data-id="lineups">Lineups</button></div>`;
     if (section === "lineups") return viewAdminLineups(sectionBar);
+    if (section === "reports") return viewAdminReports(sectionBar);
     if (section === "invites") {
       const r = state.adminReferrals || { loading: true, referrers: [] };
       let list;
@@ -4446,11 +4681,12 @@
           <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
           <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
         </label>
+        <p class="tiny" style="margin-top:8px">Raveheart does not conduct criminal background screening of its members. Please read our <a href="/safety" target="_blank" rel="noopener">Online Dating Safety Awareness</a> notice. We'll show it again when your account is ready.</p>
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
         <button class="btn primary" data-act="signup" style="margin-top:16px">Create account</button>
         <button class="btn ghost" data-act="show-login" style="margin-top:8px">I already have an account</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
       ` : `
         <input id="f-user" data-field="user" aria-label="Username" placeholder="Username" value="${esc(state.drafts.user)}" style="margin-top:24px" autocapitalize="none" autocomplete="username" autocorrect="off" spellcheck="false" inputmode="text" />
         <input id="f-pass" data-field="pass" type="password" aria-label="Password" autocomplete="current-password" placeholder="Password" value="${esc(state.drafts.pass)}" style="margin-top:8px" />
@@ -4459,7 +4695,7 @@
         <button class="btn primary" data-act="login" style="margin-top:16px">Log in</button>
         ${cfg.passwordReset ? `<button class="btn ghost" data-act="show-forgot" style="margin-top:8px">Forgot password?</button>` : ""}
         <button class="btn ghost" data-act="show-signup" style="margin-top:8px">Create an account</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
         ${iosTip()}
       `}
     </div></div>`;
@@ -5169,8 +5405,11 @@
           <button type="button" class="toggle${p.pushEnabled !== false ? " on" : ""}" data-act="toggle-push" aria-pressed="${p.pushEnabled !== false ? "true" : "false"}" aria-label="Push notifications"><i></i></button></div>` : ""}
       </div>
       <div class="label">Safety &amp; privacy</div><div class="set-group">
+        ${row("open-misconduct", "Report misconduct", "Report violence, a scam, or anyone who broke the rules")}
+        ${row("open-safety-tips", "Safety tips", "Online dating safety, hotlines, and how we handle reports")}
         ${row("open-safety", state.safetyCheck ? "Safety check is on" : "Safety check", state.safetyCheck ? "Tap I'm good, or end the check anytime" : "Pick buddies to check on you at a show")}
         ${row("open-get-verified", p.verified ? "You're verified" : "Get verified", p.verified ? "Selfie-verified badge is on your profile" : (p.verificationStatus === "pending" ? "Selfie submitted — we're reviewing it" : (p.verificationStatus === "stale" ? "Your main photo changed — verify again" : "Take a live selfie so people know you're real")))}
+        ${p.isAdmin ? row("open-admin-reports", "Reports queue", "Review reports: dismiss, warn, or ban") : ""}
         ${p.isAdmin ? row("open-admin-verify", "Review verifications", "Approve or reject selfie checks") : ""}
         ${p.isAdmin ? row("open-admin-invites", "Invite leaderboard", "Top referrers") : ""}
         ${p.isAdmin ? row("open-admin-lineups", "Show lineups", "Add, edit, or approve set times") : ""}
@@ -5511,7 +5750,8 @@
       inner = esc(m.text);
     }
     const opened = mine && m.disappear && m.readAt ? `<div class="bubble-meta">Opened</div>` : (mine && m.disappear && !m.readAt ? `<div class="bubble-meta">Sent</div>` : "");
-    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}</div>`;
+    const flag = !mine && m.id && typ !== "show_invite" ? `<button type="button" class="bubble-flag" data-act="report-msg" data-id="${m.id}" aria-label="Report this message">Report</button>` : "";
+    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${flag}</div>`;
   }
   async function sendChatMedia(opts) {
     if (!state.chatWith) return null;
@@ -5904,6 +6144,10 @@
     if (o.type === "ambassadorNotice") {
       return viewAmbassadorNotice();
     }
+    if (o.type === "safetyNotice") return viewSafetyNotice(o);
+    if (o.type === "fraudNotice") return viewFraudNotice(o);
+    if (o.type === "modWarning") return viewModWarning(o);
+    if (o.type === "misconduct") return viewMisconduct(o);
     if (o.type === "post") {
       const p = state.openPost || findPost(o.id);
       if (!p) return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button></div></div><div class="empty">Couldn't load this post.</div></div>`;
@@ -6330,12 +6574,17 @@
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
     if (o.type === "report") {
-      const reasons = ["Inappropriate messages", "Fake or misleading", "Feels unsafe", "Harassment", "Something else"];
+      const reasons = o.context === "photo"
+        ? ["Nudity or sexual content", "Not them / fake", "Under 18", "Violence or hate", "Something else"]
+        : ["Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", "Under 18", "Feels unsafe", "Something else"];
+      const title = o.context === "message" ? "Report this message" : (o.context === "photo" ? "Report this photo" : "Report misconduct or block");
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Report or block</h2>
-        <p class="sub">Reporting also blocks them. They'll disappear from Discover, Likes, Events, and chat.</p>
+        <h2 class="h2" style="font-size:22px">${esc(title)}</h2>
+        <p class="sub">Reporting also blocks them. They'll disappear from Discover, Likes, Events, and chat. We keep a copy of ${o.context === "photo" ? "the photo and " : ""}your chat for our safety team, who review every report within 24 hours.</p>
         <div class="chips" style="margin-top:12px">${reasons.map((r) => `<button class="chip${o.reason === r ? " on" : ""}" data-act="report-reason" data-id="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-        <button class="btn danger" style="margin-top:16px" data-act="confirm-block">Block and report</button>
+        <textarea data-field="reportDetails" aria-label="Anything else we should know (optional)" placeholder="Anything else we should know? (optional)" rows="3" style="margin-top:10px;width:100%">${esc(state.drafts.reportDetails || "")}</textarea>
+        <p class="tiny" style="margin-top:6px">In an emergency, call 911. <a href="/safety">Safety tips and hotlines</a></p>
+        <button class="btn danger" style="margin-top:12px" data-act="confirm-block">Block and report</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
     if (o.type === "meetSpot") {
@@ -6558,6 +6807,7 @@
       refreshOpenChat();
       return;
     }
+    if (state.view === "app" && !state.overlay) { const pn = pendingNoticeOverlay(); if (pn) state.overlay = pn; }
     if (state.view === "app" && state.pendingShare && !state.pendingShare.shown && !state.overlay) { state.pendingShare.shown = true; state.overlay = { type: "shareCard" }; }
     try {
       renderScreen();
@@ -6594,6 +6844,7 @@
     else if (state.view === "claim") html = viewClaim();
     else if (state.view === "auth") html = viewAuth();
     else if (state.view === "ageBlocked") html = viewAgeBlocked();
+    else if (state.view === "banned") html = viewBanned();
     else if (state.view === "verify") html = viewVerify();
     else if (state.view === "shareLanding") html = viewShareLanding();
     else if (state.view === "showLanding") html = viewShowLanding();
@@ -6612,7 +6863,7 @@
       const storyOpen = Boolean(state.storyViewer);
       html = `<div class="screen has-tabs${storyOpen ? " story-open" : ""}"></div>`;
       // Parse each part on its own so stray or nested tags in one screen stay contained inside .screen.
-      appParts = [body, safetyDock(), tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml()];
+      appParts = [body, safetyDock(), tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : ""];
     }
     // Keep scroll position and the focused field across re-renders (likes, follows, typing feedback).
     const v = state.storyViewer;
@@ -6670,6 +6921,68 @@
 
   async function handle(act, el, extra) {
     const id = el && el.getAttribute("data-id");
+    // Utah 13-67-103: show the no-background-screening notice before the first message.
+    if (["send-chat", "chat-attach", "hold-mic", "send-chat-music", "send-crew-chat"].includes(act) && needsScreeningNotice()) {
+      state.screeningSheet = true; render(); return;
+    }
+    if (act === "ack-screening-notice") {
+      state.screeningSheet = false; render();
+      await ackNotice({ screening: true });
+      toast("Thanks. You can message now.");
+      render(); return;
+    }
+    if (act === "ack-safety-notice") {
+      state.overlay = null; render();
+      await ackNotice({ safety: true });
+      render(); return;
+    }
+    if (act === "ack-fraud-notice") {
+      state.overlay = null;
+      await ackNotice({ fraudNoticeId: Number(id) });
+      render(); return;
+    }
+    if (act === "ack-mod-warning") {
+      state.overlay = null;
+      await ackNotice({ warning: true });
+      render(); return;
+    }
+    if (act === "open-safety-tips") { state.overlay = { type: "safetyNotice", fromSettings: true, returnTo: state.overlay }; render(); return; }
+    if (act === "open-misconduct") {
+      state.err = "";
+      if (!state.me || !state.me.notices || !state.me.notices.safetyNoticeAt) state.safetyNoticeDeferred = true;
+      state.overlay = { type: "misconduct", reason: "", returnTo: state.overlay && state.overlay.type === "settings" ? state.overlay : null };
+      render(); return;
+    }
+    if (act === "misconduct-reason") { if (state.overlay) state.overlay.reason = id; render(); return; }
+    if (act === "submit-misconduct") {
+      const details = String(state.drafts.misconductDetails || "").trim();
+      if (details.length < 5) { state.err = "Tell us what happened (a sentence is fine)."; render(); return; }
+      state.err = "";
+      try {
+        await api("/api/report/misconduct", { method: "POST", body: { username: state.drafts.misconductUser || "", details, reason: (state.overlay && state.overlay.reason) || "Misconduct" } });
+      } catch (err) { state.err = (err && err.message) || "Couldn't send that. Try again or email raveheart.app@gmail.com."; render(); return; }
+      state.drafts.misconductUser = ""; state.drafts.misconductDetails = "";
+      state.overlay = null; render();
+      toast("Report sent. Our team reviews every report within 24 hours. In an emergency, call 911.");
+      return;
+    }
+    if (act === "report-msg") {
+      const other = state.chatWith;
+      if (!other) return;
+      state.overlay = { type: "report", id: Number(other.id), reason: "", messageId: Number(id), context: "message" };
+      setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      return;
+    }
+    if (act === "report-photo") {
+      const pv = state.photoViewer;
+      if (!pv || !pv.userId) return;
+      const item = pv.items[pv.index || 0] || {};
+      state.photoViewer = null;
+      state.overlay = { type: "report", id: Number(pv.userId), reason: "", photoUrl: item.url || "", context: "photo", returnTo: state.overlay };
+      setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      render();
+      return;
+    }
     if (window.KandiTrades && KandiTrades.handle) {
       const used = await KandiTrades.handle(act, el, extra, id);
       if (used) return;
@@ -7477,7 +7790,26 @@
       }
       if (act === "admin-section") {
         if (!state.me || !state.me.isAdmin) { toast("Not found.", "err"); return; }
-        await openAdminSection(id === "invites" ? "invites" : (id === "lineups" ? "lineups" : "verify"));
+        await openAdminSection(id);
+        return;
+      }
+      if (act === "open-admin-reports") {
+        if (!state.me || !state.me.isAdmin) { toast("Not found.", "err"); return; }
+        state.overlay = null;
+        await openAdminSection("reports");
+        return;
+      }
+      if (act === "admin-reports-filter") { await loadAdminReports(id); return; }
+      if (act === "admin-report-action") {
+        const action = el.getAttribute("data-action");
+        const fraud = el.getAttribute("data-fraud") === "1";
+        const note = String(state.drafts["reportNote" + id] || "").trim();
+        if (action === "ban" && !window.confirm(fraud ? "Ban this account for fraud? Members who answered its messages will get a fraud notice." : "Ban this account? They will be signed out and hidden from everyone.")) return;
+        try {
+          const r = await api("/api/admin/reports/" + id, { method: "POST", body: { action, note, fraud } });
+          toast(action === "dismiss" ? "Report dismissed." : (action === "warn" ? "Warning sent." : (action === "ban" ? "Account banned" + (fraud ? " · fraud notices sent: " + (r.fraudNotices || 0) : "") + "." : "Report reopened.")));
+        } catch (err) { toast((err && err.message) || "Couldn't update that report.", "err"); return; }
+        await loadAdminReports();
         return;
       }
       if (act === "open-admin-lineups") {
@@ -7918,8 +8250,11 @@
       }
       if (act === "submit-report-post") {
         const postId = state.overlay && state.overlay.postId;
-        await api("/api/posts/" + postId + "/report", { method: "POST", body: { reason: state.drafts.reportReason || "Something else" } });
+        try {
+          await api("/api/posts/" + postId + "/report", { method: "POST", body: { reason: state.drafts.reportReason || "Something else" } });
+        } catch (err) { toast((err && err.message) || "Couldn't report that post. Try again.", "err"); return; }
         state.overlay = null;
+        toast("Post reported and its author blocked. Our safety team reviews every report within 24 hours.");
         await loadHome();
         render(); return;
       }
@@ -8707,10 +9042,24 @@
       }
       if (act === "report-reason") { state.overlay.reason = id; render(); return; }
       if (act === "confirm-block") {
-        await api("/api/report", { method: "POST", body: { userId: state.overlay.id, reason: state.overlay.reason || "Something else" } });
-        state.overlay = null; await refreshAll(); render(); return;
+        const o = state.overlay || {};
+        const body = { userId: o.id, reason: o.reason || "Something else", details: state.drafts.reportDetails || "" };
+        if (o.messageId) body.messageId = o.messageId;
+        if (o.photoUrl) body.photoUrl = o.photoUrl;
+        try {
+          await api("/api/report", { method: "POST", body });
+        } catch (err) { toast((err && err.message) || "Couldn't send that report. Try again.", "err"); return; }
+        state.drafts.reportDetails = "";
+        state.overlay = null;
+        toast("Reported and blocked. Our safety team reviews every report within 24 hours.");
+        await refreshAll(); render(); return;
       }
-      if (act === "unblock") { await api("/api/blocks/" + id + "/unblock", { method: "POST", body: {} }); await loadBlocks(); render(); return; }
+      if (act === "unblock") {
+        await api("/api/blocks/" + id + "/unblock", { method: "POST", body: {} });
+        await loadBlocks(); render();
+        toast("Unblocked. They can see you again.");
+        return;
+      }
 
       if (act === "open-groups") {
         await Promise.all([loadCrews(), loadCrewInbox()]);

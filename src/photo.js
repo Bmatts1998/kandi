@@ -575,12 +575,17 @@ async function removePhotoFile(db, id) {
 async function removePhotoFilesForUser(db, userId) {
   if (!userId) return;
   try {
-    const rows = await photoAll(db, `SELECT object_key, thumb_key FROM photo_files WHERE user_id=?`, userId);
+    // held=1: kept as evidence for a safety report (see src/moderation.js).
+    const rows = await photoAll(db, `SELECT object_key, thumb_key FROM photo_files WHERE user_id=? AND COALESCE(held,0)=0`, userId);
     await objectStore.deleteKeys((rows || []).flatMap((r) => [r.object_key, r.thumb_key]));
   } catch (err) {
     console.error("object-store delete user photos", err.message || err);
   }
-  await photoRun(db, `DELETE FROM photo_files WHERE user_id=?`, userId);
+  try {
+    await photoRun(db, `DELETE FROM photo_files WHERE user_id=? AND COALESCE(held,0)=0`, userId);
+  } catch (_) {
+    await photoRun(db, `DELETE FROM photo_files WHERE user_id=?`, userId);
+  }
 }
 
 async function registerStoredPhotoFile(db, { id, userId, mime, key, thumbKey, ready }) {

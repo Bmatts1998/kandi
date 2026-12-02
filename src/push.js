@@ -86,6 +86,26 @@ function describeEvent(payload, opts) {
       data: { type: "match", userId: String(payload.user.id), matchId: payload.matchId != null ? String(payload.matchId) : "" },
     };
   }
+  if (type === "admin-report") {
+    return {
+      kind: "report",
+      title: "Raveheart admin",
+      body: "New report to review" + (payload.reason ? ": " + String(payload.reason).slice(0, 60) : ""),
+      actorId: 0,
+      collapse: "report-" + payload.reportId,
+      data: { type: "admin-report", reportId: String(payload.reportId || "") },
+    };
+  }
+  if (type === "fraud-notice") {
+    return {
+      kind: "safety",
+      title: "Raveheart safety notice",
+      body: "An account you messaged was banned for suspected fraud. Never send money to a match.",
+      actorId: 0,
+      collapse: "fraud-" + String(payload.bannedUsername || ""),
+      data: { type: "fraud-notice" },
+    };
+  }
   if (type === "like" && payload.from) {
     const who = firstName(payload.from.name);
     return {

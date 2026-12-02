@@ -124,7 +124,8 @@ async function deleteChatFiles(db, ids) {
     const still = await db.prepare(`SELECT id FROM messages WHERE media_id=? OR poster_id=? LIMIT 1`).get(id, id);
     if (still) continue;
     try {
-      const row = await db.prepare(`SELECT object_key, thumb_key FROM chat_files WHERE id=?`).get(id);
+      const row = await db.prepare(`SELECT object_key, thumb_key, held FROM chat_files WHERE id=?`).get(id);
+      if (row && Number(row.held)) continue; // kept as report evidence
       if (row) await objectStore.deleteKeys([row.object_key, row.thumb_key]);
     } catch (err) { console.error("object-store chat delete", id, err.message || err); }
     await db.prepare(`DELETE FROM chat_files WHERE id=?`).run(id);

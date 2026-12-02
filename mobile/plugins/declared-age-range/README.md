@@ -23,3 +23,20 @@ Call:
 const result = await Capacitor.Plugins.DeclaredAgeRange.requestAgeRange({ ageGate: 18 });
 // { status: "sharing"|"declined"|"unavailable", lowerBound?, upperBound?, declaration?, reason? }
 ```
+
+## Significant Change API (Texas SB 2420 guidance, June 2026)
+
+```js
+const reg = await Capacitor.Plugins.DeclaredAgeRange.getRegulatoryFeatures();
+// { status: "ok"|"unavailable", compiled, features: [...], adultNotification, parentalConsent, ageRangeRequired }
+const r = await Capacitor.Plugins.DeclaredAgeRange.requestSignificantChange({ description: "…", isMinor: false });
+// { status: "acknowledged"|"asked_parent"|"not_required"|"unavailable"|"error", reason? }
+```
+
+Uses `AgeRangeService.requiredRegulatoryFeatures` and
+`showSignificantUpdateAcknowledgment(in:updateDescription:)` (iOS 26.4) for
+adults, and PermissionKit `AskCenter.ask(_:in:)` with a
+`SignificantAppUpdateTopic` (iOS 26.2) for minors. Compiled only with Xcode
+26.4+ (Swift 6.3); older SDKs build without it and return `reason: "sdk"`.
+The web app asks once per change id in `SIGNIFICANT_CHANGE` (public/app.js)
+and records the result with `POST /api/significant-change`.
