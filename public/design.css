@@ -67,8 +67,29 @@ b, strong { font-weight: var(--fw-semi); }
 .page-title { font-size: var(--fs-title); font-weight: var(--fw-semi); letter-spacing: -.024em; line-height: 1.1; margin: 0; color: var(--text); }
 .wordmark { font-weight: var(--fw-semi); letter-spacing: .32em; }
 .wordmark.grad { background: none; -webkit-text-fill-color: currentColor; color: var(--accent); }
-.splash h1 { font-weight: var(--fw-light); letter-spacing: .34em; font-size: 2.75rem; }
+/* RAVEHEART with wide tracking overflowed iPhone widths (~320–390px), clipping the R and T.
+   Fluid type + slightly tighter tracking on small viewports; padding-left cancels the
+   trailing letter-spacing so the mark stays visually centered. Desktop keeps 2.75rem / .34em. */
+.splash h1 {
+  --wm-track: 0.22em;
+  font-weight: var(--fw-light);
+  font-size: clamp(1.85rem, 10.5vw, 2.75rem);
+  letter-spacing: var(--wm-track);
+  padding-left: var(--wm-track);
+  max-width: 100%;
+  box-sizing: content-box;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+@media (min-width: 501px) {
+  .splash h1 { --wm-track: 0.34em; font-size: 2.75rem; }
+}
+.splash .inner { min-width: 0; max-width: 100%; }
 .splash p { color: var(--text-2); font-size: var(--fs-body); }
+.splash p.tiny { text-wrap: pretty; max-width: none; }
+@media (max-width: 400px) {
+  .splash p.tiny { white-space: nowrap; font-size: 0.75rem; }
+}
 .demo-tag { font-size: var(--fs-cap); letter-spacing: .04em; color: var(--text-3); }
 .example { color: var(--gold); font-weight: var(--fw-semi); letter-spacing: .04em; }
 .match-wrap h2 { font-weight: var(--fw-semi); letter-spacing: -.02em; background: none; -webkit-text-fill-color: currentColor; color: var(--accent); }
@@ -155,6 +176,18 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
   white-space: nowrap;
 }
 .header:has(.pill) .beads { display: none; }
+@media (max-width: 360px) {
+  .header { padding-left: 10px; padding-right: 8px; gap: 6px; }
+  .header .left, .header .right { gap: 4px; }
+  .header .left { min-width: 0; }
+  .header .wordmark,
+  .header .wordmark.grad[style] {
+    font-size: 12px !important;
+    letter-spacing: 0.04em;
+  }
+  .header .pill { font-size: 10px; padding: 3px 7px; flex-shrink: 1; }
+  .header .icon-btn { width: 36px; height: 36px; flex-shrink: 0; }
+}
 .header .beads .bead { box-shadow: inset 0 1px 2px rgba(255,255,255,.35); }
 .bead { box-shadow: inset 0 2px 3px rgba(255,255,255,.35), inset 0 -2px 3px rgba(0,0,0,.25); }
 .tabbar { background: rgba(0,0,0,.92); -webkit-backdrop-filter: saturate(140%) blur(20px); backdrop-filter: saturate(140%) blur(20px);
@@ -487,13 +520,23 @@ body.safety-dock-on .scroll.pf-scroll { padding-bottom: calc(96px + var(--safe-b
 .pf-actions { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .pf-actions .pf-edit { width: 100%; height: 44px; border-radius: var(--r-pill); font-weight: var(--fw-semi); }
 .pf-actions-row { display: flex; gap: 8px; }
-.pf-actions-row .btn {
-  flex: 1 1 0; min-width: 0; height: 38px;
+.pf-actions-row .btn,
+.pf-actions-row .btn.sm {
+  flex: 1 1 0; min-width: 0; width: auto; height: 38px;
   padding: 0 10px; border-radius: var(--r-pill);
   font-size: 13px; font-weight: var(--fw-semi);
   white-space: nowrap;
 }
 .pf-actions-row .btn.primary:only-child { height: 44px; font-size: 15px; }
+@media (max-width: 400px) {
+  .pf-actions-row { flex-wrap: wrap; }
+  .pf-actions-row .btn,
+  .pf-actions-row .btn.sm {
+    flex: 1 1 calc(50% - 4px);
+    font-size: 12px;
+    padding: 0 8px;
+  }
+}
 
 /* Sections as consistent cards */
 .pf-sec {
