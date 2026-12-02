@@ -8011,7 +8011,19 @@
         render(); return;
       }
       if (act === "like-chip") { state.drafts.comment = el.getAttribute("data-t") || ""; render(); return; }
-      if (act === "pass") { await api("/api/pass", { method: "POST", body: { userId: Number(id) } }); await loadFeed(); await loadInbound(); render(); return; }
+      if (act === "pass") {
+        const passId = Number(id);
+        await api("/api/pass", { method: "POST", body: { userId: passId } });
+        // Drop the Likes You card and badge count right away, then re-sync with the server.
+        if (state.inbound && Array.isArray(state.inbound.people)) {
+          const before = state.inbound.people.length;
+          state.inbound.people = state.inbound.people.filter((x) => Number(x.id) !== passId);
+          if (state.inbound.people.length < before && state.inbound.count) state.inbound.count = Math.max(0, Number(state.inbound.count) - 1);
+        }
+        render();
+        await Promise.allSettled([loadFeed(), loadInbound()]);
+        render(); return;
+      }
       if (act === "rewind") {
         await api("/api/rewind", { method: "POST", body: {} });
         await loadFeed(); render(); return;

@@ -1181,6 +1181,7 @@ app.post("/api/like", auth, async (req, res) => {
 app.post("/api/pass", auth, async (req, res) => {
   const toId = Number(req.body.userId);
   if (!toId || toId === req.user.id) return res.status(400).json({ error: "Invalid pass." });
+  if (!(await db.prepare(`SELECT id FROM users WHERE id=?`).get(toId))) return res.status(404).json({ error: "That profile isn't available." });
   await db.prepare(`INSERT OR REPLACE INTO passes (from_id, to_id) VALUES (?,?)`).run(req.user.id, toId);
   res.json({ ok: true });
 });
@@ -1217,6 +1218,7 @@ app.get("/api/likes-received", auth, async (req, res) => {
     AND l.from_id NOT IN (SELECT blocked_id FROM blocks WHERE user_id=?)
     AND l.from_id NOT IN (SELECT user_id FROM blocks WHERE blocked_id=?)
     AND NOT EXISTS (SELECT 1 FROM matches m WHERE (m.a_id=l.from_id AND m.b_id=l.to_id) OR (m.a_id=l.to_id AND m.b_id=l.from_id))
+    AND NOT EXISTS (SELECT 1 FROM passes ps WHERE ps.from_id=l.to_id AND ps.to_id=l.from_id AND ps.created_at >= l.created_at)
     ORDER BY l.created_at DESC
   `).all(req.user.id, req.user.id, req.user.id);
   const visible = rows.filter((r) => canConnect(req.user, r));
