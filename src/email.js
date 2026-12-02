@@ -231,7 +231,7 @@ async function sendMail({ to, subject, text, html, tag }, env = process.env) {
   }
   if (provider === "resend") {
     if (!from) throw new Error("EMAIL_FROM is required to send with Resend.");
-    const data = await fetchJson("https://api.resend.com/emails", {
+    const data = await fetchJson(String(env.RESEND_API_BASE || "https://api.resend.com").replace(/\/+$/, "") + "/emails", {
       method: "POST",
       headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({ from, to: [to], subject, text, html, tags: tag ? [{ name: "type", value: tag }] : undefined }),

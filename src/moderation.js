@@ -217,13 +217,14 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
       "Open the queue: " + link,
     ].filter((l) => l !== null).join("\n");
     let emailed = false;
+    let mailError = "";
     if (mailer.canSend(E)) {
       try {
         const r = await mailer.sendMail({ to, subject, text, html: "<pre style=\"font:14px/1.5 -apple-system,sans-serif;white-space:pre-wrap\">" + text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])) + "</pre>", tag: "report-alert" }, E);
         emailed = Boolean(r && r.sent);
-      } catch (err) { console.error("[moderation] report alert email failed:", err.message || err); }
+      } catch (err) { mailError = String(err.message || err); console.error("[moderation] report alert email failed:", mailError); }
     }
-    if (!emailed) console.log("[moderation] new report #" + report.id + " (" + report.reason + ") for review; alert email not sent (no mail provider configured) to " + to);
+    if (!emailed) console.log("[moderation] new report #" + report.id + " (" + report.reason + ") for review; alert email not sent to " + to + " (" + (mailError ? "send failed: " + mailError : "no mail provider configured") + ")");
     if (notifyPush) {
       for (const id of await adminIds()) {
         if (Number(id) === Number(report.reporter_id)) continue;
