@@ -36,8 +36,24 @@ jobs:
       DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
       APPSTORE_PROFILE_BASE64: ${{ secrets.APPSTORE_PROFILE_BASE64 }}
       BUNDLE_ID: com.marshandbarb.kandi
+      APP_MARKETING_VERSION: "1.2"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select newest stable Xcode (latest iOS SDK)
+        working-directory: .
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          NEWEST="$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | grep -viE 'beta|release_candidate|_rc' | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1 &#' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | cut -d' ' -f2- || true)"
+          if [ -n "${NEWEST}" ]; then
+            echo "Selecting ${NEWEST}"
+            sudo xcode-select -s "${NEWEST}/Contents/Developer"
+          else
+            echo "No versioned Xcode found; keeping the default."
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
       - name: Confirm Xcode 16+
         working-directory: .
@@ -102,12 +118,12 @@ jobs:
               print(f"Disabled signing in {count} Pods buildSettings blocks.")
           PY
 
-      - name: Set marketing version 1.1 and build number from github.run_number
+      - name: Set marketing version and build number from github.run_number
         run: |
           set -euo pipefail
           cd ios/App
           if command -v agvtool >/dev/null 2>&1; then
-            agvtool new-marketing-version 1.1
+            agvtool new-marketing-version "${APP_MARKETING_VERSION}"
             agvtool new-version -all "${{ github.run_number }}"
           else
             echo "agvtool missing; xcodebuild will set MARKETING_VERSION and CURRENT_PROJECT_VERSION."
@@ -274,6 +290,20 @@ jobs:
             chmod 600 "${dest}/${PROFILE_UUID}.mobileprovision"
           done
 
+      - name: Add Declared Age Range entitlement when the profile allows it
+        run: |
+          set -euo pipefail
+          PROFILE_PLIST="${RUNNER_TEMP}/kandi-profile.plist"
+          ENT=ios/App/App/App.entitlements
+          if /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.declared-age-range' "${PROFILE_PLIST}" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.declared-age-range' "${ENT}" >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.declared-age-range bool true' "${ENT}"
+            echo "Profile includes Declared Age Range; entitlement added."
+          else
+            echo "Profile does not include Declared Age Range yet; building without the entitlement (web age check still applies)."
+          fi
+          cat "${ENT}"
+
       - name: Configure App target for manual App Store signing
         run: |
           set -euo pipefail
@@ -400,7 +430,7 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "${ARCHIVE_PATH}" \
-            MARKETING_VERSION=1.1 \
+            MARKETING_VERSION="${APP_MARKETING_VERSION}" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}"
 
       - name: Export IPA and upload to App Store Connect

@@ -24,7 +24,7 @@ Do not create these accounts from this machine. Boston should enroll himself, th
 2. `cd mobile && npm install && npx cap sync`
 3. Rebuild.
 
-The file currently points at the Render host `https://kandi-6rih.onrender.com`.
+The file currently points at `https://raveheart.app` (Render custom domain; the original host `https://kandi-6rih.onrender.com` still serves the same app).
 
 ## Local generate (optional, needs a Mac for iOS run)
 

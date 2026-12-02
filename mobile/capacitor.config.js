@@ -24,6 +24,9 @@ const config = {
     url,
     cleartext: false,
     allowNavigation: [
+      "raveheart.app",
+      "www.raveheart.app",
+      "*.raveheart.app",
       "workspace-ndancq.openpouch.sh",
       "*.openpouch.sh",
       "*.onrender.com",
