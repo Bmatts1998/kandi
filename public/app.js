@@ -3418,7 +3418,9 @@
     } else if (me.isBeta) {
       status = `<div class="notice ok" style="text-align:center;margin:12px 0">
         <div><span class="founder-badge">Beta tester</span></div>
-        <p class="tiny" style="margin-top:6px">Plus is included free${me.plusUntil ? " until " + esc(formatPlusUntil(me.plusUntil)) : ""}. Thanks for helping test Raveheart.</p>
+        <p class="tiny" style="margin-top:6px">${me.complimentaryActive || (me.plusUntil && Date.parse(me.plusUntil) > Date.now())
+          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". After that, your rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed. Thanks for helping test Raveheart."
+          : "Your rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed. Thanks for helping test Raveheart."}</p>
       </div>`;
     } else if (founding.open !== false) {
       status = `<div class="notice" style="text-align:center;margin:12px 0">The first ${esc(String(cap))} members get 3 months of Plus free, then ${esc(foundingOffer.label)} locked in for as long as they stay subscribed. It's applied automatically. ${spots}</div>`;
@@ -3434,7 +3436,7 @@
         ${o.interval === "yearly" ? `<div class="tiny" style="color:var(--orange2);font-weight:700;margin-top:6px">Best value</div>` : ""}
       </button>`;
     }).join("");
-    const founderRateCard = me.isFounder ? `<button type="button" class="plan${pending === "founding" ? " on" : ""}" data-act="billing" data-id="founding">
+    const founderRateCard = (me.isFounder || me.isBeta) ? `<button type="button" class="plan${pending === "founding" ? " on" : ""}" data-act="billing" data-id="founding">
         <div class="tiny">FOUNDING RATE</div>
         <div class="price">${esc(foundingOffer.label)}</div>
         <div class="tiny">${esc(foundingOffer.period || "per month")}</div>

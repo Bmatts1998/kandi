@@ -84,7 +84,8 @@ const PLANS = {
 };
 
 // Founding offer: the first 500 members get 3 months of Plus free, then $4.99/mo locked in.
-// Beta testers (flagged by an admin) get 1 year of Plus free.
+// Beta testers (flagged by an admin) get 1 year of Plus free, then the same $4.99/mo
+// founding rate locked in. That does not use a founding slot or change the counter.
 const FOUNDING_CAP = 500;
 const FOUNDING_FREE_MONTHS = 3;
 const FOUNDING_TRIAL_DAYS = 90;
@@ -106,7 +107,11 @@ function planList() {
   return ["plus_monthly", "plus_3mo", "plus_6mo", "plus_yearly"].map((k) => ({ ...PLANS[k] }));
 }
 
-function publicCatalog({ ios = false, isFounder = false, stripePrices = {}, stripeEnabled = false } = {}) {
+function foundingRateEligible(user = {}) {
+  return Boolean(Number(user.is_founder) || Number(user.is_beta) || user.isFounder || user.isBeta);
+}
+
+function publicCatalog({ ios = false, isFounder = false, isBeta = false, stripePrices = {}, stripeEnabled = false } = {}) {
   if (ios) {
     return {
       features: [],
@@ -144,7 +149,7 @@ function publicCatalog({ ios = false, isFounder = false, stripePrices = {}, stri
       period: founding.period,
       hint: founding.hint,
       productId: founding.productId,
-      available: Boolean(isFounder),
+      available: Boolean(isFounder || isBeta),
       freeMonths: FOUNDING_FREE_MONTHS,
     },
     yearlyConfirmed: true,
@@ -191,6 +196,7 @@ module.exports = {
   BETA_FREE_MONTHS,
   PLUS_FEATURES,
   foundingCap,
+  foundingRateEligible,
   planList,
   publicCatalog,
   resolvePlanKey,

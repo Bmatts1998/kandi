@@ -141,10 +141,28 @@ function verifyStripeSignature(payload, header, secret, toleranceSec = 300) {
   return true;
 }
 
-function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false } = {}) {
+function foundingTrialDays(user, now = Date.now()) {
+  if (!user) return null;
+  const until = Date.parse(user.plus_until);
+  const left = Number.isFinite(until) ? Math.ceil((until - now) / 86400000) : null;
+  if (Number(user.is_founder)) {
+    const cap = Number(user.is_beta) ? 366 : plusPlans.FOUNDING_TRIAL_DAYS;
+    if (left == null) return cap;
+    if (left >= 1) return Math.min(left, cap);
+    return null;
+  }
+  if (Number(user.is_beta)) {
+    if (left >= 1) return Math.min(left, 366);
+    return null;
+  }
+  return null;
+}
+
+function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false, isBeta = false } = {}) {
   const catalog = plusPlans.publicCatalog({
     ios,
     isFounder,
+    isBeta,
     stripePrices: priceDetails,
     stripeEnabled: Boolean(config && config.enabled),
   });
@@ -481,8 +499,8 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
     const plan = req.body && req.body.plan === "founding" ? "founding" : (req.body && req.body.plan === "vip" ? "vip" : "plus");
     const interval = (req.body && req.body.interval) || "monthly";
     const key = planKey(plan, interval);
-    if (key === "founding_monthly" && !Number(req.user.is_founder)) {
-      return res.status(403).json({ error: "The founding rate is for founding members.", code: "founders_only" });
+    if (key === "founding_monthly" && !plusPlans.foundingRateEligible(req.user)) {
+      return res.status(403).json({ error: "The founding rate is for founding members and beta testers.", code: "founders_only" });
     }
     const priceId = config.prices[key];
     if (!priceId) {
@@ -506,16 +524,11 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
     if (req.user.stripe_customer_id) sessionParams.customer = req.user.stripe_customer_id;
     // Founding members get 3 months free (counted from signup), then $4.99/mo.
     // The trial covers whatever is left of that window so the free time never
-    // stacks. The founders_only check already rejects anyone who did not claim a slot.
-    if (key === "founding_monthly" && Number(req.user.is_founder)) {
-      const cap = Number(req.user.is_beta) ? 366 : plusPlans.FOUNDING_TRIAL_DAYS;
-      const until = Date.parse(req.user.plus_until);
-      if (!Number.isFinite(until)) {
-        sessionParams.subscription_data.trial_period_days = cap;
-      } else {
-        const left = Math.ceil((until - Date.now()) / 86400000);
-        if (left >= 1) sessionParams.subscription_data.trial_period_days = Math.min(left, cap);
-      }
+    // stacks. Beta testers already had a free year, so they get no extra 90-day
+    // trial — only leftover complimentary time if they subscribe early.
+    if (key === "founding_monthly" && plusPlans.foundingRateEligible(req.user)) {
+      const trialDays = foundingTrialDays(req.user);
+      if (trialDays) sessionParams.subscription_data.trial_period_days = trialDays;
     }
     try {
       const session = await stripe.checkout.sessions.create(sessionParams);
@@ -596,6 +609,7 @@ module.exports = {
   formatMoney,
   verifyStripeSignature,
   publicPlans,
+  foundingTrialDays,
   publicBillingForUser,
   requestOrigin,
   findUserForStripe,

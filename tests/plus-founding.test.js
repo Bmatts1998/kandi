@@ -236,4 +236,36 @@ describe("offer: 500 founders, 3 months free, beta testers 1 year", () => {
     const second = await founding.migrateOffer(db, { env: process.env });
     assert.equal(second.skipped, true);
   });
+
+  test("beta testers get the $4.99 founding rate in the catalog without taking a founder slot", async () => {
+    assert.equal(plusPlans.foundingRateEligible({ is_beta: 1, is_founder: 0 }), true);
+    assert.equal(plusPlans.foundingRateEligible({ is_founder: 1, is_beta: 0 }), true);
+    assert.equal(plusPlans.foundingRateEligible({ isBeta: true }), true);
+    assert.equal(plusPlans.foundingRateEligible({ is_beta: 0, is_founder: 0 }), false);
+    const betaCatalog = plusPlans.publicCatalog({ isBeta: true });
+    assert.equal(betaCatalog.founding.available, true);
+    assert.equal(betaCatalog.founding.amount, 4.99);
+    assert.equal(betaCatalog.founding.label, "$4.99/mo");
+    assert.equal(plusPlans.publicCatalog({}).founding.available, false);
+    assert.equal(plusPlans.publicCatalog({ isFounder: true }).founding.available, true);
+
+    await db.prepare(`UPDATE founding_meta SET claimed=0, cap=10 WHERE id=1`).run();
+    const before = await founding.spots(db, { ...process.env, KANDI_FOUNDING_CAP: "10" });
+    const u = await addUser({ username: "betarate" });
+    await founding.setBeta(db, u, true, { now: new Date("2026-12-01T20:00:00.000Z") });
+    const row = await db.prepare(`SELECT * FROM users WHERE id=?`).get(u.id);
+    assert.equal(Number(row.is_beta), 1);
+    assert.equal(Number(row.is_founder) || 0, 0);
+    assert.equal(row.founding_number, null);
+    const after = await founding.spots(db, { ...process.env, KANDI_FOUNDING_CAP: "10" });
+    assert.equal(after.claimed, before.claimed);
+    assert.equal(after.left, before.left);
+  });
+
+  test("Plus screen shows beta testers the locked founding rate after the free year", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+    assert.match(src, /me\.isFounder \|\| me\.isBeta/);
+    assert.match(src, /After that, your rate is /);
+    assert.match(src, /locked in for as long as you stay subscribed\. Thanks for helping test Raveheart/);
+  });
 });

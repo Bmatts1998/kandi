@@ -556,6 +556,31 @@ describe("HTTP routes", () => {
       usersById[founderRow.id] = { ...founderRow, plus_until: new Date(Date.now() - 86400000).toISOString() };
       await checkout({ plan: "founding", interval: "monthly" }, founderRow.id);
       assert.equal(created[3].subscription_data.trial_period_days, undefined);
+
+      // Beta testers can use the founding price, without taking a founder slot
+      // and without an extra 90-day trial. Leftover free-year time can still carry.
+      const beta = await addUser({ username: "betacheckout" });
+      await db.prepare(`UPDATE users SET is_beta=1, plus_until=? WHERE id=?`).run(
+        new Date(Date.now() + 40 * 86400000 - 3600000).toISOString(),
+        beta.id
+      );
+      const betaRow = await db.prepare(`SELECT * FROM users WHERE id=?`).get(beta.id);
+      assert.equal(Number(betaRow.is_founder) || 0, 0);
+      usersById[betaRow.id] = betaRow;
+      const betaCheckout = await checkout({ plan: "founding", interval: "monthly" }, betaRow.id);
+      assert.equal(betaCheckout.status, 200);
+      assert.equal(created[4].line_items[0].price, PRICE.founding_monthly);
+      assert.equal(created[4].metadata.priceKey, "founding_monthly");
+      assert.equal(created[4].subscription_data.trial_period_days, 40);
+
+      usersById[betaRow.id] = { ...betaRow, plus_until: new Date(Date.now() - 86400000).toISOString() };
+      await checkout({ plan: "founding", interval: "monthly" }, betaRow.id);
+      assert.equal(created[5].line_items[0].price, PRICE.founding_monthly);
+      assert.equal(created[5].subscription_data.trial_period_days, undefined);
+
+      usersById[betaRow.id] = { ...betaRow, plus_until: null };
+      await checkout({ plan: "founding", interval: "monthly" }, betaRow.id);
+      assert.equal(created[6].subscription_data.trial_period_days, undefined);
     } finally {
       await new Promise((resolve) => server.close(resolve));
       billing.setStripeFactory(null);
