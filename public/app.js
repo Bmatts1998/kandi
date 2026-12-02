@@ -2323,12 +2323,28 @@
     if (!opts.force && !shouldRequestAppleAge(state.me)) return;
     const plugin = appleAgePlugin();
     let result;
-    if (!plugin || typeof plugin.requestAgeRange !== "function") {
+    let hungBefore = false;
+    try { hungBefore = !opts.force && localStorage.getItem("rh_age_plugin_hung") === "1"; } catch (_) {}
+    if (hungBefore) {
+      // The native age sheet got stuck on this device before; don't make login wait on it again.
+      if (state.me.ageCheck && state.me.ageCheck.status === "unavailable") return;
+      result = { status: "unavailable", reason: "plugin_timeout" };
+    } else if (!plugin || typeof plugin.requestAgeRange !== "function") {
       if (!opts.force && state.me.ageCheck && state.me.ageCheck.status === "unavailable") return;
       result = { status: "unavailable", reason: "plugin_missing" };
     } else {
       try {
-        result = await plugin.requestAgeRange({ ageGate: 18 });
+        // Never let a stuck native sheet freeze login or app start: give up after 6s.
+        let timer;
+        try {
+          result = await Promise.race([
+            plugin.requestAgeRange({ ageGate: 18 }),
+            new Promise((resolve) => { timer = setTimeout(() => {
+              try { localStorage.setItem("rh_age_plugin_hung", "1"); } catch (_) {}
+              resolve({ status: "unavailable", reason: "plugin_timeout" });
+            }, 6000); }),
+          ]);
+        } finally { clearTimeout(timer); }
       } catch (_) {
         result = { status: "unavailable", reason: "plugin_error" };
       }
