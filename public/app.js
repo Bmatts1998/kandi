@@ -3397,7 +3397,7 @@
       { key: "plus_monthly", interval: "monthly", name: "Monthly", label: "$7.99/mo", period: "per month", hint: "Billed every month" },
       { key: "plus_3mo", interval: "3mo", name: "3 months", label: "$19.99", period: "every 3 months", hint: "Billed every 3 months" },
       { key: "plus_6mo", interval: "6mo", name: "6 months", label: "$34.99", period: "every 6 months", hint: "Billed every 6 months" },
-      { key: "plus_yearly", interval: "yearly", name: "Yearly", label: "$59.99/year", period: "per year", hint: "Best value — billed once a year" },
+      { key: "plus_yearly", interval: "yearly", name: "Yearly", label: "$69.99/year", period: "per year", hint: "Best value — billed once a year" },
     ];
     const foundingOffer = catalog.founding || { label: "$4.99/mo", period: "per month", amount: 4.99 };
     const features = (catalog.features || ["Unlimited likes", "See who likes you", "Advanced filters", "5 rewinds / day"]);

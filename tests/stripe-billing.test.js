@@ -140,7 +140,7 @@ describe("public plans and iOS hiding", () => {
     const yearly = plans.catalog.plans.find((x) => x.interval === "yearly");
     assert.ok(monthly);
     assert.ok(yearly);
-    assert.equal(yearly.amount, 59.99);
+    assert.equal(yearly.amount, 69.99);
   });
 
   test("iOS billing flags never offer a customer portal", () => {

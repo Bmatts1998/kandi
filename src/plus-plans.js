@@ -3,7 +3,7 @@
 /**
  * Single source of truth for Raveheart Plus prices and IAP product IDs.
  * Change amounts here (and the matching Stripe / App Store prices) in one place.
- * Yearly is $59.99, confirmed.
+ * Yearly is $69.99, confirmed.
  */
 
 const BUNDLE_ID = "com.marshandbarb.kandi";
@@ -71,9 +71,9 @@ const PLANS = {
     plan: "plus",
     interval: "yearly",
     intervalCount: 1,
-    amount: 59.99,
+    amount: 69.99,
     currency: "usd",
-    label: "$59.99/year",
+    label: "$69.99/year",
     period: "per year",
     name: "Yearly",
     hint: "Best value — billed once a year",

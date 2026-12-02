@@ -11,7 +11,7 @@ Product IDs in subscription group **Kandi Plus**, bundle `com.marshandbarb.kandi
 | `com.marshandbarb.kandi.plus.monthly` | Monthly | $7.99/mo |
 | `com.marshandbarb.kandi.plus.3mo` | 3 months | $19.99 |
 | `com.marshandbarb.kandi.plus.6mo` | 6 months | $34.99 |
-| `com.marshandbarb.kandi.plus.yearly` | Yearly (confirmed) | $59.99/year |
+| `com.marshandbarb.kandi.plus.yearly` | Yearly (confirmed) | $69.99/year |
 | `com.marshandbarb.kandi.plus.founding` | Founding monthly | $4.99/mo |
 
 iOS must never show Stripe or any outside-payment link. A membership bought on the website still unlocks Kandi+ in the app.

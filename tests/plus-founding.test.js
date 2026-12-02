@@ -43,11 +43,11 @@ after(async () => {
 });
 
 describe("prices", () => {
-  test("yearly is $59.99 and confirmed, with the other published rates", () => {
+  test("yearly is $69.99 and confirmed, with the other published rates", () => {
     assert.equal(plusPlans.PLANS.plus_monthly.amount, 7.99);
     assert.equal(plusPlans.PLANS.plus_3mo.amount, 19.99);
     assert.equal(plusPlans.PLANS.plus_6mo.amount, 34.99);
-    assert.equal(plusPlans.PLANS.plus_yearly.amount, 59.99);
+    assert.equal(plusPlans.PLANS.plus_yearly.amount, 69.99);
     assert.equal(plusPlans.PLANS.plus_yearly.confirmed, true);
     assert.equal(plusPlans.PLANS.founding_monthly.amount, 4.99);
     const catalog = plusPlans.publicCatalog({ ios: true });
@@ -179,7 +179,7 @@ describe("offer: 500 founders, 3 months free, beta testers 1 year", () => {
     assert.equal(plusPlans.PLANS.plus_monthly.amount, 7.99);
     assert.equal(plusPlans.PLANS.plus_3mo.amount, 19.99);
     assert.equal(plusPlans.PLANS.plus_6mo.amount, 34.99);
-    assert.equal(plusPlans.PLANS.plus_yearly.amount, 59.99);
+    assert.equal(plusPlans.PLANS.plus_yearly.amount, 69.99);
   });
 
   test("a new founder gets 3 months, not a year", async () => {
