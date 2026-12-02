@@ -168,3 +168,72 @@ describe("billing catalog for iOS", () => {
     assert.equal(/\$\d/.test(blob), false);
   });
 });
+
+describe("offer: 500 founders, 3 months free, beta testers 1 year", () => {
+  test("constants", () => {
+    assert.equal(plusPlans.FOUNDING_CAP, 500);
+    assert.equal(plusPlans.FOUNDING_FREE_MONTHS, 3);
+    assert.equal(plusPlans.BETA_FREE_MONTHS, 12);
+    assert.equal(plusPlans.foundingCap({}), 500);
+    assert.equal(plusPlans.PLANS.founding_monthly.amount, 4.99);
+    assert.equal(plusPlans.PLANS.plus_monthly.amount, 7.99);
+    assert.equal(plusPlans.PLANS.plus_3mo.amount, 19.99);
+    assert.equal(plusPlans.PLANS.plus_6mo.amount, 34.99);
+    assert.equal(plusPlans.PLANS.plus_yearly.amount, 59.99);
+  });
+
+  test("a new founder gets 3 months, not a year", async () => {
+    await db.prepare(`UPDATE founding_meta SET claimed=0, cap=10 WHERE id=1`).run();
+    await db.prepare(`UPDATE users SET is_founder=0, founding_number=NULL`).run();
+    const u = await addUser({ username: "threemo" });
+    const env = { ...process.env, KANDI_FOUNDING_CAP: "10" };
+    const now = new Date("2026-12-01T12:00:00.000Z");
+    const r = await founding.claimFounding(db, u, { env, now });
+    assert.equal(r.plusUntil, "2027-03-01T12:00:00.000Z");
+  });
+
+  test("setBeta gives 1 year, never shortens, and unmarking drops a founder to signup + 3 months", async () => {
+    const u = await addUser({ username: "betaone", created_at: "2026-11-25T05:26:08.522Z" });
+    await db.prepare(`UPDATE users SET is_founder=1, founding_number=90 WHERE id=?`).run(u.id);
+    const now = new Date("2026-12-01T20:00:00.000Z");
+    const on = await founding.setBeta(db, u, true, { now });
+    assert.equal(on.plusUntil, "2027-12-01T20:00:00.000Z");
+    let row = await db.prepare(`SELECT * FROM users WHERE id=?`).get(u.id);
+    assert.equal(Number(row.is_beta), 1);
+    assert.equal(row.subscription, "plus");
+    assert.equal(founding.publicFounding(row).isBeta, true);
+    const again = await founding.setBeta(db, row, true, { now: new Date("2026-12-02T00:00:00.000Z") });
+    assert.equal(again.plusUntil, "2027-12-02T00:00:00.000Z");
+    const earlier = await founding.setBeta(db, row, true, { now: new Date("2026-12-01T00:00:00.000Z") });
+    assert.equal(earlier.plusUntil, "2027-12-02T00:00:00.000Z");
+    const off = await founding.setBeta(db, row, false);
+    assert.equal(off.plusUntil, "2027-02-25T05:26:08.522Z");
+    const plain = await addUser({ username: "betatwo" });
+    await founding.setBeta(db, plain, true, { now });
+    const plainOff = await founding.setBeta(db, plain, false);
+    assert.equal(plainOff.plusUntil, null);
+    const demo = await addUser({ username: "betademo", is_demo: 1 });
+    assert.equal((await founding.setBeta(db, demo, true)).ok, false);
+  });
+
+  test("migrateOffer resets founders to signup + 3 months once, leaving beta, demo and paying users alone", async () => {
+    await db.prepare(`UPDATE founding_meta SET offer_version=1 WHERE id=1`).run();
+    const a = await addUser({ username: "mig-a", created_at: "2026-11-26 07:00:19" });
+    const b = await addUser({ username: "mig-beta", created_at: "2026-11-25T05:26:08.522Z" });
+    const c = await addUser({ username: "mig-paid", created_at: "2026-11-25T05:26:08.522Z" });
+    const keep = "2027-11-25T20:06:29.411Z";
+    for (const x of [a, b, c]) {
+      await db.prepare(`UPDATE users SET is_founder=1, founding_number=?, plus_until=? WHERE id=?`).run(100 + Number(x.id), keep, x.id);
+    }
+    await db.prepare(`UPDATE users SET is_beta=1 WHERE id=?`).run(b.id);
+    await db.prepare(`UPDATE users SET subscription_status='active' WHERE id=?`).run(c.id);
+    const first = await founding.migrateOffer(db, { env: { ...process.env, KANDI_FOUNDING_CAP: "10" } });
+    assert.equal(first.skipped, false);
+    const get = (id) => db.prepare(`SELECT plus_until FROM users WHERE id=?`).get(id);
+    assert.equal((await get(a.id)).plus_until, "2027-02-26T07:00:19.000Z");
+    assert.equal((await get(b.id)).plus_until, keep);
+    assert.equal((await get(c.id)).plus_until, keep);
+    const second = await founding.migrateOffer(db, { env: process.env });
+    assert.equal(second.skipped, true);
+  });
+});

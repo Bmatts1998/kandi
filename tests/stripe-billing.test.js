@@ -457,7 +457,7 @@ describe("HTTP routes", () => {
     }
   });
 
-  test("founding checkout adds a 365-day trial only for founding members", async () => {
+  test("founding checkout adds a 90-day trial (or what is left of the 3 free months) only for founding members", async () => {
     process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
     process.env.STRIPE_PRICE_IDS = JSON.stringify(PRICE);
     process.env.STRIPE_WEBHOOK_SECRET = TEST_SECRET;
@@ -545,8 +545,17 @@ describe("HTTP routes", () => {
       const params = created[1];
       assert.equal(params.mode, "subscription");
       assert.equal(params.line_items[0].price, PRICE.founding_monthly);
-      assert.equal(params.subscription_data.trial_period_days, 365);
+      assert.equal(params.subscription_data.trial_period_days, 90);
       assert.equal(params.metadata.priceKey, "founding_monthly");
+
+      // Only what is left of the 3 free months, so the free time never stacks.
+      const soon = new Date(Date.now() + 30 * 86400000 - 3600000).toISOString();
+      usersById[founderRow.id] = { ...founderRow, plus_until: soon };
+      await checkout({ plan: "founding", interval: "monthly" }, founderRow.id);
+      assert.equal(created[2].subscription_data.trial_period_days, 30);
+      usersById[founderRow.id] = { ...founderRow, plus_until: new Date(Date.now() - 86400000).toISOString() };
+      await checkout({ plan: "founding", interval: "monthly" }, founderRow.id);
+      assert.equal(created[3].subscription_data.trial_period_days, undefined);
     } finally {
       await new Promise((resolve) => server.close(resolve));
       billing.setStripeFactory(null);

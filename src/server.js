@@ -390,6 +390,7 @@ function publicUser(u, extra) {
     vibes: normalizeGenreIds(parseJsonList(u.vibes, [])),
     genres: publicGenres(u.vibes),
     isFounder: Boolean(Number(u.is_founder)),
+    isBeta: Boolean(Number(u.is_beta)),
     foundingNumber: u.founding_number ? Number(u.founding_number) : null,
     homeLocation: u.home_location || "",
     verified: publicStatus(u) === "approved",
@@ -420,7 +421,7 @@ function isPlus(userOrSub) {
     if (founding.hasActiveComp(userOrSub)) return true;
     if (userOrSub.subscription === "vip") return true;
     if (userOrSub.subscription === "plus") {
-      if (Number(userOrSub.is_founder) && userOrSub.plus_until && !founding.hasActiveComp(userOrSub) && !paidStripeStatus(userOrSub)) {
+      if ((Number(userOrSub.is_founder) || Number(userOrSub.is_beta)) && userOrSub.plus_until && !founding.hasActiveComp(userOrSub) && !paidStripeStatus(userOrSub)) {
         return false;
       }
       return true;
@@ -431,10 +432,10 @@ function isPlus(userOrSub) {
 }
 
 async function expireComplimentaryIfNeeded(user) {
-  if (!user || !Number(user.is_founder) || !user.plus_until) return user;
+  if (!user || !(Number(user.is_founder) || Number(user.is_beta)) || !user.plus_until) return user;
   if (founding.hasActiveComp(user) || paidStripeStatus(user)) return user;
   if (user.subscription === "plus") {
-    await db.prepare(`UPDATE users SET subscription=NULL WHERE id=? AND is_founder=1`).run(user.id);
+    await db.prepare(`UPDATE users SET subscription=NULL WHERE id=? AND (is_founder=1 OR is_beta=1)`).run(user.id);
     user.subscription = null;
   }
   return user;
@@ -1598,7 +1599,7 @@ app.post("/api/plus/claim-founding", auth, async (req, res) => {
     message: result.granted
       ? (result.leftPaid
         ? "You're a founding member. Your existing paid plan was left as-is."
-        : "You're a founding member. Raveheart+ is on for a year.")
+        : "You're a founding member. Raveheart+ is on free for 3 months.")
       : result.already
         ? "You're already a founding member."
         : result.reason === "full"
@@ -1609,6 +1610,22 @@ app.post("/api/plus/claim-founding", auth, async (req, res) => {
               ? "Confirm your email and founding membership will be applied automatically."
               : "We couldn't apply founding membership just now.",
   });
+});
+
+// Admin: mark (or unmark) a beta tester. :who is a numeric id or a username.
+// Beta testers get 1 year of Raveheart+ free, counted from the day they are marked.
+app.post("/api/admin/users/:who/beta", auth, async (req, res) => {
+  if (!isAdminUser(req.user)) return res.status(404).json({ error: "Not found." });
+  const who = String(req.params.who || "").trim();
+  const on = !(req.body && (req.body.beta === false || String(req.body.beta).toLowerCase() === "false"));
+  const target = /^\d+$/.test(who)
+    ? await db.prepare(`SELECT * FROM users WHERE id=?`).get(Number(who))
+    : await db.prepare(`SELECT * FROM users WHERE lower(username)=?`).get(who.toLowerCase());
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  const result = await founding.setBeta(db, target, on);
+  if (!result.ok) return res.status(400).json({ error: "Sample profiles can't be beta testers.", reason: result.reason });
+  console.log("admin " + req.user.id + (on ? " marked" : " unmarked") + " beta tester " + target.id);
+  res.json({ ok: true, userId: Number(target.id), username: target.username, beta: result.beta, plusUntil: result.plusUntil });
 });
 
 app.post("/api/subscribe", auth, async (req, res) => {
@@ -1631,7 +1648,7 @@ app.post("/api/subscribe/cancel", auth, async (req, res) => {
     return res.status(400).json({ error: "Manage or cancel your membership in the billing portal.", code: "use_portal" });
   }
   if (founding.hasActiveComp(req.user)) {
-    return res.status(400).json({ error: "Your complimentary founding year is still active.", code: "founding_comp_active" });
+    return res.status(400).json({ error: "Your complimentary Raveheart+ time is still active.", code: "founding_comp_active" });
   }
   await db.prepare(`UPDATE users SET subscription=NULL, subscription_status=NULL WHERE id=?`).run(req.user.id);
   const user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
@@ -2206,6 +2223,10 @@ async function boot() {
   }
   engagement.startPeriodicRefresh();
   try {
+    const moved = await founding.migrateOffer(db);
+    if (moved && !moved.skipped) {
+      console.log("Founding offer v2: reset free-until to signup + 3 months for " + moved.updated.length + " founders.");
+    }
     const filled = await founding.backfillFounders(db);
     if (filled) {
       const paid = (filled.leftPaid || []).map((u) => u.username || ("id:" + u.id)).join(", ");

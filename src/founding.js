@@ -1,6 +1,6 @@
 "use strict";
 
-const { foundingCap, FOUNDING_FREE_MONTHS } = require("./plus-plans");
+const { foundingCap, FOUNDING_FREE_MONTHS, BETA_FREE_MONTHS } = require("./plus-plans");
 
 // Salt Lake County + Utah County metro (cities, counties, and ZIP prefixes/codes).
 const SLC_CITIES = [
@@ -262,6 +262,79 @@ async function backfillFounders(db, opts = {}) {
   };
 }
 
+// created_at is a Date (timestamptz), an ISO string, or SQLite's "YYYY-MM-DD HH:MM:SS" (UTC).
+function parseCreatedAt(raw) {
+  if (raw instanceof Date) return Number.isFinite(raw.getTime()) ? raw : null;
+  let s = String(raw || "").trim();
+  if (!s) return null;
+  s = s.replace(" ", "T");
+  if (/[+-]\d{2}$/.test(s)) s += ":00";
+  else if (!/(Z|[+-]\d{2}:?\d{2})$/.test(s)) s += "Z";
+  const d = new Date(s);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+/**
+ * Beta testers get BETA_FREE_MONTHS of Plus free, counted from the day an admin
+ * marks them. Never shortens an existing longer grant. Turning it off drops a
+ * founder back to signup + 3 months (or nothing for a non-founder).
+ */
+async function setBeta(db, user, on, opts = {}) {
+  const now = opts.now || new Date();
+  if (!user || !user.id) return { ok: false, reason: "no_user" };
+  if (Number(user.is_demo)) return { ok: false, reason: "demo" };
+  const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(user.id);
+  if (!fresh) return { ok: false, reason: "no_user" };
+  if (on) {
+    const grantedUntil = plusUntilFrom(now, BETA_FREE_MONTHS);
+    const current = Date.parse(fresh.plus_until);
+    const plusUntil = Number.isFinite(current) && current > Date.parse(grantedUntil) ? fresh.plus_until : grantedUntil;
+    await db.prepare(
+      `UPDATE users SET is_beta=1, beta_at=?, plus_until=?, subscription=CASE WHEN subscription='vip' THEN subscription ELSE 'plus' END WHERE id=?`
+    ).run(now.toISOString(), plusUntil, fresh.id);
+    return { ok: true, beta: true, plusUntil };
+  }
+  let plusUntil = fresh.plus_until || null;
+  if (!isPayingStripe(fresh) && !fresh.ambassador_at) {
+    if (Number(fresh.is_founder)) {
+      const created = parseCreatedAt(fresh.created_at);
+      plusUntil = created ? plusUntilFrom(created, FOUNDING_FREE_MONTHS) : null;
+    } else {
+      plusUntil = null;
+    }
+  }
+  await db.prepare(`UPDATE users SET is_beta=0, beta_at=NULL, plus_until=? WHERE id=?`).run(plusUntil, fresh.id);
+  return { ok: true, beta: false, plusUntil };
+}
+
+const OFFER_VERSION = 2;
+
+/**
+ * One-time (per database) move from "3,000 founders get 12 months" to
+ * "500 founders get 3 months": every non-demo founder's free-until becomes
+ * signup + 3 months. Beta testers, Ambassadors and paying Stripe members are left alone.
+ */
+async function migrateOffer(db, opts = {}) {
+  const env = opts.env || process.env;
+  await ensureMeta(db, foundingCap(env));
+  const meta = await db.prepare(`SELECT offer_version FROM founding_meta WHERE id=1`).get();
+  if (meta && Number(meta.offer_version) >= OFFER_VERSION) return { skipped: true, updated: [] };
+  const rows = await db.prepare(
+    `SELECT id, username, created_at, plus_until, is_beta, ambassador_at, subscription_status FROM users WHERE is_founder=1 AND (is_demo IS NULL OR is_demo=0)`
+  ).all();
+  const updated = [];
+  for (const u of rows || []) {
+    if (Number(u.is_beta) || u.ambassador_at || isPayingStripe(u)) continue;
+    const created = parseCreatedAt(u.created_at);
+    if (!created) continue;
+    const until = plusUntilFrom(created, FOUNDING_FREE_MONTHS);
+    await db.prepare(`UPDATE users SET plus_until=? WHERE id=?`).run(until, u.id);
+    updated.push({ id: Number(u.id), username: u.username, plusUntil: until });
+  }
+  await db.prepare(`UPDATE founding_meta SET offer_version=? WHERE id=1`).run(OFFER_VERSION);
+  return { skipped: false, updated };
+}
+
 function publicFounding(user) {
   if (!user) return null;
   const founder = Boolean(Number(user.is_founder));
@@ -270,6 +343,7 @@ function publicFounding(user) {
     foundingNumber: founder && user.founding_number ? Number(user.founding_number) : null,
     plusUntil: user.plus_until || null,
     complimentaryActive: hasActiveComp(user),
+    isBeta: Boolean(Number(user.is_beta)),
   };
 }
 
@@ -291,4 +365,7 @@ module.exports = {
   claimFounding,
   backfillFounders,
   publicFounding,
+  parseCreatedAt,
+  setBeta,
+  migrateOffer,
 };

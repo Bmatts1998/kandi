@@ -2754,9 +2754,9 @@
   }
   function foundingStatusLine(person, cap) {
     if (!person || !person.isFounder) return "";
-    const months = 12;
+    const months = person.isBeta ? 12 : 3;
     const n = person.foundingNumber ? "#" + person.foundingNumber : "";
-    const of = " of " + (cap || 3000);
+    const of = " of " + (cap || 500);
     return "Founding member: Plus free for " + months + " months" + (n ? ", " + n + of : "");
   }
   function verifiedBadge(person) {
@@ -3370,7 +3370,7 @@
     try {
       state.founding = await api("/api/plus/founding");
     } catch (_) {
-      if (!state.founding) state.founding = { cap: 3000, claimed: 0, left: 3000, open: true };
+      if (!state.founding) state.founding = { cap: 500, claimed: 0, left: 500, open: true };
     }
   }
 
@@ -3391,7 +3391,7 @@
         </div></div>`;
     }
     const me = state.me || {};
-    const founding = state.founding || { cap: 3000, claimed: 0, left: 3000, open: true };
+    const founding = state.founding || { cap: 500, claimed: 0, left: 500, open: true };
     const catalog = (state.plans && (state.plans.catalog || state.plans)) || {};
     const offers = (catalog.plans && Array.isArray(catalog.plans) ? catalog.plans : (catalog.plus && catalog.plus.offers)) || [
       { key: "plus_monthly", interval: "monthly", name: "Monthly", label: "$7.99/mo", period: "per month", hint: "Billed every month" },
@@ -3404,19 +3404,24 @@
     const pending = state.billing || "monthly";
     const ios = isNativeIos();
     const canBuy = !ios && paymentsEnabled();
-    const left = founding.left != null ? Number(founding.left) : 3000;
-    const cap = founding.cap || 3000;
+    const left = founding.left != null ? Number(founding.left) : 500;
+    const cap = founding.cap || 500;
     const spots = `<div class="founding-spots"><span class="num">${esc(String(left))}</span> of ${esc(String(cap))} founding spots left</div>`;
     let status = "";
     if (me.isFounder) {
       status = `<div class="notice ok" style="text-align:center;margin:12px 0">
         <div>${founderBadge(me)} ${esc(foundingStatusLine(me, cap))}</div>
         <p class="tiny" style="margin-top:6px">${me.complimentaryActive || (me.plusUntil && Date.parse(me.plusUntil) > Date.now())
-          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". After that, your founding rate is " + esc(foundingOffer.label) + "."
-          : "Your founding rate is " + esc(foundingOffer.label) + " after the complimentary year."}</p>
+          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". After that, your founding rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed."
+          : "Your founding rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed."}</p>
+      </div>`;
+    } else if (me.isBeta) {
+      status = `<div class="notice ok" style="text-align:center;margin:12px 0">
+        <div><span class="founder-badge">Beta tester</span></div>
+        <p class="tiny" style="margin-top:6px">Plus is included free${me.plusUntil ? " until " + esc(formatPlusUntil(me.plusUntil)) : ""}. Thanks for helping test Raveheart.</p>
       </div>`;
     } else if (founding.open !== false) {
-      status = `<div class="notice" style="text-align:center;margin:12px 0">Founding membership is granted automatically to the first ${esc(String(cap))} members. ${spots}</div>`;
+      status = `<div class="notice" style="text-align:center;margin:12px 0">The first ${esc(String(cap))} members get 3 months of Plus free, then ${esc(foundingOffer.label)} locked in for as long as they stay subscribed. It's applied automatically. ${spots}</div>`;
     } else {
       status = `<div class="notice" style="text-align:center;margin:12px 0">Founding spots are all claimed. You can still get Raveheart+ below.</div>`;
     }
@@ -5125,7 +5130,7 @@
     const plan = p.subscription ? (p.subscription === "vip" ? "Raveheart VIP" : "Raveheart+") : "Free";
     const row = (act, label, sub, extra) => `<button type="button" class="set-row" data-act="${act}" ${extra || ""}><div class="grow"><div>${label}</div>${sub ? `<div class="tiny">${sub}</div>` : ""}</div><span aria-hidden="true">›</span></button>`;
     const billingFlags = p.billing || {};
-    const cap = (state.founding && state.founding.cap) || 3000;
+    const cap = (state.founding && state.founding.cap) || 500;
     let plusRow;
     if (isNativeIos()) {
       plusRow = "";

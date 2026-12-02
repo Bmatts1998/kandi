@@ -19,7 +19,7 @@ const PLANS = {
     label: "$4.99/mo",
     period: "per month",
     name: "Founding monthly",
-    hint: "Founding member rate after your complimentary year",
+    hint: "Founding member rate after your 3 free months. Locked in for as long as you stay subscribed.",
     productId: `${BUNDLE_ID}.plus.founding`,
     stripeKey: "founding_monthly",
     foundersOnly: true,
@@ -83,8 +83,12 @@ const PLANS = {
   },
 };
 
-const FOUNDING_CAP = 3000;
-const FOUNDING_FREE_MONTHS = 12;
+// Founding offer: the first 500 members get 3 months of Plus free, then $4.99/mo locked in.
+// Beta testers (flagged by an admin) get 1 year of Plus free.
+const FOUNDING_CAP = 500;
+const FOUNDING_FREE_MONTHS = 3;
+const FOUNDING_TRIAL_DAYS = 90;
+const BETA_FREE_MONTHS = 12;
 const PLUS_FEATURES = [
   "Unlimited likes",
   "See who likes you",
@@ -141,6 +145,7 @@ function publicCatalog({ ios = false, isFounder = false, stripePrices = {}, stri
       hint: founding.hint,
       productId: founding.productId,
       available: Boolean(isFounder),
+      freeMonths: FOUNDING_FREE_MONTHS,
     },
     yearlyConfirmed: true,
     payments: ios
@@ -182,6 +187,8 @@ module.exports = {
   PLANS,
   FOUNDING_CAP,
   FOUNDING_FREE_MONTHS,
+  FOUNDING_TRIAL_DAYS,
+  BETA_FREE_MONTHS,
   PLUS_FEATURES,
   foundingCap,
   planList,

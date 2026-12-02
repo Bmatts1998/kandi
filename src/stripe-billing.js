@@ -504,10 +504,18 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
       allow_promotion_codes: true,
     };
     if (req.user.stripe_customer_id) sessionParams.customer = req.user.stripe_customer_id;
-    // Founding members get 12 months free, then $4.99/mo. The existing
-    // founders_only check already rejects anyone who did not claim a slot.
+    // Founding members get 3 months free (counted from signup), then $4.99/mo.
+    // The trial covers whatever is left of that window so the free time never
+    // stacks. The founders_only check already rejects anyone who did not claim a slot.
     if (key === "founding_monthly" && Number(req.user.is_founder)) {
-      sessionParams.subscription_data.trial_period_days = 365;
+      const cap = Number(req.user.is_beta) ? 366 : plusPlans.FOUNDING_TRIAL_DAYS;
+      const until = Date.parse(req.user.plus_until);
+      if (!Number.isFinite(until)) {
+        sessionParams.subscription_data.trial_period_days = cap;
+      } else {
+        const left = Math.ceil((until - Date.now()) / 86400000);
+        if (left >= 1) sessionParams.subscription_data.trial_period_days = Math.min(left, cap);
+      }
     }
     try {
       const session = await stripe.checkout.sessions.create(sessionParams);
