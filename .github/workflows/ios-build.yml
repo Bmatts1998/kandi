@@ -14,6 +14,11 @@ name: Kandi iOS (TestFlight)
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label (use an -intel label if arm64 capacity is short)"
+        required: false
+        default: "macos-latest"
   push:
     tags:
       - "v*"
@@ -23,7 +28,7 @@ permissions:
 
 jobs:
   testflight:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     defaults:
       run:
         working-directory: mobile
