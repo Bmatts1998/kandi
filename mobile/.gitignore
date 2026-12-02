@@ -16,3 +16,4 @@ Dist/
 output/
 icons/
 private_keys/
+android/app/google-services.json

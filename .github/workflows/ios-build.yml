@@ -41,7 +41,7 @@ jobs:
       DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
       APPSTORE_PROFILE_BASE64: ${{ secrets.APPSTORE_PROFILE_BASE64 }}
       BUNDLE_ID: com.marshandbarb.kandi
-      APP_MARKETING_VERSION: "1.2"
+      APP_MARKETING_VERSION: "1.3"
     steps:
       - uses: actions/checkout@v4
 
@@ -306,6 +306,20 @@ jobs:
             echo "Profile includes Declared Age Range; entitlement added."
           else
             echo "Profile does not include Declared Age Range yet; building without the entitlement (web age check still applies)."
+          fi
+          cat "${ENT}"
+
+      - name: Add Push Notifications entitlement when the profile allows it
+        run: |
+          set -euo pipefail
+          PROFILE_PLIST="${RUNNER_TEMP}/kandi-profile.plist"
+          ENT=ios/App/App/App.entitlements
+          if /usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "${PROFILE_PLIST}" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c 'Delete :aps-environment' "${ENT}" >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c 'Add :aps-environment string production' "${ENT}"
+            echo "Profile includes Push Notifications; aps-environment entitlement added."
+          else
+            echo "Profile does not include Push Notifications; building without the entitlement."
           fi
           cat "${ENT}"
 

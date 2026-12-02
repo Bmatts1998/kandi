@@ -52,6 +52,17 @@ workflows:
       - name: Install JS deps
         script: |
           npm ci || npm install
+      - name: Add Firebase config for push notifications (optional)
+        script: |
+          # Add GOOGLE_SERVICES_JSON (base64 of google-services.json from the Firebase
+          # console) as a secure Codemagic variable. Without it the app still builds,
+          # it just can't receive push notifications.
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 --decode > android/app/google-services.json
+            echo "Wrote android/app/google-services.json"
+          else
+            echo "GOOGLE_SERVICES_JSON not set; building without push notifications."
+          fi
       - name: Sync Capacitor
         script: |
           npx cap sync android
