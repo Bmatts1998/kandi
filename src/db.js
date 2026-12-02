@@ -1053,6 +1053,7 @@ async function migrate(db) {
   await require("./verification").migrateVerification(db);
   await require("./meet-intent").migrateMeetIntent(db);
   await require("./referrals").migrateReferrals(db);
+  await require("./push").migratePush(db);
   await require("./age-check").migrateAgeCheck(db);
   await require("./show-crew").migrateShowCrew(db);
   await require("./trade-routes").migrateTrades(db);

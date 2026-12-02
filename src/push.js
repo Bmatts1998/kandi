@@ -1,0 +1,358 @@
+"use strict";
+
+// Push notifications for the iOS and Android apps (Capacitor shell).
+//
+// iOS tokens go straight to Apple's APNs (HTTP/2, token auth). Android tokens go
+// to Firebase Cloud Messaging (HTTP v1). No SDKs: only Node built-ins.
+//
+// Everything is behind PUSH_ENABLED=1 plus credentials, so it is harmless until
+// the keys exist. Tokens are still stored while it is off.
+//
+// Env:
+//   PUSH_ENABLED=1
+//   APNS_KEY_P8        APNs auth key (.p8 text, or base64 of it)
+//   APNS_KEY_ID        10-character key id
+//   APNS_TEAM_ID       Apple team id
+//   APNS_BUNDLE_ID     default com.marshandbarb.kandi
+//   APNS_ENV           "production" (default; TestFlight and App Store both use it) or "sandbox"
+//   FCM_SERVICE_ACCOUNT_JSON   Firebase service account JSON (raw or base64)
+//
+// Privacy: a push only says who it is from, never the message text. People who
+// can't see who liked them (free plan) get "Someone liked you".
+
+const crypto = require("crypto");
+const http2 = require("http2");
+
+const TOKEN_RE = /^[A-Za-z0-9:_\-.=]{20,4096}$/;
+const PLATFORMS = new Set(["ios", "android"]);
+
+function b64u(buf) {
+  return Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function maybeBase64(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  if (s.includes("-----BEGIN") || s.startsWith("{")) return s.replace(/\\n/g, "\n");
+  try {
+    const dec = Buffer.from(s, "base64").toString("utf8");
+    if (dec.includes("-----BEGIN") || dec.trim().startsWith("{")) return dec;
+  } catch (_) { /* fall through */ }
+  return s;
+}
+
+function firstName(name) {
+  const n = String(name || "").trim().split(/\s+/)[0] || "";
+  return n.slice(0, 30);
+}
+
+// Turns a websocket payload into the push the recipient should get, or null.
+// opts.likeRevealed: recipient may see who liked them.
+function describeEvent(payload, opts) {
+  opts = opts || {};
+  if (!payload || typeof payload !== "object") return null;
+  const type = payload.type;
+  if (type === "message" && payload.from) {
+    const who = firstName(payload.from.name) || "someone";
+    return {
+      kind: "message",
+      title: "Raveheart",
+      body: "New message from " + who,
+      actorId: Number(payload.from.id),
+      collapse: "msg-" + (payload.matchId != null ? payload.matchId : payload.from.id),
+      data: { type: "message", userId: String(payload.from.id), matchId: payload.matchId != null ? String(payload.matchId) : "" },
+    };
+  }
+  if (type === "crew-message" && payload.from) {
+    const who = firstName(payload.from.name) || "someone";
+    return {
+      kind: "message",
+      title: "Raveheart",
+      body: "New crew message from " + who,
+      actorId: Number(payload.from.id),
+      collapse: "crew-" + payload.crewId,
+      data: { type: "crew-message", crewId: String(payload.crewId) },
+    };
+  }
+  if (type === "match" && payload.user) {
+    const who = firstName(payload.user.name) || "someone";
+    const friend = /friend/i.test(String(payload.matchKind || ""));
+    return {
+      kind: "match",
+      title: "Raveheart",
+      body: friend ? "You and " + who + " are friends now" : "You matched with " + who,
+      actorId: Number(payload.user.id),
+      collapse: "match-" + payload.matchId,
+      data: { type: "match", userId: String(payload.user.id), matchId: payload.matchId != null ? String(payload.matchId) : "" },
+    };
+  }
+  if (type === "like" && payload.from) {
+    const who = firstName(payload.from.name);
+    return {
+      kind: "like",
+      title: "Raveheart",
+      body: opts.likeRevealed && who ? who + " liked you" : "Someone liked you",
+      actorId: Number(payload.from.id),
+      collapse: "like-" + payload.from.id,
+      data: { type: "like" },
+    };
+  }
+  return null;
+}
+
+// ---- APNs ----
+function makeApns(env) {
+  const keyText = maybeBase64(env.APNS_KEY_P8);
+  const keyId = String(env.APNS_KEY_ID || "").trim();
+  const teamId = String(env.APNS_TEAM_ID || "").trim();
+  if (!keyText || !keyId || !teamId) return null;
+  const topic = String(env.APNS_BUNDLE_ID || "com.marshandbarb.kandi").trim();
+  const host = String(env.APNS_ENV || "production").toLowerCase() === "sandbox" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
+  const key = crypto.createPrivateKey(keyText);
+  let jwt = null;
+  let jwtAt = 0;
+  let session = null;
+  function authToken() {
+    const now = Math.floor(Date.now() / 1000);
+    if (jwt && now - jwtAt < 45 * 60) return jwt;
+    const head = b64u(JSON.stringify({ alg: "ES256", kid: keyId, typ: "JWT" }));
+    const body = b64u(JSON.stringify({ iss: teamId, iat: now }));
+    const sig = crypto.sign("sha256", Buffer.from(head + "." + body), { key, dsaEncoding: "ieee-p1363" });
+    jwt = head + "." + body + "." + b64u(sig);
+    jwtAt = now;
+    return jwt;
+  }
+  function conn() {
+    if (session && !session.closed && !session.destroyed) return session;
+    session = http2.connect(host);
+    session.on("error", () => { session = null; });
+    session.on("close", () => { session = null; });
+    session.on("goaway", () => { try { session && session.close(); } catch (_) {} session = null; });
+    session.unref();
+    return session;
+  }
+  function send(token, note) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (r) => { if (!done) { done = true; resolve(r); } };
+      let req;
+      try {
+        const body = JSON.stringify({
+          aps: { alert: { title: note.title, body: note.body }, sound: "default", "thread-id": note.collapse },
+          ...note.data,
+        });
+        req = conn().request({
+          ":method": "POST",
+          ":path": "/3/device/" + token,
+          authorization: "bearer " + authToken(),
+          "apns-topic": topic,
+          "apns-push-type": "alert",
+          "apns-priority": "10",
+          "apns-collapse-id": String(note.collapse || "").slice(0, 64),
+          "content-type": "application/json",
+        });
+        let status = 0;
+        let chunks = "";
+        req.setEncoding("utf8");
+        req.on("response", (h) => { status = Number(h[":status"]) || 0; });
+        req.on("data", (d) => { chunks += d; });
+        req.on("end", () => {
+          if (status === 200) return finish({ ok: true });
+          let reason = "";
+          try { reason = (JSON.parse(chunks) || {}).reason || ""; } catch (_) {}
+          const dead = status === 410 || (status === 400 && (reason === "BadDeviceToken" || reason === "DeviceTokenNotForTopic")) || reason === "Unregistered";
+          if (status === 403) jwt = null; // force a fresh auth token next time
+          finish({ ok: false, dead, status, reason });
+        });
+        req.on("error", (err) => finish({ ok: false, dead: false, reason: String(err && err.code || err && err.message || "error") }));
+        req.setTimeout(10000, () => { try { req.close(http2.constants.NGHTTP2_CANCEL); } catch (_) {} finish({ ok: false, dead: false, reason: "timeout" }); });
+        req.end(body);
+      } catch (err) {
+        finish({ ok: false, dead: false, reason: String(err && err.message || err) });
+      }
+    });
+  }
+  return { send };
+}
+
+// ---- FCM (HTTP v1) ----
+function makeFcm(env) {
+  const raw = maybeBase64(env.FCM_SERVICE_ACCOUNT_JSON);
+  if (!raw) return null;
+  let sa;
+  try { sa = JSON.parse(raw); } catch (_) { return null; }
+  if (!sa.client_email || !sa.private_key || !sa.project_id) return null;
+  let access = null;
+  let accessExp = 0;
+  async function accessToken() {
+    const now = Math.floor(Date.now() / 1000);
+    if (access && now < accessExp - 120) return access;
+    const head = b64u(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+    const claim = b64u(JSON.stringify({
+      iss: sa.client_email,
+      scope: "https://www.googleapis.com/auth/firebase.messaging",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600,
+    }));
+    const sig = crypto.sign("RSA-SHA256", Buffer.from(head + "." + claim), sa.private_key);
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_type=" + encodeURIComponent("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + head + "." + claim + "." + b64u(sig),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!j.access_token) throw new Error("fcm auth failed: " + (j.error || res.status));
+    access = j.access_token;
+    accessExp = now + Number(j.expires_in || 3600);
+    return access;
+  }
+  async function send(token, note) {
+    try {
+      const res = await fetch("https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(sa.project_id) + "/messages:send", {
+        method: "POST",
+        headers: { authorization: "Bearer " + (await accessToken()), "content-type": "application/json" },
+        body: JSON.stringify({
+          message: {
+            token,
+            notification: { title: note.title, body: note.body },
+            data: note.data,
+            android: { priority: "HIGH", collapse_key: String(note.collapse || "").slice(0, 60), notification: { tag: String(note.collapse || "").slice(0, 60) } },
+          },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) return { ok: true };
+      const j = await res.json().catch(() => ({}));
+      const status = (j.error && j.error.status) || "";
+      const dead = res.status === 404 || status === "NOT_FOUND" || status === "UNREGISTERED" ||
+        (res.status === 400 && status === "INVALID_ARGUMENT" && /registration token/i.test(JSON.stringify(j.error && j.error.message || "")));
+      if (res.status === 401) access = null;
+      return { ok: false, dead, status: res.status, reason: status };
+    } catch (err) {
+      return { ok: false, dead: false, reason: String(err && err.message || err) };
+    }
+  }
+  return { send };
+}
+
+function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
+  env = env || process.env;
+  log = log || ((...a) => console.log("[push]", ...a));
+  const db = () => getDb();
+  const flag = String(env.PUSH_ENABLED || "") === "1";
+  let apns = null;
+  let fcm = null;
+  if (senders) {
+    apns = senders.ios || null;
+    fcm = senders.android || null;
+  } else if (flag) {
+    try { apns = makeApns(env); } catch (err) { console.error("[push] APNs key unusable:", err.message); }
+    try { fcm = makeFcm(env); } catch (err) { console.error("[push] FCM config unusable:", err.message); }
+  }
+  const senderFor = { ios: apns, android: fcm };
+  const active = flag && Boolean(apns || fcm);
+  const sent = new Map(); // throttle: userId|collapse -> ms
+
+  function status() {
+    return { enabled: flag, ios: Boolean(apns), android: Boolean(fcm), active };
+  }
+
+  async function tokensFor(userId) {
+    return db().prepare(`SELECT token, platform FROM device_tokens WHERE user_id=?`).all(Number(userId));
+  }
+  async function dropToken(token) {
+    try { await db().prepare(`DELETE FROM device_tokens WHERE token=?`).run(token); } catch (_) {}
+  }
+
+  // Called for every websocket event. `online` means the person has the app open and visible.
+  async function notify(userId, payload, ctx) {
+    try {
+      if (!active) return { skipped: "off" };
+      userId = Number(userId);
+      const note0 = describeEvent(payload, {});
+      if (!note0) return { skipped: "type" };
+      if (note0.actorId === userId) return { skipped: "self" };
+      if (ctx && ctx.online) return { skipped: "online" };
+      const row = await db().prepare(`SELECT id, push_enabled FROM users WHERE id=?`).get(userId);
+      if (!row) return { skipped: "nouser" };
+      if (row.push_enabled != null && Number(row.push_enabled) === 0) return { skipped: "optout" };
+      let note = note0;
+      if (note0.kind === "like") {
+        if (canSeeLike && !(await canSeeLike(userId, note0.actorId))) return { skipped: "hidden" };
+        const revealed = isPlusUser ? Boolean(await isPlusUser(userId)) : false;
+        note = describeEvent(payload, { likeRevealed: revealed });
+      }
+      const key = userId + "|" + note.collapse;
+      const now = Date.now();
+      if (now - (sent.get(key) || 0) < 4000) return { skipped: "throttled" };
+      sent.set(key, now);
+      if (sent.size > 5000) { for (const [k, t] of sent) if (now - t > 60000) sent.delete(k); }
+      const tokens = await tokensFor(userId);
+      let n = 0;
+      for (const t of tokens) {
+        const sender = senderFor[t.platform];
+        if (!sender) continue;
+        const r = await sender.send(t.token, note);
+        if (r && r.ok) n += 1;
+        else if (r && r.dead) await dropToken(t.token);
+        else if (r) log("send failed", t.platform, r.status || "", r.reason || "");
+      }
+      return { sent: n };
+    } catch (err) {
+      console.error("[push] notify failed:", err && err.message || err);
+      return { error: true };
+    }
+  }
+
+  async function register(userId, token, platform) {
+    token = String(token || "").trim();
+    platform = String(platform || "").toLowerCase();
+    if (!TOKEN_RE.test(token) || !PLATFORMS.has(platform)) return false;
+    const now = new Date().toISOString();
+    await db().prepare(`DELETE FROM device_tokens WHERE token=?`).run(token);
+    await db().prepare(`INSERT INTO device_tokens (token, user_id, platform, created_at, last_seen) VALUES (?,?,?,?,?)`).run(token, Number(userId), platform, now, now);
+    return true;
+  }
+
+  function install({ app, auth }) {
+    app.post("/api/push/register", auth, async (req, res) => {
+      const ok = await register(req.user.id, req.body && req.body.token, req.body && req.body.platform);
+      if (!ok) return res.status(400).json({ error: "Invalid device token." });
+      res.json({ ok: true, enabled: req.user.push_enabled == null || Number(req.user.push_enabled) !== 0 });
+    });
+    app.post("/api/push/unregister", auth, async (req, res) => {
+      const token = String((req.body && req.body.token) || "").trim();
+      if (token) await db().prepare(`DELETE FROM device_tokens WHERE token=? AND user_id=?`).run(token, Number(req.user.id));
+      res.json({ ok: true });
+    });
+    app.put("/api/me/push-settings", auth, async (req, res) => {
+      const b = req.body || {};
+      const on = !(b.enabled === false || b.enabled === 0 || b.enabled === "0");
+      await db().prepare(`UPDATE users SET push_enabled=? WHERE id=?`).run(on ? 1 : 0, Number(req.user.id));
+      res.json({ ok: true, pushEnabled: on });
+    });
+  }
+
+  return { notify, register, install, status, describeEvent };
+}
+
+async function migratePush(db) {
+  const pg = db.driver === "postgres";
+  await db.exec(`CREATE TABLE IF NOT EXISTS device_tokens (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    platform TEXT NOT NULL,
+    created_at TEXT,
+    last_seen TEXT
+  )`);
+  try { await db.exec(`CREATE INDEX IF NOT EXISTS device_tokens_user ON device_tokens (user_id)`); } catch (_) {}
+  if (pg) await db.exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS push_enabled INTEGER DEFAULT 1`);
+  else { try { await db.exec(`ALTER TABLE users ADD COLUMN push_enabled INTEGER DEFAULT 1`); } catch (_) {} }
+}
+
+function publicSelf(user) {
+  return { pushEnabled: !(user && user.push_enabled != null && Number(user.push_enabled) === 0) };
+}
+
+module.exports = { createPush, describeEvent, migratePush, publicSelf, makeApns, makeFcm, firstName };

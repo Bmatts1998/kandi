@@ -2110,6 +2110,95 @@
   function quiet(promise) {
     return Promise.resolve(promise).then(() => { if (!isTypingInField()) render(); }).catch(() => {});
   }
+  // ---- Push notifications (native app only). Every function here is a no-op in a normal browser. ----
+  const pushState = { listening: false, pending: null };
+  function pushPlugin() {
+    try {
+      const cap = window.Capacitor;
+      if (!cap || typeof cap.isNativePlatform !== "function" || !cap.isNativePlatform()) return null;
+      const p = cap.Plugins && cap.Plugins.PushNotifications;
+      return p && typeof p.register === "function" ? p : null;
+    } catch (_) { return null; }
+  }
+  function pushPlatform() {
+    try { return window.Capacitor.getPlatform() === "android" ? "android" : "ios"; } catch (_) { return "ios"; }
+  }
+  async function pushSendToken(token) {
+    try { localStorage.setItem("rh_push_token", token); } catch (_) {}
+    try { await api("/api/push/register", { method: "POST", body: { token, platform: pushPlatform() } }); } catch (_) {}
+  }
+  async function pushForgetToken() {
+    let token = "";
+    try { token = localStorage.getItem("rh_push_token") || ""; } catch (_) {}
+    if (!token) return;
+    try { await api("/api/push/unregister", { method: "POST", body: { token } }); } catch (_) {}
+  }
+  function pushListen(p) {
+    if (pushState.listening) return;
+    pushState.listening = true;
+    try {
+      p.addListener("registration", (t) => { if (t && t.value) pushSendToken(String(t.value)); });
+      p.addListener("registrationError", () => {});
+      p.addListener("pushNotificationReceived", () => { /* app is open: the websocket already shows a toast */ });
+      p.addListener("pushNotificationActionPerformed", (ev) => {
+        const d = ev && ev.notification && ev.notification.data;
+        if (d) pushOpen(d);
+      });
+    } catch (_) {}
+  }
+  // Tapping a notification: open the chat, crew chat, match, or the Likes tab.
+  async function pushOpen(d) {
+    if (!(state.view === "app" && state.me)) { pushState.pending = d; return; }
+    pushState.pending = null;
+    const fake = (v) => ({ getAttribute: (k) => (k === "data-id" ? String(v) : null) });
+    try {
+      if (d.type === "crew-message" && d.crewId) await handle("open-group", fake(d.crewId));
+      else if ((d.type === "message" || d.type === "match") && d.userId) { await loadMatches(); await handle("chat", fake(d.userId)); }
+      else if (d.type === "like") await handle("tab", fake("likes"));
+    } catch (_) {}
+  }
+  async function pushInit() {
+    const p = pushPlugin();
+    if (!p || !state.me) return;
+    pushListen(p);
+    if (state.me.pushEnabled === false) return;
+    let perm = "";
+    try { perm = (await p.checkPermissions()).receive; } catch (_) { return; }
+    if (perm === "granted") { try { await p.register(); } catch (_) {} return; }
+    if (perm === "prompt") {
+      // Not on the first launch: ask from the second time they open the app.
+      let opens = 0;
+      try { opens = Number(localStorage.getItem("rh_opens") || 0) + 1; localStorage.setItem("rh_opens", String(opens)); } catch (_) {}
+      if (opens >= 2) setTimeout(() => { if (!state.overlay) pushMaybeAsk(); }, 4000);
+    }
+  }
+  // Friendly heads-up first, because iOS only lets us show the real prompt once.
+  function pushMaybeAsk() {
+    const p = pushPlugin();
+    if (!p || !state.me || state.view !== "app" || state.me.pushEnabled === false) return;
+    try { if (localStorage.getItem("rh_push_asked")) return; } catch (_) {}
+    p.checkPermissions().then((r) => {
+      if (r.receive !== "prompt") return;
+      try { localStorage.setItem("rh_push_asked", String(Date.now())); } catch (_) {}
+      state.overlay = { type: "confirm", title: "Get notified?", body: "Turn on notifications to hear about new messages, matches and likes. You can change this anytime in Settings.", okLabel: "Turn on notifications", okAct: "push-allow", returnTo: state.overlay };
+      render();
+    }).catch(() => {});
+  }
+  async function pushAllow() {
+    const p = pushPlugin();
+    if (!p) return false;
+    try {
+      let perm = (await p.checkPermissions()).receive;
+      if (perm === "prompt") perm = (await p.requestPermissions()).receive;
+      if (perm !== "granted") return false;
+      await p.register();
+      return true;
+    } catch (_) { return false; }
+  }
+  function sendVisibility() {
+    if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ type: "visibility", visible: !document.hidden })); } catch (_) {} }
+  }
+  document.addEventListener("visibilitychange", sendVisibility);
   function connectWs() {
     if (!state.me || state.me.emailLocked || isAgeBlocked(state.me)) return;
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
@@ -2121,7 +2210,7 @@
       ws = null;
       return;
     }
-    ws.onopen = () => { wsRetry = 0; };
+    ws.onopen = () => { wsRetry = 0; if (pushPlugin()) { sendVisibility(); pushInit(); } };
     ws.onclose = (ev) => {
       ws = null;
       if (!state.me || ev.code === 4001) return;
@@ -2147,6 +2236,7 @@
         }
       } else if (msg.type === "match") {
         quiet(Promise.all([loadMatches(), loadFeed()]));
+        setTimeout(pushMaybeAsk, 2500);
         toast((meetCopy().toastText && meetCopy().toastText(msg.matchKind, msg.user && msg.user.name)) || ((matchKindLabel(msg.matchKind) || (isFriendKind(msg.matchKind) ? "You're friends now!" : "It's a match")) + (msg.user && msg.user.name ? (isFriendKind(msg.matchKind) ? ". Welcome " + msg.user.name + " to your crew" : " with " + msg.user.name) : "") + (isFriendKind(msg.matchKind) ? ". Check Chats." : "! Check Chats.")));
       } else if (msg.type === "like") {
         quiet(Promise.all([loadInbound(), loadNotifs()]));
@@ -2596,6 +2686,7 @@
     await refreshAll();
     if (state.me) render();
     await openPendingShow();
+    if (pushState.pending) pushOpen(pushState.pending);
     // Shared links: /?post=123 opens the post, /?u=5 opens a profile.
     // Stripe Checkout returns to /?billing=success|cancel.
     const qs = new URLSearchParams(location.search);
@@ -5067,6 +5158,8 @@
       </div>
       <div class="label">Notifications</div><div class="set-group">
         ${row("open-notifs", "Activity", (meetCopy().activitySub && meetCopy().activitySub()) || "Likes, friends, dates, comments and follows")}
+        ${pushPlugin() ? `<div class="set-row static"><div class="grow"><div>Push notifications</div><div class="tiny">New messages, matches and likes on this phone</div></div>
+          <button type="button" class="toggle${p.pushEnabled !== false ? " on" : ""}" data-act="toggle-push" aria-pressed="${p.pushEnabled !== false ? "true" : "false"}" aria-label="Push notifications"><i></i></button></div>` : ""}
       </div>
       <div class="label">Safety &amp; privacy</div><div class="set-group">
         ${row("open-safety", state.safetyCheck ? "Safety check is on" : "Safety check", state.safetyCheck ? "Tap I'm good, or end the check anytime" : "Pick buddies to check on you at a show")}
@@ -6862,6 +6955,13 @@
           toast((meetCopy().unmatchDoneToast && meetCopy().unmatchDoneToast(o.matchKind)) || (isFriendKind(o.matchKind) ? "Removed" : "Unmatched"));
           render(); return;
         }
+        if (o.okAct === "push-allow") {
+          state.overlay = o.returnTo || null;
+          render();
+          const ok = await pushAllow();
+          if (!ok) toast("Notifications are off. You can turn them on for Raveheart in your phone's Settings.");
+          return;
+        }
         if (o.okAct === "delete-post") {
           await api("/api/posts/" + o.okId, { method: "DELETE", body: {} });
           state.homePosts = (state.homePosts || []).filter((p) => String(p.id) !== String(o.okId));
@@ -6895,6 +6995,16 @@
         const on = !(state.me && state.me.allowLinkFollows !== false);
         const data = await api("/api/me/share-settings", { method: "PUT", body: { allowLinkFollows: on } });
         if (state.me) state.me.allowLinkFollows = data.allowLinkFollows;
+        render(); return;
+      }
+      if (act === "toggle-push") {
+        const on = !(state.me && state.me.pushEnabled !== false);
+        if (on) {
+          const ok = await pushAllow();
+          if (!ok) toast("Turn on notifications for Raveheart in your phone's Settings first.");
+        }
+        const data = await api("/api/me/push-settings", { method: "PUT", body: { enabled: on } });
+        if (state.me) state.me.pushEnabled = data.pushEnabled;
         render(); return;
       }
       if (act === "share-copy") {
@@ -7284,6 +7394,7 @@
         render(); return;
       }
       if (act === "logout") {
+        if (pushPlugin()) { try { await pushForgetToken(); } catch (_) {} }
         try { await api("/api/logout", { method: "POST", body: {} }); } catch (_) { /* still sign out locally */ }
         state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = "";
         state.adminVerify = null; state.pendingAdmin = false;
@@ -8350,7 +8461,9 @@
           if (!state.chat.some((m) => m.id === data.message.id)) state.chat.push(data.message);
         }
         clearChatDraft();
-        refreshOpenChat({ scroll: true }); return;
+        refreshOpenChat({ scroll: true });
+        setTimeout(pushMaybeAsk, 1500);
+        return;
       }
       if (act === "chat-attach") { state.chatSheet = state.chatSheet === "attach" ? null : "attach"; render(); return; }
       if (act === "close-chat-sheet") { state.chatSheet = null; render(); return; }

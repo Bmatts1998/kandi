@@ -53,6 +53,7 @@ const showCrew = require("./show-crew");
 const { installSafety } = require("./safety");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
+const pushLib = require("./push");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -453,6 +454,7 @@ function selfEmailExtra(user) {
     verified: publicStatus(user) === "approved",
     selfie: selfieState(user),
     ...referrals.publicSelf(user),
+    ...pushLib.publicSelf(user),
     ...publicTerms(user),
   };
 }
@@ -645,6 +647,7 @@ async function deleteAccountData(user) {
   } catch (err) { console.error("object-store delete chat on account close:", err && err.message); }
   await db.prepare(`DELETE FROM chat_files WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
+  try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   await showCrew.deleteUserCrewData(db, id);
   try { await billing.cancelStripeForUser(user, billing.getConfig()); } catch (err) {
     console.error("Stripe cancel on account delete failed:", err && err.message);
@@ -1898,12 +1901,40 @@ installFeed({
 });
 
 const sockets = new Map(); // userId -> Set of ws
+// Push notifications (iOS/Android). Off unless PUSH_ENABLED=1 and keys are set.
+const push = pushLib.createPush({
+  getDb: () => db,
+  isPlusUser: async (userId) => {
+    const u = await db.prepare(`SELECT * FROM users WHERE id=?`).get(Number(userId));
+    return Boolean(u) && isPlus(u);
+  },
+  canSeeLike: async (recipientId, senderId) => {
+    const [me, from] = await Promise.all([
+      db.prepare(`SELECT * FROM users WHERE id=?`).get(Number(recipientId)),
+      db.prepare(`SELECT * FROM users WHERE id=?`).get(Number(senderId)),
+    ]);
+    if (!me || !from) return false;
+    if ((await blockedSet(me.id)).has(Number(from.id))) return false;
+    return Boolean(canConnect(me, from));
+  },
+});
+push.install({ app, auth });
+
 function broadcastToUser(userId, payload) {
   const set = sockets.get(Number(userId));
-  if (!set) return;
-  const raw = JSON.stringify(payload);
-  for (const ws of set) {
-    if (ws.readyState === 1) ws.send(raw);
+  let online = false;
+  if (set) {
+    const raw = JSON.stringify(payload);
+    for (const ws of set) {
+      if (ws.readyState === 1) {
+        ws.send(raw);
+        // The app reports when it is on screen; only then skip the push.
+        if (ws.appVisible === true) online = true;
+      }
+    }
+  }
+  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like")) {
+    push.notify(userId, payload, { online }).catch(() => {});
   }
 }
 
@@ -2071,6 +2102,12 @@ wss.on("connection", (ws, req) => {
     if (!sockets.has(user.id)) sockets.set(user.id, new Set());
     sockets.get(user.id).add(ws);
     ws.send(JSON.stringify({ type: "hello", userId: user.id }));
+    ws.on("message", (data) => {
+      try {
+        const m = JSON.parse(String(data).slice(0, 200));
+        if (m && m.type === "visibility") ws.appVisible = m.visible === true;
+      } catch (_) { /* ignore */ }
+    });
     const ping = setInterval(() => {
       if (ws.readyState === 1) ws.ping();
       else clearInterval(ping);
