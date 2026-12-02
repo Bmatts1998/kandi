@@ -11,7 +11,7 @@ const express = require("express");
 const multer = require("multer");
 const bcrypt = require("bcryptjs");
 const { WebSocketServer } = require("ws");
-const { open } = require("./db");
+const { open, ping: pingDb } = require("./db");
 const { installFeed } = require("./feed-routes");
 const { installChat, startDisappearSweeper, previewText } = require("./chat-routes");
 const { installShowInvites } = require("./show-invites");
@@ -123,6 +123,58 @@ for (const method of ["get", "post", "put", "delete", "patch"]) {
 }
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+
+// Render captures stdout as "app" logs. When stdout is not a TTY, Node may
+// block-buffer; line-buffer so request and DB logs show up without a restart.
+try {
+  for (const stream of [process.stdout, process.stderr]) {
+    if (stream && !stream.isTTY && stream._handle && typeof stream._handle.setBlocking === "function") {
+      stream._handle.setBlocking(true);
+    }
+  }
+} catch (_) { /* leave default buffering */ }
+
+function safeHttpPath(req) {
+  let p = String((req && req.path) || "/").split("?")[0];
+  p = p.replace(/[A-Za-z0-9_-]{24,}/g, ":token");
+  return p.slice(0, 180) || "/";
+}
+
+function shouldLogRequest(req, status) {
+  const p = String((req && req.path) || "");
+  if (p.startsWith("/api/")) return true;
+  if (status >= 400) return true;
+  if (/\.(js|css|map|png|jpe?g|webp|gif|ico|svg|woff2?|ttf|webmanifest|mp4|m4v|mov|webm)$/i.test(p)) return false;
+  if (p.startsWith("/uploads/")) return false;
+  return true;
+}
+
+app.use((req, res, next) => {
+  const start = Date.now();
+  const method = String(req.method || "GET").toUpperCase();
+  const pathLabel = safeHttpPath(req);
+  const hangAfter = Number(process.env.HTTP_HANG_MS || 10000);
+  const hangTimer = setTimeout(() => {
+    console.error("[http] HANGING " + method + " " + pathLabel + " still open after " + hangAfter + "ms");
+  }, hangAfter);
+  let logged = false;
+  const done = () => {
+    if (logged) return;
+    logged = true;
+    clearTimeout(hangTimer);
+    const ms = Date.now() - start;
+    const status = res.statusCode || 0;
+    if (!shouldLogRequest(req, status)) return;
+    const slow = ms >= Number(process.env.HTTP_SLOW_MS || 2000);
+    const line = "[http]" + (slow ? " SLOW" : "") + " " + method + " " + pathLabel + " " + status + " " + ms + "ms";
+    if (slow || status >= 500) console.error(line);
+    else console.log(line);
+  };
+  res.on("finish", done);
+  res.on("close", done);
+  next();
+});
+
 // Stripe webhooks need the raw body for signature verification. Mount before express.json.
 billing.mountStripeWebhook(app, () => db);
 app.use(express.json({ limit: "1mb" }));
@@ -2127,6 +2179,13 @@ installTrades({
 });
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, name: "kandi" }));
+// Cheap DB ping for diagnosis. Liveness stays on /api/health so Render (or a
+// keep-awake ping) is not blocked if Postgres is slow.
+app.get("/api/health/deep", async (_req, res) => {
+  const dbStatus = await pingDb(db, Number(process.env.HEALTH_DB_TIMEOUT_MS || 3000));
+  const body = { ok: Boolean(dbStatus && dbStatus.ok), name: "kandi", db: dbStatus };
+  res.status(body.ok ? 200 : 503).json(body);
+});
 app.get("/healthz", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.type("text").send("ok");

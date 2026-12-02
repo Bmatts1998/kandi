@@ -636,18 +636,109 @@ function wrapSqlite(raw) {
   };
 }
 
+
+const PG_QUERY_TIMEOUT_MS = Number(process.env.PG_QUERY_TIMEOUT_MS || 8000);
+const PG_SLOW_MS = Number(process.env.PG_SLOW_MS || 2000);
+
+function safeErr(err) {
+  let m = String((err && (err.code || err.message)) || "error");
+  m = m.replace(/:[^:@/\s]+@/g, ":***@");
+  return m.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+function summarizeSql(sql) {
+  return String(sql || "").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function withTimeout(promise, ms, code, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(message);
+      err.code = code;
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function timedQuery(queryable, text, params) {
+  const start = Date.now();
+  try {
+    const res = await withTimeout(
+      queryable.query(text, params),
+      PG_QUERY_TIMEOUT_MS,
+      "DB_QUERY_TIMEOUT",
+      "db query timed out after " + PG_QUERY_TIMEOUT_MS + "ms"
+    );
+    const ms = Date.now() - start;
+    if (ms >= PG_SLOW_MS) console.log("[db] SLOW query " + ms + "ms " + summarizeSql(text));
+    return res;
+  } catch (err) {
+    const ms = Date.now() - start;
+    console.error("[db] query failed " + ms + "ms " + summarizeSql(text) + ": " + safeErr(err));
+    throw err;
+  }
+}
+
+async function timedConnect(pool) {
+  const start = Date.now();
+  const limit = Number(process.env.PG_CONNECT_TIMEOUT_MS || 8000);
+  try {
+    const client = await withTimeout(
+      pool.connect(),
+      limit + 500,
+      "DB_POOL_TIMEOUT",
+      "db pool acquire timed out after " + limit + "ms"
+    );
+    const ms = Date.now() - start;
+    if (ms >= PG_SLOW_MS) console.log("[db] SLOW pool acquire " + ms + "ms");
+    return client;
+  } catch (err) {
+    console.error("[db] pool acquire failed " + (Date.now() - start) + "ms: " + safeErr(err));
+    throw err;
+  }
+}
+
+function safePingError(err) {
+  if (!err) return "error";
+  const code = String(err.code || "");
+  if (code === "DB_PING_TIMEOUT" || code === "DB_QUERY_TIMEOUT" || code === "ETIMEDOUT" || /timed out/i.test(err.message || "")) return "timeout";
+  if (code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "DB_POOL_TIMEOUT" || code === "ECONNRESET") return "unreachable";
+  if (code && !/postgres:\/\//i.test(code)) return code.slice(0, 40);
+  return "error";
+}
+
+async function ping(db, timeoutMs) {
+  const start = Date.now();
+  const limit = Number(timeoutMs || 3000);
+  if (!db) return { ok: false, ms: 0, driver: "none", error: "unavailable" };
+  try {
+    await withTimeout(
+      db.prepare("SELECT 1 AS ok").get(),
+      limit,
+      "DB_PING_TIMEOUT",
+      "db ping timed out after " + limit + "ms"
+    );
+    return { ok: true, ms: Date.now() - start, driver: db.driver || "unknown" };
+  } catch (err) {
+    console.error("[db] ping failed " + (Date.now() - start) + "ms: " + safeErr(err));
+    return { ok: false, ms: Date.now() - start, driver: db.driver || "unknown", error: safePingError(err) };
+  }
+}
+
 function pgStatements(queryable) {
   return {
     prepare(sql) {
       return {
         async get(...p) {
           const text = toPgParams(translateSqlite(sql));
-          const res = await queryable.query(text, p);
+          const res = await timedQuery(queryable, text, p);
           return convertRow(res.rows[0]);
         },
         async all(...p) {
           const text = toPgParams(translateSqlite(sql));
-          const res = await queryable.query(text, p);
+          const res = await timedQuery(queryable, text, p);
           return res.rows.map(convertRow);
         },
         async run(...p) {
@@ -658,14 +749,14 @@ function pgStatements(queryable) {
             translated += " RETURNING id";
           }
           const text = toPgParams(translated);
-          const res = await queryable.query(text, p);
+          const res = await timedQuery(queryable, text, p);
           const id = res.rows[0] && res.rows[0].id;
           return { lastInsertRowid: id != null ? Number(id) : 0, changes: res.rowCount || 0 };
         },
       };
     },
     async exec(sql) {
-      await queryable.query(sql);
+      await timedQuery(queryable, sql);
     },
   };
 }
@@ -677,7 +768,7 @@ function wrapPg(pool) {
     prepare: stmts.prepare,
     exec: stmts.exec,
     async transaction(fn) {
-      const client = await pool.connect();
+      const client = await timedConnect(pool);
       const tx = Object.assign({ driver: "postgres" }, pgStatements(client));
       try {
         await client.query("BEGIN");
@@ -700,13 +791,18 @@ function wrapPg(pool) {
 function makePgPool(url) {
   const { Pool } = require("pg");
   const needsSsl = /neon\.tech|sslmode=require|render\.com/i.test(url) && !/sslmode=disable/i.test(url);
-  return new Pool({
+  const queryTimeout = Number(process.env.PG_QUERY_TIMEOUT_MS || 8000);
+  const pool = new Pool({
     connectionString: url,
     max: Number(process.env.PG_POOL_MAX || 8),
     connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS || 8000),
     idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 20000),
+    statement_timeout: queryTimeout,
+    query_timeout: queryTimeout,
     ssl: needsSsl ? { rejectUnauthorized: true } : undefined,
   });
+  pool.on("error", (err) => console.error("[db] pool error:", safeErr(err)));
+  return pool;
 }
 
 function makeNeonServerlessPool(url) {
@@ -1355,4 +1451,4 @@ async function open() {
   return db;
 }
 
-module.exports = { open, dbPath };
+module.exports = { open, dbPath, ping, safeErr };
