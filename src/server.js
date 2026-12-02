@@ -505,7 +505,8 @@ async function blockedSet(userId) {
   const set = new Set(rows.map((r) => Number(r.id)));
   // Banned accounts disappear for everyone (Discover, chats, feed, events).
   try {
-    const banned = await db.prepare(`SELECT id FROM users WHERE banned_at IS NOT NULL`).all();
+    // Accounts Apple's age check marked under 18 are hidden from everyone too.
+    const banned = await db.prepare(`SELECT id FROM users WHERE banned_at IS NOT NULL OR age_check_minor_at IS NOT NULL OR age_check_status='under18'`).all();
     for (const r of banned || []) if (Number(r.id) !== Number(userId)) set.add(Number(r.id));
   } catch (_) { /* column added at boot */ }
   return set;

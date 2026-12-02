@@ -74,7 +74,10 @@ describe("moderation and safety fixes", () => {
 
   test("under-18 age result is sticky: later 18+ or declined submissions don't unblock", async () => {
     const m = await signup(srv.base, "minor1");
+    const watcher = await signup(srv.base, "minorwatch1");
+    const seesMinor = async () => ((await watcher.c("GET", "/api/discover")).data.people || []).some((p) => Number(p.id) === Number(m.id));
     let r = await m.c("POST", "/api/age-check", { status: "sharing", lowerBound: 13, upperBound: 15 });
+    assert.equal(await seesMinor(), false, "an under-18 account is hidden from Discover");
     assert.equal(r.status, 403);
     assert.equal(r.data.code, "age_blocked");
     r = await m.c("POST", "/api/age-check", { status: "sharing", lowerBound: 18 });
@@ -92,6 +95,16 @@ describe("moderation and safety fixes", () => {
     r = await admin.c("POST", "/api/admin/users/" + m.id + "/age-check", { action: "clear" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal((await m.c("GET", "/api/discover")).status, 200);
+  });
+
+  test("an under-18 account is hidden from other people's Discover", async () => {
+    const m = await signup(srv.base, "minor2");
+    const w = await signup(srv.base, "minorwatch2");
+    const sees = async () => ((await w.c("GET", "/api/discover")).data.people || []).some((p) => Number(p.id) === Number(m.id));
+    assert.equal(await sees(), true);
+    await m.c("POST", "/api/age-check", { status: "sharing", lowerBound: 13, upperBound: 15 });
+    assert.equal(await sees(), false);
+    assert.equal((await w.c("GET", "/api/users/" + m.id)).status, 404);
   });
 
   test("declined and unavailable stay usable and are asked again next launch", async () => {
