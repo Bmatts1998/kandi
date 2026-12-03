@@ -745,7 +745,7 @@ function installShowCrew(ctx) {
       const snap = await getCrewSnapshot(db(), req.user.id, ev, opts());
       if (snap.status !== "active") continue;
       const venue = snap.venue || null;
-      shows.push({ event: snap.event, venue, expiresAt: snap.expiresAt, sharing: Boolean(snap.me && snap.me.sharing && !snap.me.left) });
+      shows.push({ event: snap.event, venue, expiresAt: snap.expiresAt, sharing: Boolean(snap.me && snap.me.sharing && !snap.me.left), myNote: (snap.me && snap.me.note) || "" });
       if (snap.me && snap.me.location && !snap.me.left) {
         const at = parseTime(snap.me.location.at);
         if (!me || at > parseTime(me.at)) me = { lat: snap.me.location.lat, lng: snap.me.location.lng, at: snap.me.location.at, eventId: snap.event.id };

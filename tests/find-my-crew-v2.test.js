@@ -369,5 +369,6 @@ describe("map tab", () => {
     assert.ok(lee && lee.area === true && lee.lat === 41.22 && lee.lng === -111.969, "no preset: the ~110 m rounded point only");
     assert.strictEqual(r.data.me, null, "viewer isn't sharing");
     assert.ok(r.data.places.length >= 36 && r.data.places.some((v) => v.id === "dixie-center"), "known Utah venues for the statewide view");
+    assert.ok(r.data.shows.every((x) => typeof x.myNote === "string"), "own note per show (zone prototype)");
   });
 });
