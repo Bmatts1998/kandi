@@ -63,6 +63,16 @@ async function openDb(file) {
   return open();
 }
 
+// The server ends a night at 8:00 AM local, so a 2-hour interval started at 6 AM would be rejected.
+// Run the HTTP tests in a zone where it is evening right now so they do not depend on the box clock.
+const EVENING_TZ = (() => {
+  for (const tz of ["America/Denver", "America/Los_Angeles", "America/Chicago", "America/New_York", "Europe/London", "Asia/Tokyo", "Australia/Sydney", "Pacific/Honolulu", "Asia/Dubai", "America/Sao_Paulo"]) {
+    const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hour12: false }).format(new Date())) % 24;
+    if (hour >= 18 && hour <= 22) return tz;
+  }
+  return "America/Denver";
+})();
+
 describe("safety schedule helpers", () => {
   test("nextMorningEnd is 8am local the following morning after 8am", () => {
     // 9:30pm MT on Nov 27, 2026 is 4:30am UTC on Nov 28
@@ -135,13 +145,14 @@ describe("safety check-in HTTP + missed logic", () => {
       buddyIds: [buddy.id],
       eventId: evId,
       locationNote: "rail, left side",
-      timezone: "America/Denver",
+      timezone: EVENING_TZ,
     });
     assert.equal(started.status, 200, JSON.stringify(started.data));
     assert.ok(started.data.check && started.data.check.id);
     assert.equal(started.data.check.status, "active");
     assert.equal(started.data.check.locationNote, "rail, left side");
     assert.ok(String(started.data.disclaimer || started.data.check.disclaimer).toLowerCase().includes("not an emergency"));
+    assert.match(started.data.disclaimer, /Safety Buddy/);
     assert.ok((started.data.check.buddies || []).some((p) => Number(p.id) === Number(buddy.id)));
 
     const again = await owner("POST", "/api/safety", { scheduleKind: "interval", intervalMinutes: 120, buddyIds: [buddy.id] });
@@ -151,6 +162,7 @@ describe("safety check-in HTTP + missed logic", () => {
     assert.equal(incoming.status, 200);
     assert.ok((incoming.data.incoming || []).some((a) => a.kind === "safety_started"));
     assert.ok((incoming.data.incoming || []).some((a) => /Nova/.test(a.text)));
+    assert.ok((incoming.data.incoming || []).some((a) => /Safety Buddy/.test(a.text)), "start alert is worded as Safety Buddy");
   });
 
   test("I'm good moves the next interval due time", async () => {
@@ -185,7 +197,7 @@ describe("safety check-in HTTP + missed logic", () => {
     const inbox = await buddy("GET", "/api/safety");
     const missed = (inbox.data.incoming || []).filter((a) => a.kind === "safety_missed");
     assert.equal(missed.length, 1, JSON.stringify(inbox.data.incoming));
-    assert.match(missed[0].text, /missed a safety check-in/i);
+    assert.match(missed[0].text, /missed a Safety Buddy check-in/i);
     assert.match(missed[0].text, /Ferris wheel|rail|Test Rave/i);
     assert.ok(missed[0].eventLabel);
 
@@ -231,7 +243,7 @@ describe("safety check-in HTTP + missed logic", () => {
       intervalMinutes: 30,
       buddyIds: [buddy.id],
       eventId: evId,
-      timezone: "America/Denver",
+      timezone: EVENING_TZ,
     });
     assert.equal(started.status, 200, JSON.stringify(started.data));
     const db = await openDb(srv.dir + "/k.sqlite");
@@ -245,5 +257,307 @@ describe("safety check-in HTTP + missed logic", () => {
     if (typeof db.close === "function") await db.close();
     const mine = await owner("GET", "/api/safety");
     assert.equal(mine.data.check, null);
+  });
+});
+
+
+describe("Safety Buddy upgrade: venue, Made it home, wipe, reminders, share links", () => {
+  let srv, owner, buddy, evId;
+  const dbFile = () => srv.dir + "/k.sqlite";
+
+  async function resetNight() {
+    const mine = await owner("GET", "/api/safety");
+    if (mine.data.check) await owner("POST", "/api/safety/" + mine.data.check.id + "/end", {});
+  }
+
+  before(async () => {
+    srv = startServer({ NODE_ENV: "production", EMAIL_VERIFICATION: "off", EMAIL_PROVIDER: "none" });
+    await srv.ready;
+    owner = client(srv.base);
+    buddy = client(srv.base);
+    const a = await owner("POST", "/api/signup", signupBody("sb_owner", "Jordan Rivers"));
+    const b = await buddy("POST", "/api/signup", signupBody("sb_buddy", "Maya Chen"));
+    assert.equal(a.status, 200, JSON.stringify(a.data));
+    assert.equal(b.status, 200, JSON.stringify(b.data));
+    owner.id = a.data.user.id;
+    buddy.id = b.data.user.id;
+    await owner("POST", "/api/like", { userId: buddy.id, type: "photo", targetId: "0" });
+    const match = await buddy("POST", "/api/like", { userId: owner.id, type: "photo", targetId: "0" });
+    assert.ok(match.data.matched);
+    const db = await openDb(dbFile());
+    evId = "sb-test-show";
+    await db.prepare(`INSERT OR REPLACE INTO events (id, name, city, date_label, venue, address, starts_at, status) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(evId, "Sample Rave", "Salt Lake City", "Fri, Dec 4", "Rockwell at The Complex", "536 W 100 S, Salt Lake City, UT 84101", new Date(Date.now() + 3600000).toISOString(), "active");
+    if (typeof db.close === "function") await db.close();
+  });
+  after(() => { if (srv) srv.stop(); });
+
+  async function startNight(extra) {
+    const r = await owner("POST", "/api/safety", Object.assign({
+      scheduleKind: "interval", intervalMinutes: 120, buddyIds: [buddy.id], eventId: evId,
+      locationNote: "rail, left side", shareGps: true, lat: 40.76, lng: -111.9, timezone: EVENING_TZ,
+    }, extra || {}));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    return r.data.check;
+  }
+
+  test("the active night and the buddy's alert carry the venue card from the event address", async () => {
+    const check = await startNight();
+    assert.equal(check.venue.name, "Rockwell at The Complex");
+    assert.match(check.venue.address, /536 W 100 S/);
+    assert.match(check.venue.mapsUrl, /^https:\/\/maps\.apple\.com\/\?q=/);
+    const inbox = await buddy("GET", "/api/safety");
+    const started = inbox.data.incoming.find((x) => x.kind === "safety_started");
+    assert.ok(started && started.venue && /536 W 100 S/.test(started.venue.address));
+    await resetNight();
+  });
+
+  test("Made it home tells the buddy, wipes the member's location, and clears the buddy's copy right away", async () => {
+    const check = await startNight();
+    await owner("POST", "/api/safety/" + check.id + "/help", { locationNote: "by the bar", shareGps: true, lat: 40.7601, lng: -111.9001 });
+    let inbox = await buddy("GET", "/api/safety");
+    const help = inbox.data.incoming.find((x) => x.kind === "safety_help");
+    assert.ok(help && help.lat != null && help.mapsUrl, "help alert has the location while the night is on");
+    assert.doesNotMatch(help.text, /40\.76/, "coordinates never go in alert text");
+
+    const end = await owner("POST", "/api/safety/" + check.id + "/end", { reason: "home" });
+    assert.equal(end.status, 200);
+    assert.equal(end.data.reason, "home");
+
+    inbox = await buddy("GET", "/api/safety");
+    const done = inbox.data.incoming.find((x) => x.kind === "safety_ended");
+    assert.match(done.text, /made it home/i);
+    const after = inbox.data.incoming.find((x) => x.kind === "safety_help");
+    assert.equal(after.lat, null);
+    assert.equal(after.locationNote, "");
+    assert.doesNotMatch(after.text, /Last location/);
+
+    const db = await openDb(dbFile());
+    const row = await db.prepare(`SELECT * FROM safety_checks WHERE id=?`).get(check.id);
+    assert.equal(row.status, "ended");
+    assert.equal(row.ended_reason, "home");
+    assert.equal(row.lat, null);
+    assert.equal(row.lng, null);
+    assert.equal(row.location_note, "");
+    assert.equal(Number(row.share_gps), 0);
+    assert.ok(row.wiped_at);
+    if (typeof db.close === "function") await db.close();
+  });
+
+  test("a morning auto-end wipes the check but the buddy's alert keeps location for 24 hours, then it is wiped", async () => {
+    const check = await startNight();
+    await owner("POST", "/api/safety/" + check.id + "/help", { locationNote: "by the bar", shareGps: true, lat: 40.7601, lng: -111.9001 });
+    const db = await openDb(dbFile());
+    await db.prepare(`UPDATE safety_checks SET ends_at=? WHERE id=?`).run(new Date(Date.now() - 1000).toISOString(), check.id);
+    const r = await safety.processDueChecks(db, Date.now());
+    assert.ok(r.ended >= 1);
+    let row = await db.prepare(`SELECT * FROM safety_checks WHERE id=?`).get(check.id);
+    assert.equal(row.lat, null);
+    assert.equal(row.location_note, "");
+    let alert = await db.prepare(`SELECT * FROM safety_alerts WHERE check_id=? AND kind='safety_help'`).get(check.id);
+    assert.ok(alert.lat != null, "buddy copy still has the location right after a morning end");
+
+    // 23h later: still there. 25h later: gone, including the text and the in-app notification.
+    await safety.processDueChecks(db, Date.now() + 23 * 3600 * 1000);
+    alert = await db.prepare(`SELECT * FROM safety_alerts WHERE check_id=? AND kind='safety_help'`).get(check.id);
+    assert.ok(alert.lat != null);
+    const later = await safety.processDueChecks(db, Date.now() + 25 * 3600 * 1000);
+    assert.ok(later.scrubbed >= 1, JSON.stringify(later));
+    alert = await db.prepare(`SELECT * FROM safety_alerts WHERE check_id=? AND kind='safety_help'`).get(check.id);
+    assert.equal(alert.lat, null);
+    assert.equal(alert.location_note, "");
+    assert.doesNotMatch(alert.body, /Last location/);
+    const notif = await db.prepare(`SELECT * FROM safety_notifications WHERE check_id=? AND kind='safety_help'`).get(check.id);
+    assert.equal(notif.lat, null);
+    assert.doesNotMatch(notif.text, /Last location/);
+    if (typeof db.close === "function") await db.close();
+  });
+
+  test("older nights that ended before this rule get their location wiped by the sweeper", async () => {
+    const db = await openDb(dbFile());
+    await db.prepare(`
+      INSERT INTO safety_checks (user_id, event_id, event_key, event_label, schedule_kind, interval_minutes, due_at, grace_minutes, ends_at, timezone, status, location_note, lat, lng, share_gps, created_at, ended_at, ended_reason)
+      VALUES (?,?,?,?,?,?,?,?,?,?, 'ended', ?,?,?,?,?,?,?)
+    `).run(owner.id, "", "", "", "interval", 60, new Date().toISOString(), 15, new Date().toISOString(), "America/Denver", "legacy note", 40.1, -111.1, 1, new Date().toISOString(), new Date().toISOString(), "user");
+    await safety.processDueChecks(db, Date.now());
+    const legacy = await db.prepare(`SELECT * FROM safety_checks WHERE location_note='' AND ended_reason='user' AND status='ended' AND wiped_at IS NOT NULL ORDER BY id DESC LIMIT 1`).get();
+    assert.ok(legacy && legacy.lat == null);
+    if (typeof db.close === "function") await db.close();
+  });
+
+  test("You good? reminders: once at due time, once as a last call, once per due time", async () => {
+    const check = await startNight();
+    const sent = [];
+    const hooks = { broadcastToUser: (uid, payload) => sent.push({ uid, payload }) };
+    const db = await openDb(dbFile());
+    const mine = () => sent.filter((s) => Number(s.uid) === Number(owner.id) && s.payload.kind === "safety_due");
+
+    await db.prepare(`UPDATE safety_checks SET due_at=?, grace_minutes=15 WHERE id=?`).run(new Date(Date.now() - 60 * 1000).toISOString(), check.id);
+    let r = await safety.processDueChecks(db, Date.now(), hooks);
+    assert.equal(r.reminders, 1);
+    assert.equal(mine().length, 1);
+    assert.equal(mine()[0].payload.stage, 1);
+    assert.match(mine()[0].payload.text, /You good\?/);
+    r = await safety.processDueChecks(db, Date.now(), hooks);
+    assert.equal(r.reminders, 0, "idempotent within the same window");
+
+    await db.prepare(`UPDATE safety_checks SET due_at=? WHERE id=?`).run(new Date(Date.now() - 11 * 60 * 1000).toISOString(), check.id);
+    await db.prepare(`UPDATE safety_checks SET reminder_for=?, reminder_stage=1 WHERE id=?`).run(new Date(Date.now() - 11 * 60 * 1000).toISOString(), check.id);
+    const dueRow = await db.prepare(`SELECT due_at FROM safety_checks WHERE id=?`).get(check.id);
+    await db.prepare(`UPDATE safety_checks SET reminder_for=? WHERE id=?`).run(dueRow.due_at, check.id);
+    r = await safety.processDueChecks(db, Date.now(), hooks);
+    assert.equal(r.reminders, 1);
+    assert.equal(mine()[1].payload.stage, 2);
+    assert.match(mine()[1].payload.text, /Last call/);
+    r = await safety.processDueChecks(db, Date.now(), hooks);
+    assert.equal(r.reminders, 0);
+    assert.equal(sent.filter((s) => s.payload.kind === "safety_missed").length, 0, "no buddy alert yet inside the grace period");
+
+    // I'm good moves due time forward; the next due time gets its own reminder.
+    if (typeof db.close === "function") await db.close();
+    await owner("POST", "/api/safety/" + check.id + "/checkin", {});
+    const db2 = await openDb(dbFile());
+    await db2.prepare(`UPDATE safety_checks SET due_at=? WHERE id=?`).run(new Date(Date.now() - 30 * 1000).toISOString(), check.id);
+    r = await safety.processDueChecks(db2, Date.now(), hooks);
+    assert.equal(r.reminders, 1);
+    assert.equal(mine().length, 3);
+    if (typeof db2.close === "function") await db2.close();
+    await resetNight();
+  });
+
+  test("safety pushes are short and carry no location", () => {
+    const push = require("../src/push");
+    const help = push.describeEvent({ type: "safety", kind: "safety_help", checkId: 7, locationNote: "by the bar", lat: 1, lng: 2, from: { id: 3, name: "Jordan Rivers" } });
+    assert.equal(help.body, "Jordan needs help. Open Raveheart.");
+    assert.equal(help.data.type, "safety");
+    assert.equal(help.data.checkId, "7");
+    assert.doesNotMatch(JSON.stringify(help), /by the bar|"lat"/);
+    assert.match(push.describeEvent({ type: "safety", kind: "safety_missed", checkId: 7, from: { id: 3, name: "Jordan Rivers" } }).body, /missed a check-in/);
+    assert.match(push.describeEvent({ type: "safety", kind: "safety_ended", reason: "home", checkId: 7, from: { id: 3, name: "Jordan" } }).body, /made it home/);
+    assert.equal(push.describeEvent({ type: "safety", kind: "safety_ended", reason: "morning", checkId: 7, from: { id: 3, name: "Jordan" } }), null);
+    const due = push.describeEvent({ type: "safety", kind: "safety_due", stage: 1, checkId: 7 });
+    assert.equal(due.title, "You good?");
+    assert.equal(due.actorId, 0, "the reminder goes to the member themselves");
+    assert.equal(push.describeEvent({ type: "safety", kind: "safety_due", stage: 2, checkId: 7 }).title, "Last call: you good?");
+  });
+
+  test("a night can start with no in-app buddy when the member will share a link", async () => {
+    const none = await owner("POST", "/api/safety", { scheduleKind: "interval", intervalMinutes: 120, buddyIds: [] });
+    assert.equal(none.status, 400);
+    const check = await startNight({ buddyIds: [], linkOnly: true });
+    assert.deepEqual(check.buddies, []);
+    await resetNight();
+  });
+
+  test("share link: one night, hashed at rest, shows status and location only on a miss or help, dies at the end", async () => {
+    const check = await startNight();
+    const anon = client(srv.base);
+
+    // Only the owner can make links.
+    const notMine = await buddy("POST", "/api/safety/" + check.id + "/links", {});
+    assert.equal(notMine.status, 404);
+    const made = await owner("POST", "/api/safety/" + check.id + "/links", {});
+    assert.equal(made.status, 200, JSON.stringify(made.data));
+    assert.match(made.data.url, /\/sb\/[A-Za-z0-9_-]{43}$/);
+    assert.equal(made.data.check.shareLinks.count, 1);
+    const token = made.data.url.split("/sb/")[1];
+
+    // The page itself is served with noindex and no-store, no login.
+    const page = await fetch(srv.base + "/sb/" + token);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("x-robots-tag") || "", /noindex/);
+    assert.match(page.headers.get("cache-control") || "", /no-store/);
+    assert.match(await page.text(), /Safety Buddy/);
+
+    // Token is stored only as a hash.
+    const db = await openDb(dbFile());
+    const rows = await db.prepare(`SELECT * FROM safety_links WHERE check_id=?`).all(check.id);
+    assert.equal(rows.length, 1);
+    assert.notEqual(rows[0].token_hash, token);
+    assert.equal(rows[0].token_hash.length, 64);
+
+    // Normal state: first name, venue, but no location.
+    let v = await anon("GET", "/api/safety-link/" + token);
+    assert.equal(v.status, 200, JSON.stringify(v.data));
+    assert.equal(v.data.state, "ok");
+    assert.equal(v.data.name, "Jordan");
+    assert.equal(v.data.venue.name, "Rockwell at The Complex");
+    assert.equal(v.data.locationNote, "");
+    assert.equal(v.data.mapsUrl, null);
+    assert.ok(!("lat" in v.data) && !("lng" in v.data));
+    const viewed = await owner("GET", "/api/safety");
+    assert.ok(viewed.data.check.shareLinks.lastViewedAt, "owner can see that the link was opened");
+
+    // A missed check-in shows the note and the GPS link.
+    await db.prepare(`UPDATE safety_checks SET due_at=?, grace_minutes=15, missed_window=NULL WHERE id=?`).run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), check.id);
+    await safety.processDueChecks(db, Date.now());
+    v = await anon("GET", "/api/safety-link/" + token);
+    assert.equal(v.data.state, "missed");
+    assert.equal(v.data.locationNote, "rail, left side");
+    assert.match(v.data.mapsUrl, /maps\.google\.com/);
+
+    // Checking in clears it; help flips it to help.
+    await owner("POST", "/api/safety/" + check.id + "/checkin", {});
+    v = await anon("GET", "/api/safety-link/" + token);
+    assert.equal(v.data.state, "ok");
+    await owner("POST", "/api/safety/" + check.id + "/help", { locationNote: "lost" });
+    v = await anon("GET", "/api/safety-link/" + token);
+    assert.equal(v.data.state, "help");
+
+    // Bad tokens are plain 404s.
+    assert.equal((await anon("GET", "/api/safety-link/nope")).status, 404);
+    assert.equal((await anon("GET", "/api/safety-link/" + "A".repeat(43))).status, 404);
+
+    // Stop sharing kills it without ending the night.
+    await owner("POST", "/api/safety/" + check.id + "/links/revoke", {});
+    v = await anon("GET", "/api/safety-link/" + token);
+    assert.equal(v.data.state, "ended");
+    assert.doesNotMatch(JSON.stringify(v.data), /lost|rail|maps\./);
+
+    // A fresh link dies with the night; "home" says so and nothing else.
+    const again = await owner("POST", "/api/safety/" + check.id + "/links", {});
+    const token2 = again.data.url.split("/sb/")[1];
+    assert.equal((await anon("GET", "/api/safety-link/" + token2)).data.state, "help");
+    await owner("POST", "/api/safety/" + check.id + "/end", { reason: "home" });
+    v = await anon("GET", "/api/safety-link/" + token2);
+    assert.equal(v.status, 200);
+    assert.equal(v.data.state, "ended");
+    assert.match(v.data.message, /made it home/);
+    assert.doesNotMatch(JSON.stringify(v.data), /lost|rail|maps\.|Rockwell/);
+    if (typeof db.close === "function") await db.close();
+  });
+
+  test("at most five links per night", async () => {
+    const check = await startNight();
+    for (let i = 0; i < 5; i++) {
+      const r = await owner("POST", "/api/safety/" + check.id + "/links", {});
+      assert.equal(r.status, 200);
+    }
+    const sixth = await owner("POST", "/api/safety/" + check.id + "/links", {});
+    assert.equal(sixth.status, 400);
+    await resetNight();
+  });
+
+  test("privacy policy and terms describe Safety Buddy and no longer say there is no GPS", () => {
+    const privacy = fs.readFileSync(path.join(__dirname, "..", "public", "privacy.html"), "utf8");
+    const terms = fs.readFileSync(path.join(__dirname, "..", "public", "terms.html"), "utf8");
+    assert.match(privacy, /Safety Buddy/);
+    assert.match(privacy, /24 hours/);
+    assert.match(privacy, /8:00 AM/);
+    assert.match(privacy, /do not collect their phone number/);
+    assert.doesNotMatch(privacy, /not GPS, SMS, or live location/);
+    assert.match(terms, /<h2>Safety Buddy<\/h2>/);
+    assert.match(terms, /not an emergency service/);
+    assert.doesNotMatch(terms, /not GPS or live location/);
+  });
+
+  test("the iOS location usage string names both features and says it is never background", () => {
+    const plist = fs.readFileSync(path.join(__dirname, "..", "mobile", "ios", "App", "App", "Info.plist"), "utf8");
+    const m = plist.match(/NSLocationWhenInUseUsageDescription<\/key>\s*<string>([^<]+)<\/string>/);
+    assert.ok(m, "usage string present");
+    assert.match(m[1], /Find My Crew/);
+    assert.match(m[1], /Safety Buddy/);
+    assert.match(m[1], /never tracked in the background/);
+    assert.doesNotMatch(plist, /UIBackgroundModes/, "no background location mode is declared");
   });
 });

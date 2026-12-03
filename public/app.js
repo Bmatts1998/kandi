@@ -1637,7 +1637,7 @@
     return `<section class="pf-sec" id="pf-account" data-pf="account">
       <div class="pf-head"><h3 class="pf-title">${kIcon("shield", "pf-ico")}<span>Safety &amp; account</span></h3></div>
       <div class="set-group pf-links">
-        ${safetyOn ? "" : row("open-safety", "Safety check", "Pick buddies to check on you at a show")}
+        ${safetyOn ? "" : row("open-safety", "Safety Buddy", "Pick someone to look out for you at a show")}
         ${row("open-get-verified", me.verified ? "You're verified" : "Get verified", verifiedSub)}
         ${row("open-groups", "Rave groups", "Form a crew or join one")}
         ${row("open-settings", "Settings", "Account, privacy, email, log out, delete account")}
@@ -2165,6 +2165,12 @@
       else if ((d.type === "message" || d.type === "match") && d.userId) { await loadMatches(); await handle("chat", fake(d.userId)); }
       else if (d.type === "like") await handle("tab", fake("likes"));
       else if (d.type === "lineup" && d.eventId) await handle("event", fake(d.eventId));
+      else if (d.type === "safety") {
+        if (d.kind === "safety_due") {
+          await loadSafety();
+          if (state.safetyCheck) { state.overlay = { type: "safetyActive" }; render(); }
+        } else if (d.checkId) await handle("open-safety-alert", fake(d.checkId));
+      }
     } catch (_) {}
   }
   async function pushInit() {
@@ -2303,10 +2309,17 @@
         quiet(Promise.all([loadSafety(), loadNotifs()]));
         const who = msg.from && msg.from.name ? msg.from.name : "A friend";
         if (msg.kind === "safety_help") toast(who + " says they need help" + (msg.eventLabel ? " at " + msg.eventLabel : "") + ".", "err");
-        else if (msg.kind === "safety_missed") toast(who + " missed a safety check-in" + (msg.eventLabel ? " at " + msg.eventLabel : "") + ".", "warn");
+        else if (msg.kind === "safety_missed") toast(who + " missed a Safety Buddy check-in" + (msg.eventLabel ? " at " + msg.eventLabel : "") + ".", "warn");
         else if (msg.kind === "safety_ok") toast(who + " checked in: I'm good.");
-        else if (msg.kind === "safety_ended") toast(who + " ended their safety check.");
-        else if (msg.kind === "safety_started") toast(who + " started a safety check and picked you as a buddy.");
+        else if (msg.kind === "safety_ended") toast(msg.reason === "home" ? who + " made it home." : who + " ended Safety Buddy.");
+        else if (msg.kind === "safety_started") toast(who + " picked you as their Safety Buddy.");
+        else if (msg.kind === "safety_due") {
+          toast(msg.text || "You good? Tap I'm good.", "warn");
+          if (!(state.overlay && (state.overlay.type === "chat" || state.overlay.type === "safetyHelpConfirm" || state.overlay.type === "safetySetup" || state.overlay.type === "safetyActive"))) {
+            state.overlay = { type: "safetyActive", nag: true, returnTo: state.overlay };
+            render();
+          }
+        }
         if ((msg.kind === "safety_help" || msg.kind === "safety_missed") && !(state.overlay && (state.overlay.type === "chat" || state.overlay.type === "safetyHelpConfirm"))) {
           state.safetyAlert = msg;
           state.overlay = { type: "safetyIncoming", alert: msg, returnTo: state.overlay };
@@ -3663,11 +3676,17 @@
   }
   async function loadSafetyBuddies(eventId) {
     const data = await api("/api/safety/buddies" + (eventId ? "?eventId=" + encodeURIComponent(eventId) : ""));
-    state.safetyBuddies = data.people || [];
+    // Closest first: crew, then friends, then matches. The first one is the default buddy.
+    const rank = { crew: 0, friend: 1, match: 2 };
+    const people = (data.people || []).slice().sort((a, b) => (rank[a.source] != null ? rank[a.source] : 3) - (rank[b.source] != null ? rank[b.source] : 3) || String(a.name || "").localeCompare(String(b.name || "")));
+    state.safetyBuddies = people;
+    const ids = new Set(people.map((u) => String(u.id)));
+    const kept = (state.drafts.safetyBuddies || []).map(String).filter((id) => ids.has(id)).slice(0, 1);
+    state.drafts.safetyBuddies = kept.length || state.drafts.safetyLinkOnly || !people.length ? kept : [String(people[0].id)];
     return state.safetyBuddies;
   }
   function safetyDisclaimer() {
-    return `<p class="safety-disclaimer">Safety check is not an emergency service. If you or someone else is in danger, <a href="tel:911">call 911</a>.</p>`;
+    return `<p class="safety-disclaimer">Safety Buddy is not an emergency service and nobody is watching it for you. If you or someone else is in danger, <a href="tel:911">call 911</a>.</p>`;
   }
   function formatSafetyWhen(iso, tz) {
     if (!iso) return "";
@@ -3679,13 +3698,34 @@
       return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
     }
   }
+  function formatSafetyClock(iso, tz) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    try { return d.toLocaleTimeString(undefined, { timeZone: tz || undefined, hour: "numeric", minute: "2-digit" }); }
+    catch (_) { return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); }
+  }
+  function safetyVenueCard(v) {
+    if (!v || !(v.name || v.address)) return "";
+    const addr = [v.address, v.city].filter(Boolean).join(", ");
+    return `<div class="label" style="margin-top:14px">Venue</div>
+      <div class="safety-venue">
+        <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg></div>
+        <div class="grow"><div style="font-weight:600">${esc(v.name || "Venue")}</div>${addr ? `<div class="tiny">${esc(addr)}</div>` : ""}</div>
+        ${v.mapsUrl ? `<a class="btn sm ghost" href="${esc(v.mapsUrl)}" target="_blank" rel="noopener">Maps</a>` : ""}
+      </div>`;
+  }
+  function safetyBuddyFirst(c) {
+    const b = c && (c.buddies || [])[0];
+    return b && b.name ? String(b.name).split(/\s+/)[0] : "";
+  }
   function safetyPhaseLabel(check) {
     const phase = (check && check.phase) || "";
     if (phase === "missed") return "Check-in is overdue";
     if (phase === "grace") return "Check in now";
     if (phase === "due_soon") return "Check-in due soon";
     if (check && check.dueAt) return "Next check-in " + formatSafetyWhen(check.dueAt, check.timezone);
-    return "Safety check is on";
+    return "Safety Buddy is on";
   }
   function safetyDock() {
     const c = state.safetyCheck;
@@ -3695,7 +3735,7 @@
     const cls = phase === "missed" ? "missed" : (phase === "grace" || phase === "due_soon" ? "grace" : "");
     return `<div class="safety-dock ${cls}" role="status">
       <button type="button" class="grow left-btn" data-act="open-safety">
-        <div class="nm">Safety check</div>
+        <div class="nm">Safety Buddy</div>
         <div class="tiny">${esc(safetyPhaseLabel(c))}${c.eventLabel ? " · " + esc(c.eventLabel) : ""}</div>
       </button>
       <button type="button" class="btn sm primary" data-act="safety-checkin" data-id="${c.id}">I'm good</button>
@@ -3706,7 +3746,7 @@
     if (c) {
       return `<div class="safety-card">
         <div class="safety-phase">On</div>
-        <div class="nm" style="margin-top:4px">Safety check is on</div>
+        <div class="nm" style="margin-top:4px">Safety Buddy is on</div>
         <div class="tiny" style="margin-top:4px">${esc(safetyPhaseLabel(c))}${c.eventLabel ? " · " + esc(c.eventLabel) : ""}</div>
         <div class="row" style="margin-top:10px;gap:8px">
           <button type="button" class="btn sm primary" data-act="safety-checkin" data-id="${c.id}">I'm good</button>
@@ -3715,9 +3755,9 @@
       </div>`;
     }
     return `<div class="safety-card">
-      <div class="nm">Safety check</div>
-      <p class="tiny" style="margin-top:4px">Pick buddies to check on you at a show. If you miss a check-in, they'll get an alert with your last location.</p>
-      <button type="button" class="btn sm primary" style="margin-top:10px" data-act="open-safety">Start a safety check</button>
+      <div class="nm">Safety Buddy</div>
+      <p class="tiny" style="margin-top:4px">Pick one person to look out for you tonight. If you miss a check-in, they get an alert with your last location.</p>
+      <button type="button" class="btn sm primary" style="margin-top:10px" data-act="open-safety">Start Safety Buddy</button>
     </div>`;
   }
   function maybeSafetyReminder() {
@@ -3776,11 +3816,11 @@
     if (n.kind === "post_like") return `${who} liked your post`;
     if (n.kind === "comment") return `${who} commented: “${esc(n.text)}”`;
     if (n.kind === "follow") return `${who} started following you`;
-    if (n.kind === "safety_started") return `${who} started a safety check${n.eventLabel ? " for " + esc(n.eventLabel) : ""} and picked you as a buddy`;
-    if (n.kind === "safety_missed") return `${esc(n.text || ( (n.user ? n.user.name : "A friend") + " missed a safety check-in"))}`;
+    if (n.kind === "safety_started") return `${who} picked you as their Safety Buddy${n.eventLabel ? " for " + esc(n.eventLabel) : " tonight"}`;
+    if (n.kind === "safety_missed") return `${esc(n.text || ( (n.user ? n.user.name : "A friend") + " missed a Safety Buddy check-in"))}`;
     if (n.kind === "safety_help") return `${esc(n.text || ( (n.user ? n.user.name : "A friend") + " says they need help"))}`;
     if (n.kind === "safety_ok") return `${who} checked in: I'm good`;
-    if (n.kind === "safety_ended") return `${esc(n.text || ( (n.user ? n.user.name : "A friend") + " ended their safety check"))}`;
+    if (n.kind === "safety_ended") return `${esc(n.text || ( (n.user ? n.user.name : "A friend") + " ended Safety Buddy"))}`;
     return who;
   }
   function notifAct(n) {
@@ -5529,7 +5569,7 @@
       <div class="label">Safety &amp; privacy</div><div class="set-group">
         ${row("open-misconduct", "Report misconduct", "Report violence, a scam, or anyone who broke the rules")}
         ${row("open-safety-tips", "Safety tips", "Online dating safety, hotlines, and how we handle reports")}
-        ${row("open-safety", state.safetyCheck ? "Safety check is on" : "Safety check", state.safetyCheck ? "Tap I'm good, or end the check anytime" : "Pick buddies to check on you at a show")}
+        ${row("open-safety", state.safetyCheck ? "Safety Buddy is on" : "Safety Buddy", state.safetyCheck ? "Tap I'm good, or tell them you made it home" : "Pick someone to look out for you at a show")}
         ${row("open-get-verified", p.verified ? "You're verified" : "Get verified", p.verified ? "Selfie-verified badge is on your profile" : (p.verificationStatus === "pending" ? "Selfie submitted — we're reviewing it" : (p.verificationStatus === "stale" ? "Your main photo changed — verify again" : "Take a live selfie so people know you're real")))}
         ${p.isAdmin ? row("open-admin-reports", "Reports queue", "Review reports: dismiss, warn, or ban") : ""}
         ${p.isAdmin ? row("open-admin-verify", "Review verifications", "Approve or reject selfie checks") : ""}
@@ -6476,7 +6516,7 @@
         <div class="label">Who's going (${e.goingCount != null ? e.goingCount : (e.going || []).length})</div>
         ${(e.going || []).length ? e.going.map((p) => goerRow(p)).join("") : `<p class="tiny">No one has marked this show yet. Be the first.</p>`}
         ${(e.openToMeet || []).length ? `<div class="label" style="margin-top:16px">Open to meet (${e.openCount != null ? e.openCount : e.openToMeet.length})</div>` + e.openToMeet.map((p) => goerRow(p)).join("") : ""}
-        <button type="button" class="btn ghost" style="margin-top:8px" data-act="open-safety" data-id="${esc(e.id)}">${state.safetyCheck ? "Open safety check" : "Start a safety check"}</button>
+        <button type="button" class="btn ghost" style="margin-top:8px" data-act="open-safety" data-id="${esc(e.id)}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
         <button type="button" class="btn primary" style="margin-top:8px" data-act="open-live" data-id="${e.id}">Open at-the-show live mode</button></div></div>`;    }
     if (o.type === "live") {
       const options = state.events.filter((e) => e.imGoing).length ? state.events.filter((e) => e.imGoing) : state.events;
@@ -6492,7 +6532,7 @@
             `<button class="chip${state.live.meetupSpot === s ? " on" : ""}" data-act="spot" data-id="${esc(s)}">${esc(s)}</button>`).join("")}</div>
           ${state.live.meetupSpot ? `<div class="notice" style="margin-top:12px">You're meeting at <strong>${esc(state.live.meetupSpot)}</strong>.</div>` : ""}
           <div class="notice warn" style="margin-top:12px">Stay safe: text a friend where you'll be, agree on a meet-up spot, and keep your phone charged.</div>
-          <button type="button" class="btn ${state.safetyCheck ? "ghost" : "primary"}" style="margin-top:12px" data-act="open-safety" data-id="${esc(eid || "")}">${state.safetyCheck ? "Open safety check" : "Start a safety check"}</button>
+          <button type="button" class="btn ${state.safetyCheck ? "ghost" : "primary"}" style="margin-top:12px" data-act="open-safety" data-id="${esc(eid || "")}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
           <div class="label" style="margin-top:16px">Nearby at this event</div>
           ${state.nearby.map((p) => `<button class="nearby card row" style="margin-bottom:8px" data-act="want-like" data-id="${p.id}" data-type="photo" data-target="0">
             ${personAvatar(p, "av sm")}
@@ -6599,88 +6639,117 @@
     if (o.type === "safetySetup") {
       const going = (state.events || []).filter((e) => e.imGoing);
       const eventId = state.drafts.safetyEvent || o.eventId || "";
+      const ev = eventId ? (state.events || []).find((e) => String(e.id) === String(eventId)) : null;
       const kind = state.drafts.safetyKind || "interval";
       const interval = String(state.drafts.safetyInterval || "120");
-      const picked = new Set((state.drafts.safetyBuddies || []).map(String));
+      const pickedId = String((state.drafts.safetyBuddies || [])[0] || "");
+      const linkOnly = Boolean(state.drafts.safetyLinkOnly);
       const people = state.safetyBuddies || [];
-      const intervalLabs = [["30","Every 30 minutes"],["60","Every 1 hour"],["120","Every 2 hours"],["180","Every 3 hours"]];
-      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety check</span></div></div>
+      const intervalLabs = [["30","30 min"],["60","1 hour"],["120","2 hours"],["180","3 hours"]];
+      const canStart = linkOnly || Boolean(pickedId);
+      const evWhen = ev ? [ev.dateLabel || ev.date_label || ev.when || "", ev.venue || ""].filter(Boolean).join(" · ") : "";
+      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety Buddy</span></div></div>
         <div class="scroll pad">
-          <p class="sub">Pick buddies to look out for you. We'll remind you to tap I'm good. If you miss a check-in, they get an alert with your last location and the show.</p>
+          <p class="sub" style="margin-top:0">Pick one person to look out for you tonight. If you miss a check-in, they get an alert with your last location.</p>
           ${safetyDisclaimer()}
           <div class="label" style="margin-top:16px">Show</div>
           <div class="chips">${`<button type="button" class="chip${!eventId ? " on" : ""}" data-act="safety-event" data-id="">No specific show</button>` + going.map((e) => `<button type="button" class="chip${eventId === e.id ? " on" : ""}" data-act="safety-event" data-id="${esc(e.id)}">${esc(e.name)}</button>`).join("")}</div>
-          <div class="label" style="margin-top:16px">Buddies</div>
-          ${people.length ? people.map((u) => `<button type="button" class="safety-buddy${picked.has(String(u.id)) ? " on" : ""}" data-act="safety-toggle-buddy" data-id="${u.id}">
+          ${ev ? `<p class="tiny" style="margin-top:6px">${esc(evWhen)}${ev.address ? " · " + esc(ev.address) : ""}</p>` : ""}
+          <div class="label" style="margin-top:16px">Your buddy</div>
+          ${people.map((u) => `<button type="button" class="safety-buddy${!linkOnly && pickedId === String(u.id) ? " on" : ""}" data-act="safety-toggle-buddy" data-id="${u.id}" aria-pressed="${!linkOnly && pickedId === String(u.id) ? "true" : "false"}">
             ${personAvatar(u, "av sm")}<div class="grow"><div style="font-weight:600">${esc(u.name)}</div><div class="src">${esc(safetySourceLabel(u.source))}</div></div>
-            <span class="safety-check">${picked.has(String(u.id)) ? "✓" : ""}</span>
-          </button>`).join("") : `<p class="tiny">Match, follow, or join a crew with someone first so they can look out for you.</p>`}
-          <div class="label" style="margin-top:16px">When should we check on you?</div>
+            <span class="safety-check">${!linkOnly && pickedId === String(u.id) ? "✓" : ""}</span>
+          </button>`).join("") || `<p class="tiny">Match, follow, or join a crew with someone and they'll show up here.</p>`}
+          <button type="button" class="safety-buddy safety-outside${linkOnly ? " on" : ""}" data-act="safety-link-only" aria-pressed="${linkOnly ? "true" : "false"}">
+            <span class="safety-ico" aria-hidden="true">↗</span>
+            <div class="grow"><div style="font-weight:600">Someone who isn't on Raveheart</div><div class="src">You'll share a one-night link by text. They don't need the app.</div></div>
+            <span class="safety-check">${linkOnly ? "✓" : ""}</span>
+          </button>
+          <div class="label" style="margin-top:16px">Check in every</div>
           <div class="seg" style="margin-top:8px">
             <button type="button" class="${kind === "interval" ? "on" : ""}" data-act="safety-kind" data-id="interval">On a schedule</button>
             <button type="button" class="${kind === "at" ? "on" : ""}" data-act="safety-kind" data-id="at">At a time</button>
           </div>
           ${kind === "interval" ? `<div class="chips" style="margin-top:10px">${intervalLabs.map(([id, lab]) => `<button type="button" class="chip${interval === id ? " on" : ""}" data-act="safety-interval" data-id="${id}">${esc(lab)}</button>`).join("")}</div>`
-            : `<input type="time" data-field="safetyTime" aria-label="Check on me at" value="${esc(state.drafts.safetyTime || "")}" style="margin-top:10px" />
-               <p class="tiny" style="margin-top:6px">We'll remind you at that time, then give you about 15 minutes to check in.</p>`}
+            : `<input type="time" data-field="safetyTime" aria-label="Check on me at" value="${esc(state.drafts.safetyTime || "")}" style="margin-top:10px" />`}
+          <p class="tiny" style="margin-top:6px">We send a “You good?” reminder, then you have about 15 minutes to tap I'm good.</p>
           <div class="label" style="margin-top:16px">Location note</div>
           <input data-field="safetyNote" maxlength="140" aria-label="Location note" placeholder="e.g. rail, left side" value="${esc(state.drafts.safetyNote || "")}" />
-          <div class="set-row static" style="margin-top:12px"><div class="grow"><div>Share GPS with buddies if I miss a check-in</div><div class="tiny">Optional. They only see it on a missed check-in or I need help.</div></div>
-            <button type="button" class="toggle${state.drafts.safetyShareGps ? " on" : ""}" data-act="safety-toggle-gps" aria-pressed="${state.drafts.safetyShareGps ? "true" : "false"}" aria-label="Share GPS"><i></i></button></div>
+          <div class="set-row static" style="margin-top:12px"><div class="grow"><div>Share my last location if I miss a check-in</div><div class="tiny">Only on a missed check-in or I need help. Not live tracking. Turns off at 8:00 AM and is deleted.</div></div>
+            <button type="button" class="toggle${state.drafts.safetyShareGps ? " on" : ""}" data-act="safety-toggle-gps" aria-pressed="${state.drafts.safetyShareGps ? "true" : "false"}" aria-label="Share last location"><i></i></button></div>
           ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
-          <button type="button" class="btn primary" style="margin-top:16px" data-act="safety-start" ${people.length && picked.size ? "" : "disabled"}>Start safety check</button>
+          <button type="button" class="btn primary" style="margin-top:16px" data-act="safety-start" ${canStart ? "" : "disabled"}>Start Safety Buddy</button>
         </div></div>`;
     }
     if (o.type === "safetyActive") {
       const c = state.safetyCheck;
-      if (!c) return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety check</span></div></div>
-        <div class="scroll pad"><p class="sub">No safety check is on.</p><button type="button" class="btn primary" style="margin-top:16px" data-act="open-safety-new">Start a safety check</button></div></div>`;
+      if (!c) return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety Buddy</span></div></div>
+        <div class="scroll pad"><p class="sub">Safety Buddy is off.</p><button type="button" class="btn primary" style="margin-top:16px" data-act="open-safety-new">Start Safety Buddy</button></div></div>`;
       const overdue = c.phase === "missed" || c.phase === "grace";
-      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety check</span></div></div>
+      const buddy = safetyBuddyFirst(c);
+      const links = c.shareLinks || { count: 0 };
+      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety Buddy</span></div></div>
         <div class="scroll pad">
-          ${overdue ? `<div class="notice warn" style="margin-bottom:12px">${c.phase === "missed" ? "You missed a check-in. Tap I'm good so your buddies know you're okay." : "Time to check in. Tap I'm good."}</div>` : ""}
+          ${overdue ? `<div class="notice warn" style="margin-bottom:12px">${c.phase === "missed" ? "You missed a check-in. Tap I'm good so your buddy knows you're okay." : "You good? Tap I'm good."}</div>` : ""}
           <div class="safety-phase">${overdue ? "Check in" : "On"}</div>
-          <h2 class="h2" style="font-size:22px;margin-top:4px">${esc(safetyPhaseLabel(c))}</h2>
+          <div class="tiny" style="margin-top:6px">${overdue ? "Check-in due" : "Next check-in"}</div>
+          <div class="safety-when">${esc(formatSafetyClock(c.dueAt, c.timezone))}</div>
           ${c.eventLabel ? `<p class="muted" style="margin-top:4px">${esc(c.eventLabel)}</p>` : ""}
-          <p class="tiny" style="margin-top:6px">Ends ${esc(formatSafetyWhen(c.endsAt, c.timezone))} (next morning).</p>
+          <p class="tiny" style="margin-top:4px">Ends ${esc(formatSafetyWhen(c.endsAt, c.timezone))}, then your location is deleted. ${c.shareGps ? esc(buddy || "Your buddy") + " only sees your last location if you miss a check-in or tap I need help." : "Location sharing is off."}</p>
           <button type="button" class="btn primary" style="margin-top:16px" data-act="safety-checkin" data-id="${c.id}">I'm good</button>
           <button type="button" class="btn danger safety-help" data-act="safety-help-confirm" data-id="${c.id}">I need help</button>
-          <div class="label" style="margin-top:18px">Location note</div>
+          <button type="button" class="btn ghost" style="margin-top:8px" data-act="safety-home" data-id="${c.id}">Made it home</button>
+          <div class="label" style="margin-top:18px">Your buddy</div>
+          ${(c.buddies || []).map((u) => `<div class="row" style="margin-bottom:8px">${personAvatar(u, "av sm")}<div class="grow"><div style="font-weight:600">${esc(u.name)}</div><div class="tiny">${esc(safetySourceLabel(u.source))} · gets alerts tonight</div></div></div>`).join("") || `<p class="tiny">No one on Raveheart yet. Share a link below.</p>`}
+          <button type="button" class="btn sm ghost" style="margin-top:6px;width:100%" data-act="safety-share-link" data-id="${c.id}">${links.count ? "Share another link" : "Share a link with someone not on Raveheart"}</button>
+          ${links.count ? `<p class="tiny" style="margin-top:6px">${links.count} link${links.count === 1 ? "" : "s"} shared · ${links.lastViewedAt ? "last opened " + esc(timeAgo(links.lastViewedAt)) + " ago" : "not opened yet"}. They don't get texts or alerts from us, so tell them to check the page. <button type="button" class="linkish" data-act="safety-links-revoke" data-id="${c.id}">Stop sharing</button></p>` : `<p class="tiny" style="margin-top:6px">Sends a one-night link from your own Messages. It stops working when your night ends.</p>`}
+          ${safetyVenueCard(c.venue)}
+          <div class="label" style="margin-top:14px">Location note</div>
           <div class="row" style="gap:8px"><input data-field="safetyNote" maxlength="140" aria-label="Location note" placeholder="e.g. rail, left side" value="${esc(state.drafts.safetyNote != null && state.drafts.safetyNote !== "" ? state.drafts.safetyNote : (c.locationNote || ""))}" />
           <button type="button" class="btn sm ghost" data-act="safety-save-note" data-id="${c.id}">Save</button></div>
-          ${c.shareGps && c.lat != null ? `<p class="tiny" style="margin-top:8px">GPS shared${c.mapsUrl ? ` · <a href="${esc(c.mapsUrl)}" target="_blank" rel="noopener">Open map</a>` : ""}.</p>` : ""}
-          <div class="label" style="margin-top:18px">Buddies who get alerts</div>
-          ${(c.buddies || []).map((u) => `<div class="row" style="margin-bottom:8px">${personAvatar(u, "av sm")}<div class="grow"><div style="font-weight:600">${esc(u.name)}</div><div class="tiny">${esc(safetySourceLabel(u.source))}</div></div></div>`).join("") || `<p class="tiny">No buddies on this check.</p>`}
+          ${c.shareGps && c.lat != null ? `<p class="tiny" style="margin-top:8px">Last location saved${c.mapsUrl ? ` · <a href="${esc(c.mapsUrl)}" target="_blank" rel="noopener">Open map</a>` : ""}.</p>` : ""}
           ${safetyDisclaimer()}
           ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
-          <button type="button" class="btn ghost" style="margin-top:18px" data-act="safety-end" data-id="${c.id}">End safety check</button>
+          <button type="button" class="btn ghost" style="margin-top:18px" data-act="safety-end" data-id="${c.id}">Cancel Safety Buddy</button>
         </div></div>`;
     }
     if (o.type === "safetyHelpConfirm") {
       const c = state.safetyCheck || {};
+      const buddy = safetyBuddyFirst(c);
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1" role="alertdialog" aria-label="I need help"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Alert your buddies?</h2>
-        <p class="sub">This sends them an alert right now${c.eventLabel ? " for " + esc(c.eventLabel) : ""}, with your last location note${c.shareGps ? " and GPS, if you shared it" : ""}.</p>
+        <h2 class="h2" style="font-size:22px">${buddy ? "Alert " + esc(buddy) + "?" : "Alert your buddy?"}</h2>
+        <p class="sub">If you're in danger, call 911 first. Sending this alerts ${buddy ? esc(buddy) : "your buddy"} right now${c.eventLabel ? " for " + esc(c.eventLabel) : ""}, with your location note${c.shareGps ? " and last GPS" : ""}.${(c.shareLinks && c.shareLinks.count) ? " People you shared a link with see it the next time they open the page." : ""}</p>
         ${safetyDisclaimer()}
-        <button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="safety-help" data-id="${c.id}">Send I need help</button>
+        <a class="btn call911" style="margin-top:16px;width:100%" href="tel:911">Call 911</a>
+        <button type="button" class="btn danger" style="margin-top:8px;width:100%" data-act="safety-help" data-id="${c.id}">Send I need help</button>
         <button type="button" class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button>
       </div></div>`;
+    }
+    if (o.type === "safetyLinkCopy") {
+      return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
+        <h2 class="h2" style="font-size:22px">Send this link</h2>
+        <p class="sub">${o.copied ? "It's copied. Paste it into a text." : "Press and hold to copy it, then paste it into a text."} It stops working when your night ends.</p>
+        <div class="share-url" style="margin-top:12px;user-select:all;-webkit-user-select:all">${esc(o.url || "")}</div>
+        <button class="btn primary" style="margin-top:14px;width:100%" data-act="safety-link-copy">Copy link</button>
+        <button class="btn ghost" style="margin-top:8px" data-act="close">Done</button></div></div>`;
     }
     if (o.type === "safetyIncoming") {
       const a = o.alert || state.safetyAlert || {};
       const who = (a.from && a.from.name) || "A friend";
-      const title = a.kind === "safety_help" ? who + " needs help" : (a.kind === "safety_missed" ? who + " missed a check-in" : who);
-      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety alert</span></div></div>
+      const urgent = a.kind === "safety_help" || a.kind === "safety_missed";
+      const title = a.kind === "safety_help" ? who + " needs help" : (a.kind === "safety_missed" ? who + " missed a check-in" : (a.kind === "safety_ended" && a.reason === "home" ? who + " made it home" : who));
+      return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Safety Buddy alert</span></div></div>
         <div class="scroll pad">
           ${a.from ? personAvatar(a.from, "av") : ""}
-          <h2 class="h2" style="font-size:22px;margin-top:10px">${esc(title)}</h2>
+          ${urgent ? `<div class="safety-phase" style="color:var(--danger);margin-top:10px">${a.kind === "safety_help" ? "I need help" : "Missed check-in"}</div>` : ""}
+          <h2 class="h2" style="font-size:22px;margin-top:${urgent ? "4" : "10"}px">${esc(title)}</h2>
           <p class="sub">${esc(a.text || a.body || "")}</p>
-          ${a.eventLabel ? `<p class="muted" style="margin-top:8px">${esc(a.eventLabel)}</p>` : ""}
-          ${a.locationNote ? `<div class="notice" style="margin-top:12px">Last location: ${esc(a.locationNote)}</div>` : ""}
+          ${a.locationNote || a.mapsUrl ? `<div class="notice safety-loc" style="margin-top:12px"><strong>Last location</strong><div class="tiny">${a.locationNote ? esc(a.locationNote) : "GPS location shared"}</div></div>` : ""}
+          ${safetyVenueCard(a.venue)}
           ${a.mapsUrl ? `<a class="btn primary" style="margin-top:14px" href="${esc(a.mapsUrl)}" target="_blank" rel="noopener">Open last GPS</a>` : ""}
-          ${a.from && a.from.id ? `<button type="button" class="btn ghost" style="margin-top:10px" data-act="open-profile" data-id="${a.from.id}">View profile</button>
-          <button type="button" class="btn ghost" style="margin-top:8px" data-act="chat" data-id="${a.from.id}">Message them</button>` : ""}
-          ${safetyDisclaimer()}
+          ${a.from && a.from.id ? `<button type="button" class="btn ghost" style="margin-top:8px" data-act="chat" data-id="${a.from.id}">Message ${esc(String(who).split(/\s+/)[0])}</button>` : ""}
+          ${urgent ? `<a class="btn call911" style="margin-top:8px;width:100%" href="tel:911">Call 911</a>` : ""}
+          <p class="safety-disclaimer">This alert is from Raveheart Safety Buddy. It is not an emergency service and does not contact police. If someone is in danger, <a href="tel:911">call 911</a>.</p>
         </div></div>`;
     }
     if (o.type === "share") {
@@ -9048,20 +9117,32 @@
         if (!Array.isArray(state.drafts.safetyBuddies)) state.drafts.safetyBuddies = [];
         state.overlay = { type: "safetySetup", eventId };
         render();
-        quiet(Promise.all([loadSafetyBuddies(eventId), loadEvents(), loadSafety()]).then(() => render()));
+        quiet(Promise.all([loadSafetyBuddies(eventId), loadEvents(), loadSafety()]).then(async () => {
+          // Default to a show they're going to so the buddy gets the venue, unless they chose "No specific show".
+          if (!state.drafts.safetyEvent && !state.drafts.safetyEventTouched && state.overlay && state.overlay.type === "safetySetup") {
+            const g = (state.events || []).find((e) => e.imGoing);
+            if (g) { state.drafts.safetyEvent = g.id; await loadSafetyBuddies(g.id); }
+          }
+        }).then(() => render()));
         return;
       }
       if (act === "safety-event") {
+        state.drafts.safetyEventTouched = true;
         state.drafts.safetyEvent = id || "";
         render();
         quiet(loadSafetyBuddies(id || "").then(() => render()));
         return;
       }
       if (act === "safety-toggle-buddy") {
-        const cur = new Set((state.drafts.safetyBuddies || []).map(String));
-        if (cur.has(String(id))) cur.delete(String(id));
-        else cur.add(String(id));
-        state.drafts.safetyBuddies = Array.from(cur);
+        // One buddy per night: picking someone replaces the last pick.
+        state.drafts.safetyBuddies = [String(id)];
+        state.drafts.safetyLinkOnly = false; state.drafts.safetyEventTouched = false; state.drafts.safetyEvent = "";
+        render();
+        return;
+      }
+      if (act === "safety-link-only") {
+        state.drafts.safetyLinkOnly = true;
+        state.drafts.safetyBuddies = [];
         render();
         return;
       }
@@ -9091,7 +9172,8 @@
         const kind = state.drafts.safetyKind === "at" ? "at" : "interval";
         const body = {
           scheduleKind: kind,
-          buddyIds: selectedSafetyBuddyIds(),
+          buddyIds: state.drafts.safetyLinkOnly ? [] : selectedSafetyBuddyIds().slice(0, 1),
+          linkOnly: Boolean(state.drafts.safetyLinkOnly),
           eventId: state.drafts.safetyEvent || "",
           locationNote: state.drafts.safetyNote || "",
           shareGps: Boolean(state.drafts.safetyShareGps),
@@ -9113,7 +9195,8 @@
         state.err = "";
         state.overlay = { type: "safetyActive" };
         render();
-        toast("Safety check is on. We'll remind you to tap I'm good.");
+        toast("Safety Buddy is on. We'll remind you to tap I'm good.");
+        if (state.drafts.safetyLinkOnly && data.check) await handle("safety-share-link", { getAttribute: (k) => (k === "data-id" ? String(data.check.id) : null) });
         return;
       }
       if (act === "safety-checkin") {
@@ -9156,17 +9239,54 @@
         const data = await api("/api/safety/" + check.id + "/help", { method: "POST", body });
         state.safetyCheck = data.check;
         state.overlay = { type: "safetyActive" };
-        toast("Your buddies were alerted. If this is an emergency, call 911.", "warn");
+        toast("Your buddy was alerted. If this is an emergency, call 911.", "warn");
         render();
         return;
       }
-      if (act === "safety-end") {
+      if (act === "safety-end" || act === "safety-home") {
         const check = state.safetyCheck;
         if (!check) return;
-        await api("/api/safety/" + check.id + "/end", { method: "POST", body: {} });
+        const home = act === "safety-home";
+        await api("/api/safety/" + check.id + "/end", { method: "POST", body: { reason: home ? "home" : "user" } });
         state.safetyCheck = null;
+        state.safetyGps = null;
+        state.drafts.safetyNote = "";
+        state.drafts.safetyLinkOnly = false; state.drafts.safetyEventTouched = false; state.drafts.safetyEvent = "";
+        state.drafts.safetyBuddies = [];
         state.overlay = null;
-        toast("Safety check ended.");
+        toast(home ? "Glad you're home. Safety Buddy is off and your location is deleted." : "Safety Buddy is off and your location is deleted.");
+        render();
+        return;
+      }
+      if (act === "safety-share-link") {
+        const check = state.safetyCheck;
+        if (!check) return;
+        const data = await api("/api/safety/" + check.id + "/links", { method: "POST", body: {} });
+        if (data.check) state.safetyCheck = data.check;
+        const url = data.url;
+        const show = check.eventLabel ? " at " + check.eventLabel : " tonight";
+        const text = "I'm using Raveheart Safety Buddy" + show + ". If you don't hear from me, open this link to see if I checked in. It stops working when my night ends. If it's an emergency, call 911.";
+        try {
+          if (navigator.share) { await navigator.share({ title: "My Safety Buddy link", text, url }); render(); return; }
+        } catch (e) { if (e && e.name === "AbortError") { render(); return; } }
+        let copied = false;
+        try { await navigator.clipboard.writeText(text + " " + url); copied = true; } catch (_) {}
+        state.overlay = { type: "safetyLinkCopy", url, text, copied, returnTo: { type: "safetyActive" } };
+        render();
+        return;
+      }
+      if (act === "safety-link-copy") {
+        const o = state.overlay || {};
+        try { await navigator.clipboard.writeText((o.text ? o.text + " " : "") + (o.url || "")); toast("Link copied"); }
+        catch (_) { toast("Press and hold the link to copy it", "warn"); }
+        return;
+      }
+      if (act === "safety-links-revoke") {
+        const check = state.safetyCheck;
+        if (!check) return;
+        const data = await api("/api/safety/" + check.id + "/links/revoke", { method: "POST", body: {} });
+        if (data.check) state.safetyCheck = data.check;
+        toast("Links stopped. They can't see anything now.");
         render();
         return;
       }

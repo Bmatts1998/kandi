@@ -1,7 +1,19 @@
 "use strict";
 
-// Safety buddy check-in. Not an emergency service.
+// Safety Buddy (formerly "Safety check"). Not an emergency service.
 // Tables use the safety_ prefix so they won't collide with Find My Crew (crew_) work.
+//
+// Privacy rules (see also public/privacy.html):
+//  - Location is opt-in, a single last point (no live track), and is only shown to buddies on a
+//    missed check-in or "I need help".
+//  - When a night ends the check's location and note are wiped. Buddy alert copies keep their location
+//    for 24 hours after a morning auto-end (so a buddy can still act on a missed check-in), and are
+//    wiped immediately if the member ends the night themselves ("Made it home" or cancel).
+//  - Share links for people who aren't on Raveheart are one-night, unguessable, and stop working when
+//    the night ends.
+
+const crypto = require("crypto");
+const path = require("path");
 
 const GRACE_MINUTES_DEFAULT = 15;
 const MORNING_HOUR = 8;
@@ -9,7 +21,11 @@ const DEFAULT_TZ = "America/Denver";
 const MAX_BUDDIES = 20;
 const MAX_NOTE = 140;
 const INTERVALS = [30, 60, 120, 180];
-const DISCLAIMER = "Safety check is not an emergency service. If you or someone else is in danger, call 911.";
+const DISCLAIMER = "Safety Buddy is not an emergency service. If you or someone else is in danger, call 911.";
+const LINK_MAX = 5;
+const ALERT_LOCATION_RETENTION_MS = 24 * 60 * 60 * 1000;
+const REMINDER_LAST_CALL_MS = 5 * 60 * 1000;
+const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
 
 function nowIso(ms) {
   return new Date(ms != null ? ms : Date.now()).toISOString();
@@ -110,17 +126,6 @@ function mapsUrl(lat, lng) {
   return "https://maps.google.com/?q=" + encodeURIComponent(lat + "," + lng);
 }
 
-function sendPushIfAvailable(userId, payload) {
-  try {
-    const push = require("./push");
-    if (push && typeof push.sendToUser === "function") {
-      Promise.resolve(push.sendToUser(userId, payload)).catch((err) => {
-        console.error("safety push:", err.message || err);
-      });
-    }
-  } catch (_) { /* push module is optional */ }
-}
-
 async function tableExists(db, name) {
   try {
     if (isPg(db)) {
@@ -206,6 +211,22 @@ async function ensureTables(db) {
     event_label TEXT DEFAULT '',
     created_at TEXT ${nowDef}
   )`);
+  // Safety Buddy upgrade (additive): reminder tracking, wipe stamp, and one-night share links.
+  for (const [col, type] of [["reminder_for", "TEXT"], ["reminder_stage", "INTEGER DEFAULT 0"], ["wiped_at", "TEXT"]]) {
+    try {
+      await db.exec(pg
+        ? `ALTER TABLE safety_checks ADD COLUMN IF NOT EXISTS ${col} ${type}`
+        : `ALTER TABLE safety_checks ADD COLUMN ${col} ${type}`);
+    } catch (_) { /* column already there (sqlite has no IF NOT EXISTS) */ }
+  }
+  await db.exec(`CREATE TABLE IF NOT EXISTS safety_links (
+    token_hash TEXT PRIMARY KEY,
+    check_id INTEGER NOT NULL${checkRef},
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    revoked_at TEXT
+  )`);
+  try { await db.exec("CREATE INDEX IF NOT EXISTS safety_links_check ON safety_links(check_id)"); } catch (_) {}
   try { await db.exec("CREATE INDEX IF NOT EXISTS safety_checks_user ON safety_checks(user_id, status)"); } catch (_) {}
   try { await db.exec("CREATE INDEX IF NOT EXISTS safety_checks_due ON safety_checks(status, due_at)"); } catch (_) {}
   try { await db.exec("CREATE INDEX IF NOT EXISTS safety_buddies_user ON safety_buddies(user_id)"); } catch (_) {}
@@ -377,11 +398,78 @@ async function eventLabelFor(db, eventId) {
   return bits[0] ? String(ev.name) + (ev.date_label ? " · " + ev.date_label : "") : String(eventId);
 }
 
+// Text shown in alerts and pushes. Coordinates are never put in text (they live in lat/lng and are
+// wiped on schedule); the alert screen links to the map instead.
 function locationSnippet(loc) {
   const bits = [];
   if (loc && loc.note) bits.push(loc.note);
-  if (loc && loc.lat != null && loc.lng != null) bits.push("GPS " + loc.lat + ", " + loc.lng);
+  if (loc && loc.lat != null && loc.lng != null) bits.push("GPS shared");
   return bits.join(" · ");
+}
+
+function firstNameOf(name) {
+  return String(name || "").trim().split(/\s+/)[0].slice(0, 30);
+}
+
+function venueMapsUrl(name, address) {
+  const q = [name, address].filter(Boolean).join(", ");
+  return q ? "https://maps.apple.com/?q=" + encodeURIComponent(q) : null;
+}
+
+// Venue card data for a show, from the events table (name, street address, city). null when unknown.
+async function venueFor(db, eventId) {
+  if (!eventId) return null;
+  try {
+    const ev = await db.prepare(`SELECT venue, address, city FROM events WHERE id=? OR event_key=?`).get(eventId, eventId);
+    if (!ev || !(ev.venue || ev.address)) return null;
+    return {
+      name: ev.venue || "",
+      address: ev.address || "",
+      city: ev.city || "",
+      mapsUrl: venueMapsUrl(ev.venue, ev.address || ev.city),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function hashToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
+}
+
+// Wipe a night's location. Called whenever a check ends. Share links stop working right away.
+async function wipeCheck(db, checkId, nowMs) {
+  const iso = nowIso(nowMs);
+  await db.prepare(`UPDATE safety_checks SET lat=NULL, lng=NULL, location_note='', share_gps=0, wiped_at=? WHERE id=?`).run(iso, checkId);
+  await db.prepare(`UPDATE safety_links SET revoked_at=? WHERE check_id=? AND revoked_at IS NULL`).run(iso, checkId);
+}
+
+const LOCATION_TEXT_RE = /\s*Last location:[\s\S]*$/;
+function scrubBody(body) {
+  return String(body || "").replace(LOCATION_TEXT_RE, " Location removed.");
+}
+
+// Remove location from buddy alert copies. checkId given: just that night (member ended it themselves).
+// Otherwise: everything older than 24 hours.
+async function scrubAlertLocations(db, { checkId, olderThanMs } = {}) {
+  let scrubbed = 0;
+  const cutoff = olderThanMs != null ? nowIso(olderThanMs) : null;
+  const where = checkId != null ? "check_id=?" : "created_at < ?";
+  const arg = checkId != null ? Number(checkId) : cutoff;
+  const dirty = `(lat IS NOT NULL OR lng IS NOT NULL OR COALESCE(location_note,'')!='' OR body LIKE '%Last location:%')`;
+  const alerts = await db.prepare(`SELECT id, body FROM safety_alerts WHERE ${where} AND ${dirty} LIMIT 500`).all(arg);
+  for (const r of alerts || []) {
+    await db.prepare(`UPDATE safety_alerts SET lat=NULL, lng=NULL, location_note='', body=? WHERE id=?`).run(scrubBody(r.body), r.id);
+    scrubbed++;
+  }
+  const notifWhere = checkId != null ? "check_id=?" : "created_at < ?";
+  const notifDirty = `(lat IS NOT NULL OR lng IS NOT NULL OR COALESCE(location_note,'')!='' OR text LIKE '%Last location:%')`;
+  const notifs = await db.prepare(`SELECT id, text FROM safety_notifications WHERE ${notifWhere} AND ${notifDirty} LIMIT 500`).all(arg);
+  for (const r of notifs || []) {
+    await db.prepare(`UPDATE safety_notifications SET lat=NULL, lng=NULL, location_note='', text=? WHERE id=?`).run(scrubBody(r.text), r.id);
+    scrubbed++;
+  }
+  return scrubbed;
 }
 
 function shapeCheck(row, buddies, extra) {
@@ -464,7 +552,8 @@ async function listSafetyNotifications(db, userId, limit) {
   }
 }
 
-async function notifyBuddies(db, { check, kind, windowKey, body, loc, broadcastToUser, publicUser, blocked, fromUser }) {
+async function notifyBuddies(db, { check, kind, windowKey, body, loc, broadcastToUser, publicUser, blocked, fromUser, extra }) {
+  const venue = await venueFor(db, check.event_id || check.event_key || "");
   const buddies = await db.prepare(`SELECT user_id, source FROM safety_buddies WHERE check_id=?`).all(check.id);
   const created = [];
   for (const b of buddies) {
@@ -510,10 +599,12 @@ async function notifyBuddies(db, { check, kind, windowKey, body, loc, broadcastT
       lat: loc && loc.lat != null ? loc.lat : null,
       lng: loc && loc.lng != null ? loc.lng : null,
       mapsUrl: loc && loc.lat != null ? mapsUrl(loc.lat, loc.lng) : null,
+      venue,
       from: fromUser || null,
+      ...(extra || {}),
     };
+    // broadcastToUser sends the websocket event and, when the app isn't on screen, the push.
     if (typeof broadcastToUser === "function") broadcastToUser(toId, payload);
-    sendPushIfAvailable(toId, payload);
     created.push({ toId, alertId });
   }
   return created;
@@ -535,7 +626,7 @@ async function locationForCheck(db, check) {
 function missedBody(ownerName, check, loc) {
   const show = check.event_label ? " at " + check.event_label : "";
   const where = locationSnippet(loc);
-  return (ownerName || "A friend") + " missed a safety check-in" + show + "." + (where ? " Last location: " + where + "." : "");
+  return (ownerName || "A friend") + " missed a Safety Buddy check-in" + show + "." + (where ? " Last location: " + where + "." : "");
 }
 
 function helpBody(ownerName, check, loc) {
@@ -552,7 +643,12 @@ async function processDueChecks(db, nowMs, hooks) {
   const broadcastToUser = hooksSafe.broadcastToUser;
   const publicUser = hooksSafe.publicUser;
   const rows = await db.prepare(`SELECT * FROM safety_checks WHERE status='active'`).all();
-  const summary = { ended: 0, missed: 0, reminders: 0 };
+  const summary = { ended: 0, missed: 0, reminders: 0, scrubbed: 0 };
+  try {
+    summary.scrubbed = await scrubAlertLocations(db, { olderThanMs: now - ALERT_LOCATION_RETENTION_MS });
+    // Ended nights always lose their location (also covers nights that ended before this rule existed).
+    await db.prepare(`UPDATE safety_checks SET lat=NULL, lng=NULL, location_note='', share_gps=0, wiped_at=? WHERE status!='active' AND wiped_at IS NULL`).run(iso);
+  } catch (err) { console.error("safety scrub:", err.message || err); }
   for (const check of rows || []) {
     const endsAt = toMs(check.ends_at);
     if (endsAt && now >= endsAt) {
@@ -562,6 +658,38 @@ async function processDueChecks(db, nowMs, hooks) {
     }
     const dueAt = toMs(check.due_at);
     const graceMs = Number(check.grace_minutes || GRACE_MINUTES_DEFAULT) * 60 * 1000;
+    // "You good?" reminders to the member: one when the check-in is due, one last call 5 minutes before
+    // their buddy would be alerted. Each is sent once per due time (guarded by an atomic UPDATE).
+    if (dueAt && now >= dueAt && now < dueAt + graceMs) {
+      const stage = String(check.reminder_for || "") === String(check.due_at) ? Number(check.reminder_stage || 0) : 0;
+      let want = 0;
+      if (stage < 1) want = 1;
+      else if (stage < 2 && graceMs >= 2 * REMINDER_LAST_CALL_MS && now >= dueAt + graceMs - REMINDER_LAST_CALL_MS) want = 2;
+      if (want) {
+        const upd = await db.prepare(`
+          UPDATE safety_checks SET reminder_for=?, reminder_stage=?
+          WHERE id=? AND status='active' AND (COALESCE(reminder_for,'')!=? OR COALESCE(reminder_stage,0)<?)
+        `).run(String(check.due_at), want, check.id, String(check.due_at), want);
+        if (Number(upd.changes || 0) > 0) {
+          summary.reminders++;
+          const minutesLeft = Math.max(1, Math.round((dueAt + graceMs - now) / 60000));
+          if (typeof broadcastToUser === "function") {
+            broadcastToUser(Number(check.user_id), {
+              type: "safety",
+              kind: "safety_due",
+              stage: want,
+              checkId: Number(check.id),
+              eventLabel: check.event_label || "",
+              dueAt: check.due_at,
+              minutesLeft,
+              text: want === 2
+                ? "Last call: tap I'm good in the next " + minutesLeft + " minutes or your buddy gets an alert."
+                : "You good? Tap I'm good so your buddy knows.",
+            });
+          }
+        }
+      }
+    }
     if (dueAt && now >= dueAt + graceMs) {
       const windowKey = "missed:" + String(check.due_at);
       if (String(check.missed_window || "") === windowKey) {
@@ -618,20 +746,26 @@ async function endCheck(db, checkOrId, reason, opts) {
   const name = (owner && owner.name) || "A friend";
   const show = check.event_label ? " at " + check.event_label : "";
   let body;
-  if (reason === "morning") body = name + "'s safety check ended this morning" + (show ? " (" + check.event_label + ")" : "") + ".";
-  else body = name + " ended their safety check" + show + ".";
-  const loc = await locationForCheck(db, check);
+  if (reason === "morning") body = name + "'s Safety Buddy night ended this morning" + (show ? " (" + check.event_label + ")" : "") + ".";
+  else if (reason === "home") body = name + " made it home" + show + ".";
+  else body = name + " ended Safety Buddy" + show + ".";
   const fromUser = optsSafe.publicUser && owner ? optsSafe.publicUser(owner) : null;
   await notifyBuddies(db, {
     check,
     kind: "safety_ended",
-    windowKey: "end:" + reason,
+    windowKey: "end:" + (reason || "user"),
     body,
-    loc: reason === "help" ? loc : { note: "", lat: null, lng: null },
+    loc: { note: "", lat: null, lng: null },
     broadcastToUser: optsSafe.broadcastToUser,
     publicUser: optsSafe.publicUser,
     fromUser,
+    extra: { reason: reason || "user" },
   });
+  // Night is over: wipe the member's location and kill share links. If the member ended it themselves
+  // ("Made it home" or cancel) they are fine, so buddy alert copies lose their location right away too.
+  // After a morning auto-end the alert copies keep location for 24 hours, then the sweeper wipes them.
+  await wipeCheck(db, check.id, now);
+  if (reason === "home" || reason === "user") await scrubAlertLocations(db, { checkId: check.id });
   return true;
 }
 
@@ -671,6 +805,13 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     const buddies = await loadBuddies(db(), check.id, publicUser, blocked);
     const extra = checkStatusForClient(check);
     extra.mapsUrl = Number(check.share_gps) === 1 && check.lat != null ? mapsUrl(check.lat, check.lng) : null;
+    extra.venue = await venueFor(db(), check.event_id || check.event_key || "");
+    const links = await db().prepare(`SELECT last_seen_at FROM safety_links WHERE check_id=? AND revoked_at IS NULL`).all(check.id);
+    extra.shareLinks = {
+      count: (links || []).length,
+      max: LINK_MAX,
+      lastViewedAt: (links || []).map((l) => l.last_seen_at).filter(Boolean).sort().pop() || null,
+    };
     return shapeCheck(check, buddies, extra);
   }
 
@@ -684,6 +825,12 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
       LIMIT 40
     `).all(userId);
     const blocked = await blockedSet(userId);
+    const venues = new Map();
+    for (const r of rows || []) {
+      if (venues.has(r.check_id)) continue;
+      const c = await db().prepare(`SELECT event_id, event_key FROM safety_checks WHERE id=?`).get(r.check_id);
+      venues.set(r.check_id, c ? await venueFor(db(), c.event_id || c.event_key || "") : null);
+    }
     return (rows || []).filter((r) => !blocked.has(Number(r.from_user_id))).map((r) => {
       const from = publicUser({
         id: r.from_user_id,
@@ -701,6 +848,7 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
         lat: r.lat == null ? null : Number(r.lat),
         lng: r.lng == null ? null : Number(r.lng),
         mapsUrl: r.lat != null ? mapsUrl(r.lat, r.lng) : null,
+        venue: venues.get(r.check_id) || null,
         at: r.created_at,
         from: from && from.id ? { id: from.id, name: from.name, username: from.username, photos: (from.photos || []).slice(0, 1) } : { id: Number(r.from_user_id), name: r.from_name, username: r.from_username },
       };
@@ -730,7 +878,7 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     const body = req.body || {};
     const existing = await activeCheckFor(db(), req.user.id);
     if (existing) {
-      return res.status(409).json({ error: "You already have a safety check going. End it before starting a new one.", check: await shapedActive(req.user.id) });
+      return res.status(409).json({ error: "You already have a Safety Buddy night going. End it before starting a new one.", check: await shapedActive(req.user.id) });
     }
     const scheduleKind = String(body.scheduleKind || body.schedule_kind || "interval") === "at" ? "at" : "interval";
     let intervalMinutes = body.intervalMinutes != null ? Number(body.intervalMinutes) : (body.interval_minutes != null ? Number(body.interval_minutes) : 120);
@@ -772,7 +920,8 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
 
     let ids = Array.isArray(body.buddyIds) ? body.buddyIds : (Array.isArray(body.buddy_ids) ? body.buddy_ids : []);
     ids = Array.from(new Set(ids.map(Number).filter((n) => n && n !== Number(req.user.id))));
-    if (!ids.length) return res.status(400).json({ error: "Pick at least one buddy to check on you." });
+    const linkOnly = Boolean(body.linkOnly || body.link_only);
+    if (!ids.length && !linkOnly) return res.status(400).json({ error: "Pick a buddy to check on you." });
     if (ids.length > MAX_BUDDIES) return res.status(400).json({ error: "You can pick up to " + MAX_BUDDIES + " buddies." });
 
     const blocked = await blockedSet(req.user.id);
@@ -782,7 +931,7 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
       if (!eligible.has(id)) continue;
       accepted.push({ id, source: primarySource(eligible.get(id).sources) });
     }
-    if (!accepted.length) return res.status(400).json({ error: "Those people aren't available as safety buddies. Pick a friend, a match, or someone in your crew." });
+    if (!accepted.length && !linkOnly) return res.status(400).json({ error: "That person isn't available as a Safety Buddy. Pick a friend, a match, or someone in your crew." });
 
     const evKey = eventId;
     const info = await db().prepare(`
@@ -804,9 +953,9 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     const checkRow = await db().prepare(`SELECT * FROM safety_checks WHERE id=?`).get(checkId);
     const fromUser = publicUser(req.user);
     const startBody = (req.user.name || "A friend")
-      + " started a safety check"
-      + (eventLabel ? " for " + eventLabel : "")
-      + " and picked you as a buddy. You'll get an alert if they miss a check-in or tap I need help.";
+      + " picked you as their Safety Buddy"
+      + (eventLabel ? " for " + eventLabel : " tonight")
+      + ". You'll get an alert if they miss a check-in or tap I need help.";
     await notifyBuddies(db(), {
       check: checkRow,
       kind: "safety_started",
@@ -909,8 +1058,9 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     const check = await db().prepare(`SELECT * FROM safety_checks WHERE id=? AND user_id=?`).get(Number(req.params.id), req.user.id);
     if (!check) return res.status(404).json({ error: "Safety check not found." });
     if (check.status !== "active") return res.json({ ok: true, check: null });
-    await endCheck(db(), check, "user", { broadcastToUser, publicUser });
-    res.json({ ok: true, check: null });
+    const reason = String((req.body && req.body.reason) || "") === "home" ? "home" : "user";
+    await endCheck(db(), check, reason, { broadcastToUser, publicUser });
+    res.json({ ok: true, check: null, reason });
   });
 
   app.post("/api/safety/:id/location", auth, async (req, res) => {
@@ -927,6 +1077,114 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     await db().prepare(`UPDATE safety_checks SET location_note=?, lat=?, lng=?, share_gps=? WHERE id=?`)
       .run(note, coords.lat, coords.lng, shareGps ? 1 : 0, check.id);
     res.json({ ok: true, check: await shapedActive(req.user.id) });
+  });
+
+  // ---- Share links for a buddy who isn't on Raveheart (one night, no login, no SMS) ----
+  function publicBase(req) {
+    const env = String(process.env.KANDI_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+    if (env) return env;
+    return req.protocol + "://" + req.get("host");
+  }
+
+  app.post("/api/safety/:id/links", auth, async (req, res) => {
+    await ensure();
+    const check = await db().prepare(`SELECT * FROM safety_checks WHERE id=? AND user_id=?`).get(Number(req.params.id), req.user.id);
+    if (!check || check.status !== "active") return res.status(404).json({ error: "No active Safety Buddy night." });
+    const active = await db().prepare(`SELECT COUNT(*) AS n FROM safety_links WHERE check_id=? AND revoked_at IS NULL`).get(check.id);
+    if (Number(active && active.n) >= LINK_MAX) {
+      return res.status(400).json({ error: "You've already shared " + LINK_MAX + " links tonight. Stop sharing, then make a new one." });
+    }
+    const token = crypto.randomBytes(32).toString("base64url");
+    await db().prepare(`INSERT INTO safety_links (token_hash, check_id, created_at) VALUES (?,?,?)`)
+      .run(hashToken(token), check.id, nowIso());
+    res.json({
+      ok: true,
+      url: publicBase(req) + "/sb/" + token,
+      expiresAt: check.ends_at,
+      check: await shapedActive(req.user.id),
+    });
+  });
+
+  app.post("/api/safety/:id/links/revoke", auth, async (req, res) => {
+    await ensure();
+    const check = await db().prepare(`SELECT * FROM safety_checks WHERE id=? AND user_id=?`).get(Number(req.params.id), req.user.id);
+    if (!check) return res.status(404).json({ error: "Safety Buddy night not found." });
+    await db().prepare(`UPDATE safety_links SET revoked_at=? WHERE check_id=? AND revoked_at IS NULL`).run(nowIso(), check.id);
+    res.json({ ok: true, check: await shapedActive(req.user.id) });
+  });
+
+  // Public, token-gated, read-only. Tokens are 256-bit random and only stored hashed.
+  const hits = new Map(); // ip -> [windowStartMs, count]
+  function limited(req) {
+    const ip = String(req.ip || "x");
+    const now = Date.now();
+    const rec = hits.get(ip);
+    if (!rec || now - rec[0] > 60000) { hits.set(ip, [now, 1]); }
+    else { rec[1] += 1; if (rec[1] > 90) return true; }
+    if (hits.size > 5000) { for (const [k, v] of hits) if (now - v[0] > 60000) hits.delete(k); }
+    return false;
+  }
+  function privateHeaders(res) {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    res.setHeader("Referrer-Policy", "no-referrer");
+  }
+
+  app.get("/api/safety-link/:token", async (req, res) => {
+    privateHeaders(res);
+    if (limited(req)) return res.status(429).json({ error: "Too many requests. Wait a minute and try again." });
+    const token = String(req.params.token || "");
+    if (!TOKEN_RE.test(token)) return res.status(404).json({ state: "invalid", error: "This link isn't valid." });
+    await ensure();
+    const link = await db().prepare(`SELECT * FROM safety_links WHERE token_hash=?`).get(hashToken(token));
+    if (!link) return res.status(404).json({ state: "invalid", error: "This link isn't valid." });
+    const check = await db().prepare(`SELECT * FROM safety_checks WHERE id=?`).get(link.check_id);
+    const owner = check ? await db().prepare(`SELECT name FROM users WHERE id=?`).get(check.user_id) : null;
+    const name = firstNameOf(owner && owner.name) || "Your friend";
+    const now = Date.now();
+    if (!check || link.revoked_at || check.status !== "active" || (toMs(check.ends_at) && now >= toMs(check.ends_at))) {
+      // Nothing about where they are. Just whether they got home.
+      const home = check && check.ended_reason === "home";
+      return res.status(200).json({
+        state: "ended",
+        name,
+        message: home ? name + " made it home. This link no longer shows anything." : "This Safety Buddy night is over. This link no longer shows anything.",
+        disclaimer: DISCLAIMER,
+      });
+    }
+    await db().prepare(`UPDATE safety_links SET last_seen_at=? WHERE token_hash=?`).run(nowIso(now), link.token_hash);
+    const status = checkStatusForClient(check, now);
+    const helpAt = String(check.help_window || "").startsWith("help:") ? toMs(String(check.help_window).slice(5)) : 0;
+    const needsHelp = Boolean(helpAt) && (!check.last_checkin_at || toMs(check.last_checkin_at) < helpAt);
+    // After a miss the interval moves due_at forward, so remember the miss until they check in again.
+    const missedDue = String(check.missed_window || "").startsWith("missed:") ? toMs(String(check.missed_window).slice(7)) : 0;
+    const stillMissed = status.phase === "missed" || (Boolean(missedDue) && toMs(check.last_checkin_at) <= missedDue);
+    let state = "ok";
+    if (needsHelp) state = "help";
+    else if (stillMissed) state = "missed";
+    else if (status.phase === "grace") state = "due";
+    const showLoc = state === "help" || state === "missed";
+    const shareGps = Number(check.share_gps) === 1 && check.lat != null;
+    res.json({
+      state,
+      name,
+      eventLabel: check.event_label || "",
+      venue: await venueFor(db(), check.event_id || check.event_key || ""),
+      lastCheckinAt: check.last_checkin_at || null,
+      startedAt: check.created_at,
+      dueAt: check.due_at,
+      endsAt: check.ends_at,
+      timezone: check.timezone || DEFAULT_TZ,
+      locationNote: showLoc ? (check.location_note || "") : "",
+      mapsUrl: showLoc && shareGps ? mapsUrl(check.lat, check.lng) : null,
+      serverTime: nowIso(now),
+      disclaimer: DISCLAIMER,
+    });
+  });
+
+  app.get("/sb/:token", (req, res) => {
+    privateHeaders(res);
+    res.sendFile(path.join(__dirname, "..", "public", "safety-link.html"));
   });
 
   function runSweep() {
