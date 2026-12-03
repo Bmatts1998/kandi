@@ -27,6 +27,32 @@ no new columns or tables are created, and the existing Find My Crew screens run 
 The basic map and finding stay free. There is no separate Find My Crew add-on; any paid extras later come
 bundled with Raveheart+. Nothing paid is built in Phase 1.
 
+## Map tab (flag on only)
+
+A **Map** tab sits between Events and Chats (7 tabs) only when the server reports v2; with the flag off it is not in the
+tab bar and `GET /api/show-crew/map` returns 404.
+
+- Opens fitted to a US state: the viewer's own shared spot, else a venue of a show they're going to today, else their
+  home city's state, else Utah. A state chip re-fits the view.
+- Friends who are sharing with you appear as photo markers. Nearby friends merge into a group marker (stacked faces + count);
+  tapping a group zooms in.
+- At venue zoom (z 12+) each show's venue gets a pin and name, with that show's friends grouped under it ("2 here").
+  Friends who allow an exact spot get their own marker only from z 15.5.
+- Privacy: the server builds the list from each show's normal crew snapshot (same crew, block and audience rules), and
+  places "venue area only" friends on the venue preset itself (or the ~110 m rounded point if the venue has no preset).
+- Tapping a friend opens a card: name, relation, venue, "Last updated X min ago", note, and Open crew / Directions / Profile.
+- Refreshes on open, every 60 s while visible, and at most every 10 s on crew websocket updates.
+
+Map stack and cost:
+- **MapLibre GL JS 5.24.1** (BSD-3), vendored in `public/vendor/maplibre-gl/` (1 MB, ~280 KB gzipped), loaded only when the
+  Map tab opens. Works in WKWebView (WebGL).
+- **OpenFreeMap** public vector tiles (`tiles.openfreemap.org`, "dark" style, retinted in code): free, no key, no account,
+  no request limits, commercial use allowed, attribution shown (OpenFreeMap / OpenMapTiles / OpenStreetMap). No SLA; it runs
+  on donations. If it ever goes away, the same tiles can be self-hosted (they publish weekly planet files) or swapped for a
+  paid host by changing `STYLE_URL` in `public/crew-map.js`.
+- Utah venue coordinates come from `src/venue-presets.js`; state frames from OSM Nominatim bounding boxes, baked into
+  `public/crew-map.js` at build time (no runtime geocoding calls).
+
 ## Background (closed app) path
 
 `@capacitor-community/background-geolocation` 1.3.2 is added to `mobile/` and registered (Podfile, Gradle) by `npx cap sync`.

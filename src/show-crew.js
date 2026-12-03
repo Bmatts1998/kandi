@@ -364,6 +364,7 @@ async function getCrewSnapshot(db, viewerId, eventIdOrKey, opts) {
     location: r.status === "active" && seesOwner.get(Number(u.id)) ? shapeLocation(s, now) : null,
     lastSeenAt: s ? s.updated_at || null : null,
     relation: rels.get(Number(u.id)) || "",
+    ...(opts && opts.v2 ? { precision: precisionOf(s) } : {}),
   })).sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")));
   if (opts && opts.v2) {
     // Who can see my point, so the Sharing pill can say "Visible to N".
@@ -723,6 +724,48 @@ function installShowCrew(ctx) {
     }
     crews.sort((a, b) => String(a.event.startsAt).localeCompare(String(b.event.startsAt)));
     res.json(isV2() ? { crews, v2: true } : { crews });
+  });
+
+  // Map tab (v2 only): everyone the viewer may see across today's crews, for one map.
+  // Same crew, block and audience rules as each show's snapshot. A friend who shares
+  // "venue area only" is placed on the venue itself (or the ~110 m rounded point when
+  // the venue has no preset), never at a more exact spot.
+  app.get("/api/show-crew/map", auth, v2Only, async (req, res) => {
+    const now = Date.now();
+    const rows = await db().prepare(`SELECT DISTINCT e.* FROM event_going g JOIN events e ON (e.id = g.event_id OR (e.event_key IS NOT NULL AND e.event_key <> '' AND e.event_key = g.event_key)) WHERE g.user_id=?`).all(req.user.id);
+    const seen = new Set();
+    const shows = [];
+    const people = new Map();
+    let me = null;
+    for (const ev of rows) {
+      if (seen.has(ev.id)) continue;
+      seen.add(ev.id);
+      if (ev.is_example || String(ev.status || "active") === "removed") continue;
+      if (windowStatus(crewWindow(ev), now) !== "active") continue;
+      const snap = await getCrewSnapshot(db(), req.user.id, ev, opts());
+      if (snap.status !== "active") continue;
+      const venue = snap.venue || null;
+      shows.push({ event: snap.event, venue, expiresAt: snap.expiresAt, sharing: Boolean(snap.me && snap.me.sharing && !snap.me.left) });
+      if (snap.me && snap.me.location && !snap.me.left) {
+        const at = parseTime(snap.me.location.at);
+        if (!me || at > parseTime(me.at)) me = { lat: snap.me.location.lat, lng: snap.me.location.lng, at: snap.me.location.at, eventId: snap.event.id };
+      }
+      for (const m of snap.members) {
+        if (!m.location || !m.user) continue;
+        const area = m.precision !== "precise";
+        const pt = area && venue ? { lat: venue.lat, lng: venue.lng } : { lat: m.location.lat, lng: m.location.lng };
+        const item = {
+          user: m.user, relation: m.relation || "", eventId: snap.event.id, eventName: snap.event.name,
+          venueName: (venue && venue.name) || snap.event.venue || "", lat: pt.lat, lng: pt.lng,
+          at: m.location.at, fresh: Boolean(m.location.fresh), area, note: m.note || "",
+        };
+        const prev = people.get(Number(m.user.id));
+        if (!prev || parseTime(item.at) > parseTime(prev.at)) people.set(Number(m.user.id), item);
+      }
+    }
+    const home = String(req.user.home_location || "");
+    const st = home.match(/,\s*([A-Z]{2})\s*$/);
+    res.json({ v2: true, shows, people: [...people.values()], me, homeState: st ? st[1] : "" });
   });
 
   app.get("/api/show-crew/:eventId", auth, async (req, res) => {

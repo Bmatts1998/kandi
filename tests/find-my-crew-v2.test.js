@@ -311,3 +311,54 @@ describe("venue presets", () => {
     assert.strictEqual(venueFor({ venue: "Soundwell", address: "149 W 200 S" }), null);
   });
 });
+
+describe("map tab", () => {
+  const E2 = "fest-map", E3 = "fest-ogden";
+  before(async () => {
+    for (const n of ["gia", "hal", "ivy", "jon", "kim", "lee"]) await addUser(n);
+    const now = Date.now();
+    await db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run(E2, "Get Freaky", "Magna", "Tonight", "Saltair", "12408 W Saltair Dr, Magna, UT 84044", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + E2);
+    await db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run(E3, "Ogden Night", "Ogden", "Tonight", "Ogden Amphitheater", "343 E 25th St, Ogden, UT", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + E3);
+    for (const n of ["gia", "hal", "ivy", "jon", "kim"]) await going(n, E2);
+    for (const n of ["gia", "lee"]) await going(n, E3);
+    await friends("gia", "hal"); await match("gia", "ivy"); await friends("gia", "jon"); await match("gia", "kim"); await friends("gia", "lee");
+    await db.prepare(`UPDATE users SET home_location='Provo, UT' WHERE id=?`).run(U.gia);
+    await as("hal")("POST", `/api/show-crew/${E2}/share`, { precision: "precise" });
+    await as("hal")("POST", `/api/show-crew/${E2}/location`, { lat: 40.74712, lng: -112.18851, accuracy: 5 });
+    await as("ivy")("POST", `/api/show-crew/${E2}/share`, {}); // venue area (default)
+    await as("ivy")("POST", `/api/show-crew/${E2}/location`, { lat: 40.74801, lng: -112.18702, accuracy: 5 });
+    await as("jon")("POST", `/api/show-crew/${E2}/share`, { audience: "matches", precision: "precise" }); // gia is a friend, not a match
+    await as("jon")("POST", `/api/show-crew/${E2}/location`, { lat: 40.7475, lng: -112.1875, accuracy: 5 });
+    await as("kim")("POST", `/api/show-crew/${E2}/share`, { precision: "precise" });
+    await as("kim")("POST", `/api/show-crew/${E2}/location`, { lat: 40.7476, lng: -112.1876, accuracy: 5 });
+    await db.prepare(`INSERT INTO blocks (user_id, blocked_id) VALUES (?,?)`).run(U.gia, U.kim);
+    await as("lee")("POST", `/api/show-crew/${E3}/share`, {}); // venue area, venue has no preset
+    await as("lee")("POST", `/api/show-crew/${E3}/location`, { lat: 41.219512, lng: -111.969121, accuracy: 5 });
+  });
+
+  test("flag off: 404", async () => {
+    v2on = false;
+    try { assert.strictEqual((await as("gia")("GET", `/api/show-crew/map`)).status, 404); } finally { v2on = true; }
+  });
+
+  test("shows today's crews and the people the viewer may see, never more exact than allowed", async () => {
+    const r = await as("gia")("GET", `/api/show-crew/map`);
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.homeState, "UT");
+    assert.deepStrictEqual(r.data.shows.map((s) => s.event.id).sort(), [E2, E3].sort());
+    const by = (n) => r.data.people.find((p) => p.user.id === U[n]);
+    const hal = by("hal");
+    assert.ok(hal && hal.area === false && hal.lat === 40.7471 && hal.lng === -112.1885, "precise friend keeps the (4-decimal) point");
+    const ivy = by("ivy");
+    assert.ok(ivy && ivy.area === true, "venue-area match is flagged");
+    assert.strictEqual(ivy.lat, 40.7472); assert.strictEqual(ivy.lng, -112.1881); // snapped to the Saltair preset, not her spot
+    assert.strictEqual(ivy.venueName, "The Great Saltair");
+    assert.strictEqual(by("jon"), undefined, "audience = matches hides the point from a friend");
+    assert.strictEqual(by("kim"), undefined, "blocked people are never on the map");
+    const lee = by("lee");
+    assert.ok(lee && lee.area === true && lee.lat === 41.22 && lee.lng === -111.969, "no preset: the ~110 m rounded point only");
+    assert.strictEqual(r.data.me, null, "viewer isn't sharing");
+  });
+});
