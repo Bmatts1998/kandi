@@ -1,13 +1,20 @@
 "use strict";
 
-// Automated screening of uploaded photos and videos for nudity/sexual content
-// and likely minors. Providers are selected by env; with none configured the
-// hook is a no-op and media is shown as usual.
+// Automated screening of uploaded photos and videos for nudity/sexual content.
+// Providers are selected by env; with none configured the hook is a no-op and
+// media is shown as usual.
 //
 //   MEDIA_SCAN_PROVIDER=none|mock|sightengine|hive
 //   SIGHTENGINE_API_USER + SIGHTENGINE_API_SECRET
 //   HIVE_API_KEY
-//   MEDIA_SCAN_MOCK_RESULT=clear|nudity|minor   (tests only)
+//   MEDIA_SCAN_MOCK_RESULT=clear|nudity|minor|error   (tests only)
+//
+// Sightengine's free plan is limited to the nudity-2.1 model (1 op / image).
+// Do not add face-age, minor, or other Pro models while on that plan.
+// Explicit images (sexual_activity / sexual_display / erotica at or above
+// NUDITY_HOLD_THRESHOLD) are held for admin review. Suggestive content is
+// allowed. Provider or quota errors fail open: the upload is allowed, the
+// error is logged, and the file is marked scan_status=error for manual review.
 //
 // The production Render instance is 512 MB, which is not enough to load a
 // reliable local NSFW/age model next to the Node app. Do not set a local
@@ -15,6 +22,11 @@
 // configuredProvider().
 
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
+// Free-plan Sightengine model only (1 operation per image).
+const SIGHTENGINE_MODELS = "nudity-2.1";
+// Hold only clearly explicit images. Suggestive content is allowed.
+const NUDITY_HOLD_THRESHOLD = 0.8;
+const MINOR_HOLD_THRESHOLD = 0.5;
 
 function nowIso() { return new Date().toISOString(); }
 
@@ -39,10 +51,10 @@ function decideFromScores({ nudityScore, minorScore, labels } = {}) {
   const labelsOut = Array.isArray(labels) ? labels.slice() : [];
   const minor = Number(minorScore) || 0;
   const nudity = Number(nudityScore) || 0;
-  if (minor >= 0.5) {
+  if (minor >= MINOR_HOLD_THRESHOLD) {
     return { action: "hold", reason: "Automated: possible minor / underage", priority: 1, nudityScore: nudity, minorScore: minor, labels: labelsOut };
   }
-  if (nudity >= 0.5) {
+  if (nudity >= NUDITY_HOLD_THRESHOLD) {
     return { action: "hold", reason: "Automated: possible nudity or sexual content", priority: 1, nudityScore: nudity, minorScore: minor, labels: labelsOut };
   }
   return { action: "clear", reason: "", priority: 0, nudityScore: nudity, minorScore: minor, labels: labelsOut };
@@ -50,11 +62,11 @@ function decideFromScores({ nudityScore, minorScore, labels } = {}) {
 
 function parseSightengine(data) {
   const n = data && data.nudity ? data.nudity : {};
+  // Suggestive / very_suggestive is allowed; only clearly explicit classes count.
   const sexual = Math.max(
     Number(n.sexual_activity) || 0,
     Number(n.sexual_display) || 0,
-    Number(n.erotica) || 0,
-    Number(n.very_suggestive) || 0
+    Number(n.erotica) || 0
   );
   let minor = 0;
   const faces = (data && (data.faces || data.face || [])) || [];
@@ -73,8 +85,8 @@ function parseSightengine(data) {
     minor = Math.max(minor, Number(m.prob || m.score || m) || 0);
   }
   const labels = [];
-  if (sexual >= 0.5) labels.push("nudity");
-  if (minor >= 0.5) labels.push("minor");
+  if (sexual >= NUDITY_HOLD_THRESHOLD) labels.push("nudity");
+  if (minor >= MINOR_HOLD_THRESHOLD) labels.push("minor");
   return decideFromScores({ nudityScore: sexual, minorScore: minor, labels });
 }
 
@@ -95,8 +107,8 @@ function parseHive(data) {
     if (/nude|nsfw|sexual|porn|genital|sex/.test(name)) nudity = Math.max(nudity, score);
     if (/minor|underage|child|preteen|young/.test(name) && !/childish|children.s.toy/.test(name)) minor = Math.max(minor, score);
   }
-  if (nudity >= 0.5) labels.push("nudity");
-  if (minor >= 0.5) labels.push("minor");
+  if (nudity >= NUDITY_HOLD_THRESHOLD) labels.push("nudity");
+  if (minor >= MINOR_HOLD_THRESHOLD) labels.push("minor");
   return decideFromScores({ nudityScore: nudity, minorScore: minor, labels });
 }
 
@@ -104,7 +116,7 @@ async function callSightengine(buffer, mime, env) {
   const form = new FormData();
   form.set("api_user", env.SIGHTENGINE_API_USER);
   form.set("api_secret", env.SIGHTENGINE_API_SECRET);
-  form.set("models", "nudity-2.0,face-attributes,minor");
+  form.set("models", SIGHTENGINE_MODELS);
   const blob = new Blob([buffer], { type: mime || "image/jpeg" });
   form.set("media", blob, "upload.jpg");
   const res = await fetch("https://api.sightengine.com/1.0/check.json", {
@@ -168,7 +180,10 @@ async function scanBuffer(buffer, mime, env = process.env) {
 
 async function markFile(db, fileId, result) {
   if (!fileId || !db) return;
-  const status = result.action === "hold" ? "flagged" : (result.action === "clear" ? "clear" : (result.action === "pending" ? "pending" : "skipped"));
+  const status = result.action === "hold" ? "flagged"
+    : (result.action === "clear" ? "clear"
+    : (result.action === "pending" ? "pending"
+    : (result.action === "error" || result.reason === "provider_error" ? "error" : "skipped")));
   const labels = JSON.stringify({
     provider: result.provider || "",
     reason: result.reason || "",
@@ -176,6 +191,8 @@ async function markFile(db, fileId, result) {
     nudityScore: result.nudityScore,
     minorScore: result.minorScore,
   });
+  // "pending" and "hold" hide the file. Provider errors must fail open (held=0)
+  // while still leaving scan_status=error for manual review.
   const held = result.action === "hold" || result.action === "pending" ? 1 : 0;
   try {
     await db.prepare(`UPDATE photo_files SET scan_status=?, scan_labels=?, scan_at=?, held=CASE WHEN held=1 THEN 1 ELSE ? END WHERE id=?`)
@@ -244,7 +261,7 @@ async function reviewUpload({ db, user, fileId, buffer, mime, photoUrl, createRe
     result = await scanBuffer(buffer, mime, E);
   } catch (err) {
     console.error("[media-scan] provider error, allowing upload:", err && err.message);
-    result = { action: "skip", provider: configuredProvider(E), reason: "provider_error", labels: [] };
+    result = { action: "error", provider: configuredProvider(E), reason: "provider_error", labels: [] };
   }
   result.provider = result.provider || configuredProvider(E);
   await markFile(db, fileId, result);
@@ -267,6 +284,9 @@ async function reviewUpload({ db, user, fileId, buffer, mime, photoUrl, createRe
 
 module.exports = {
   DEFAULT_ALERT_EMAIL,
+  SIGHTENGINE_MODELS,
+  NUDITY_HOLD_THRESHOLD,
+  MINOR_HOLD_THRESHOLD,
   configuredProvider,
   isActive,
   decideFromScores,

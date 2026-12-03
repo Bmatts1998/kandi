@@ -13,7 +13,10 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 describe("media-scan helpers", () => {
   test("decides hold vs clear from scores", () => {
+    assert.equal(scan.NUDITY_HOLD_THRESHOLD, 0.8);
+    assert.equal(scan.SIGHTENGINE_MODELS, "nudity-2.1");
     assert.equal(scan.decideFromScores({ nudityScore: 0.2, minorScore: 0.1 }).action, "clear");
+    assert.equal(scan.decideFromScores({ nudityScore: 0.79, minorScore: 0 }).action, "clear");
     assert.equal(scan.decideFromScores({ nudityScore: 0.8, minorScore: 0 }).action, "hold");
     assert.match(scan.decideFromScores({ nudityScore: 0.8, minorScore: 0 }).reason, /nudity/i);
     assert.equal(scan.decideFromScores({ nudityScore: 0.1, minorScore: 0.7 }).priority, 1);
@@ -27,6 +30,37 @@ describe("media-scan helpers", () => {
     assert.equal(hive.action, "hold");
     const clear = scan.parseSightengine({ nudity: { none: 0.99 }, faces: [] });
     assert.equal(clear.action, "clear");
+    const suggestive = scan.parseSightengine({ nudity: { very_suggestive: 0.95, suggestive: 0.9, sexual_activity: 0.1, erotica: 0.2 }, faces: [] });
+    assert.equal(suggestive.action, "clear");
+    const mid = scan.parseSightengine({ nudity: { erotica: 0.6 }, faces: [] });
+    assert.equal(mid.action, "clear");
+    const explicit = scan.parseSightengine({ nudity: { sexual_display: 0.81 }, faces: [] });
+    assert.equal(explicit.action, "hold");
+  });
+
+  test("provider errors fail open and mark the file for manual review", async () => {
+    const updates = [];
+    const db = {
+      prepare(sql) {
+        return {
+          run(...args) { updates.push({ sql, args }); return Promise.resolve(); },
+          get() { return Promise.resolve(null); },
+        };
+      },
+    };
+    const result = await scan.reviewUpload({
+      db,
+      fileId: "abc",
+      buffer: PNG,
+      mime: "image/png",
+      env: { MEDIA_SCAN_PROVIDER: "mock", MEDIA_SCAN_MOCK_RESULT: "error" },
+    });
+    assert.equal(result.action, "error");
+    assert.equal(result.reason, "provider_error");
+    const mark = updates.find((u) => /scan_status/.test(u.sql));
+    assert.ok(mark, "markFile should record scan_status");
+    assert.equal(mark.args[0], "error");
+    assert.equal(mark.args[3], 0); // held stays 0 (fail open)
   });
 
   test("trafficking and under-18 reasons are high priority", () => {
