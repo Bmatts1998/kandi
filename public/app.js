@@ -2241,6 +2241,7 @@
       else if ((d.type === "message" || d.type === "match") && d.userId) { await loadMatches(); await handle("chat", fake(d.userId)); }
       else if (d.type === "like") await handle("tab", fake("likes"));
       else if (d.type === "lineup" && d.eventId) await handle("event", fake(d.eventId));
+      else if (d.type === "show-crew" && d.eventId && SC) await SC.handle("screw-open", fake(d.eventId));
       else if (d.type === "safety") {
         if (d.kind === "safety_due") {
           await loadSafety();
@@ -7146,7 +7147,7 @@
       const storyOpen = Boolean(state.storyViewer);
       html = `<div class="screen has-tabs${storyOpen ? " story-open" : ""}"></div>`;
       // Parse each part on its own so stray or nested tags in one screen stay contained inside .screen.
-      appParts = [body, safetyDock(), tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : ""];
+      appParts = [body, safetyDock(), SC && SC.pillHtml ? SC.pillHtml() : "", tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : ""];
     }
     // Keep scroll position and the focused field across re-renders (likes, follows, typing feedback).
     const v = state.storyViewer;
@@ -7193,6 +7194,7 @@
     document.body.classList.toggle("chat-open", !!(state.view === "app" && state.overlay && state.overlay.type === "chat"));
     document.body.classList.toggle("sheet-open", !!document.querySelector(".sheet-bg"));
     document.body.classList.toggle("safety-dock-on", !!(state.view === "app" && state.safetyCheck && document.querySelector(".safety-dock")));
+    document.body.classList.toggle("sc-pill-on", !!(state.view === "app" && document.querySelector(".sc-pill")));
     document.body.classList.toggle("photo-viewer-open", !!state.photoViewer);
     bindPhotoViewer();
   }
@@ -9646,7 +9648,7 @@
     const t = e.target;
     if (t.closest && t.closest("input[type=file], .file-sr, label[for^='kandi-file-']")) return;
     // Tapping the dimmed backdrop of a bottom sheet closes it; taps inside the sheet never do.
-    if (t.classList && t.classList.contains("sheet-bg")) { e.preventDefault(); state.err = ""; handle(t.classList.contains("show-pick-bg") ? "show-pick-cancel" : "close", t); return; }
+    if (t.classList && t.classList.contains("sheet-bg")) { e.preventDefault(); state.err = ""; handle(t.classList.contains("show-pick-bg") ? "show-pick-cancel" : (t.classList.contains("sc-sheet-bg") ? "screw-sheet-close" : "close"), t); return; }
     let actEl = t.closest("[data-act]");
     if (!actEl || !root.contains(actEl)) return;
     // Genre chips inside a tappable row should win (open that genre), not the parent row.
