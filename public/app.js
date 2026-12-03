@@ -1619,7 +1619,7 @@
         <div class="pf-actions-row">
           <button type="button" class="btn sm ghost" data-act="open-composer" data-id="you">New post</button>
           <button type="button" class="btn sm ghost" data-act="trade-open">Trade kandi</button>
-          ${isNativeIos() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">Raveheart Plus</button>`}
+          ${hidePurchases() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">Raveheart Plus</button>`}
         </div></div>`;
     } else if (opts.actionsHtml) {
       actions = `<div class="pf-actions"><div class="pf-actions-row">${opts.actionsHtml}</div></div>`;
@@ -2097,6 +2097,7 @@
     const body = opts.body && typeof opts.body !== "string" && !isForm ? JSON.stringify(opts.body) : opts.body;
     const headers = Object.assign({}, isForm ? {} : { "Content-Type": "application/json" }, opts.headers || {});
     if (isNativeIos() && !headers["X-Kandi-Client"]) headers["X-Kandi-Client"] = "ios";
+    if (isNativeAndroid() && !headers["X-Kandi-Client"]) headers["X-Kandi-Client"] = "android";
     const attempts = method === "GET" ? 3 : 2;
     if (navigator.onLine === false) throw friendlyNetError();
     netStart();
@@ -2845,7 +2846,7 @@
     // Stripe Checkout returns to /?billing=success|cancel.
     const qs = new URLSearchParams(location.search);
     const billingStatus = qs.get("billing");
-    if (billingStatus && !isNativeIos()) {
+    if (billingStatus && !hidePurchases()) {
       if (billingStatus === "success") {
         const sessionId = qs.get("session_id") || qs.get("sessionId") || "";
         try {
@@ -3021,6 +3022,22 @@
     } catch (_) { /* ignore */ }
     const ua = navigator.userAgent || "";
     return /Capacitor/i.test(ua) && /iPhone|iPad|iPod/i.test(ua);
+  }
+  function isNativeAndroid() {
+    try {
+      const cap = window.Capacitor;
+      if (cap && typeof cap.getPlatform === "function" && cap.getPlatform() === "android") return true;
+    } catch (_) { /* ignore */ }
+    const ua = navigator.userAgent || "";
+    return /Capacitor/i.test(ua) && /Android/i.test(ua);
+  }
+  // Hide Raveheart+ prices and purchase surfaces in the iOS and Android store
+  // apps (Apple IAP / Google Play Billing rules). Existing Plus perks still apply.
+  function hidePurchases() {
+    return isNativeIos() || isNativeAndroid();
+  }
+  function isNativeApp() {
+    return isNativeIos() || isNativeAndroid();
   }
   function isIosSafari() {
     const ua = navigator.userAgent || "";
@@ -3536,7 +3553,7 @@
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   }
   function viewUpgrade() {
-    if (isNativeIos()) {
+    if (hidePurchases()) {
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span class="wordmark grad" style="font-size:15px">Raveheart</span></div></div>
         <div class="scroll pad">${beads(8)}
         <h2 class="h2" style="text-align:center;margin:12px 0 6px">This version is free</h2>
@@ -3620,7 +3637,7 @@
   }
 
   function paymentsEnabled() {
-    if (isNativeIos()) return false;
+    if (hidePurchases()) return false;
     if (state.me && state.me.billing && state.me.billing.paymentsEnabled) return true;
     return Boolean(state.plans && state.plans.paymentsEnabled);
   }
@@ -3880,7 +3897,7 @@
   function notifText(n) {
     if (SC && n.kind === "crew_lost") return SC.notifText(n);
     const who = n.user ? `<strong>${esc(n.user.name)}</strong>` : "<strong>Someone</strong>";
-    if (n.kind === "like") return n.user ? `${who} liked your ${n.targetType === "prompt" ? "prompt" : (/^v\d/.test(String(n.targetId || "")) ? "video" : "photo")}${n.text ? `: “${esc(n.text)}”` : ""}` : `${who} liked your profile. <span class="tiny">${esc((meetCopy().hiddenLikeHint && meetCopy().hiddenLikeHint(!isNativeIos() && paymentsEnabled())) || (!isNativeIos() && paymentsEnabled() ? "See who with Raveheart+" : "Keep exploring Discover. If you connect back, you can start chatting."))}</span>`;
+    if (n.kind === "like") return n.user ? `${who} liked your ${n.targetType === "prompt" ? "prompt" : (/^v\d/.test(String(n.targetId || "")) ? "video" : "photo")}${n.text ? `: “${esc(n.text)}”` : ""}` : `${who} liked your profile. <span class="tiny">${esc((meetCopy().hiddenLikeHint && meetCopy().hiddenLikeHint(!hidePurchases() && paymentsEnabled())) || (!hidePurchases() && paymentsEnabled() ? "See who with Raveheart+" : "Keep exploring Discover. If you connect back, you can start chatting."))}</span>`;
     if (n.kind === "match") {
       const C = meetCopy();
       if (C.notifPlain) return esc(C.notifPlain(n.matchKind, n.user ? n.user.name : "someone")).replace(esc(n.user ? n.user.name : "someone"), who);
@@ -4894,7 +4911,7 @@
       <h1 class="wordmark grad">Raveheart</h1>
       <p class="tagline">Rave friends &amp; dating.</p>
       <p class="sub tag-sub">Make friends, find a date, go to shows together.</p>
-      <div class="demo-tag">${isNativeIos() ? "18+ only" : "18+ only · installable web app"}</div>
+      <div class="demo-tag">${isNativeApp() ? "18+ only" : "18+ only · installable web app"}</div>
       ${trustNote()}
       ${mode === "signup" ? `
         <input id="f-name" data-field="name" aria-label="Name" autocomplete="given-name" placeholder="Name" value="${esc(state.drafts.name)}" style="margin-top:24px" />
@@ -5016,7 +5033,7 @@
   }
   function viewDiscover() {
     const p = (state.feed || []).find((person) => personMatchesLiveEventFilter(person));
-    const likePill = isNativeIos()
+    const likePill = hidePurchases()
       ? ""
       : `<span class="pill">${isPlus() ? "Unlimited likes" : ((state.likesLeft == null ? "" : state.likesLeft + " likes left") || "Likes")}</span>`;
     const right = `${likePill}
@@ -5085,11 +5102,11 @@
     const head = header("Likes You", `<span class="pill">${state.inbound.count || 0}</span>`);
     if (state.inbound.locked) {
       const preview = state.inbound.people || [];
-      return head + `<div class="scroll pad"><p class="sub" style="margin-bottom:14px">People who liked you. ${isNativeIos() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Raveheart+ when it launches." : "Unlock Raveheart+ to see who they are.")}</p>
+      return head + `<div class="scroll pad"><p class="sub" style="margin-bottom:14px">People who liked you. ${hidePurchases() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Raveheart+ when it launches." : "Unlock Raveheart+ to see who they are.")}</p>
         <div class="lock-grid">${preview.map((p, i) => `<div style="position:relative;overflow:hidden;border-radius:16px;height:180px;background:#111111">
           <div class="lock-card blurred" style="height:100%"></div>
           <div style="position:absolute;inset:0;display:grid;place-items:center;font-size:28px">🔒</div></div>`).join("")}</div>
-        ${isNativeIos()
+        ${hidePurchases()
           ? `<button class="btn primary" style="margin-top:18px" data-act="tab" data-id="discover">Find them in Discover</button>
         <p class="tiny" style="text-align:center;margin-top:10px">${esc((meetCopy().likesYouLockedHint && meetCopy().likesYouLockedHint()) || "Keep adding and liking people in Discover. If one of them connected with you too, you can start chatting.")}</p></div>`
           : `<button class="btn primary" style="margin-top:18px" data-act="paywall" data-reason="likesYou">${!paymentsEnabled() ? "Raveheart+ coming soon" : "See who likes you"}</button>
@@ -5550,7 +5567,7 @@
     const qualified = Number(r.qualified) || 0;
     const goal = Number(r.goal) || 10;
     const pct = Math.max(0, Math.min(100, Math.round((qualified / goal) * 100)));
-    const ios = isNativeIos();
+    const ios = hidePurchases();
     const code = r.code || "";
     const path = r.path || (code ? "/join/" + code : "");
     const url = path ? (location.origin + path) : "";
@@ -5586,7 +5603,7 @@
       </div></div>`;
   }
   function viewAmbassadorNotice() {
-    const ios = isNativeIos();
+    const ios = hidePurchases();
     const until = state.me && state.me.plusUntil;
     const body = ios
       ? "You reached 10 qualifying sign-ups and unlocked the Ambassador reward. The Ambassador badge is on your profile."
@@ -5607,7 +5624,7 @@
     const billingFlags = p.billing || {};
     const cap = (state.founding && state.founding.cap) || 500;
     let plusRow;
-    if (isNativeIos()) {
+    if (hidePurchases()) {
       plusRow = "";
     } else if (p.isFounder) {
       plusRow = row("upgrade", foundingStatusLine(p, cap), (p.plusUntil && Date.parse(p.plusUntil) > Date.now()) ? "On through " + formatPlusUntil(p.plusUntil) : "View your founding status", 'data-reason="upgrade"');
@@ -6531,7 +6548,7 @@
           <button type="button" class="chip${evf.type === "same" ? " on" : ""}" data-act="set-event-filter" data-id="same">Shows I'm going to</button>
         </div>
         ${showPickerField("filter")}`
-        : `<div class="label">Shows</div><p class="tiny">${isNativeIos() ? "Event filters aren't in this version." : `Event filters are a Raveheart+ feature. <button type="button" class="tiny" data-act="paywall" data-reason="filters" style="color:var(--orange2);font-weight:700">See Raveheart+</button>`}</p>`;
+        : `<div class="label">Shows</div><p class="tiny">${hidePurchases() ? "Event filters aren't in this version." : `Event filters are a Raveheart+ feature. <button type="button" class="tiny" data-act="paywall" data-reason="filters" style="color:var(--orange2);font-weight:700">See Raveheart+</button>`}</p>`;
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2" style="font-size:22px">Filters</h2>
         ${eventBlock}
@@ -6578,7 +6595,7 @@
             `<button type="button" class="chip${(e.meetNote || "") === n ? " on" : ""}" data-act="meet-note" data-id="${esc(e.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
           <div class="row" style="margin-top:8px;gap:8px"><input data-field="meetNote" aria-label="Meetup note" placeholder="Or write your own (e.g. down to rail)" value="${esc(state.drafts.meetNote != null && state.drafts.meetNote !== "" ? state.drafts.meetNote : (e.meetNote || ""))}" />
           <button type="button" class="btn sm primary" data-act="save-meet-note" data-id="${esc(e.id)}">Save</button></div></div>` : ""}
-        ${isNativeIos() ? "" : (!isVip() ? `<button class="btn ghost" style="margin-bottom:12px" data-act="paywall" data-reason="priority">Get priority at events with Raveheart VIP</button>` : `<div class="notice ok" style="margin-bottom:12px">Raveheart VIP priority is on.</div>`)}
+        ${hidePurchases() ? "" : (!isVip() ? `<button class="btn ghost" style="margin-bottom:12px" data-act="paywall" data-reason="priority">Get priority at events with Raveheart VIP</button>` : `<div class="notice ok" style="margin-bottom:12px">Raveheart VIP priority is on.</div>`)}
         <div class="row" style="margin:6px 0 8px"><div class="label grow" style="margin:0">Photos from this show</div>
           <button class="btn sm primary" data-act="open-composer" data-event="${esc(e.id)}">📷 Add photos</button></div>
         ${(state.eventPosts && state.eventPosts.id === e.id)
@@ -7263,7 +7280,7 @@
       if (!state.eventsLoaded && !pickableEvents().length) { try { await loadEvents(); } catch (_) {} }
       const mode = (id === "post" || id === "story" || id === "filter" || id === "live") ? id : "going";
       if (mode === "filter" && !isPlus()) {
-        if (isNativeIos()) return;
+        if (hidePurchases()) return;
         state.overlay = Object.assign({}, state.overlay || {}, { type: "paywall", reason: "filters" });
         render(); return;
       }
@@ -8554,7 +8571,7 @@
       if (act === "set-gender-filter") { state.filters.gender = id || "all"; render(); return; }
       if (act === "set-event-filter") {
         if (!isPlus() && id && id !== "all" && id !== "same") {
-          if (isNativeIos()) return;
+          if (hidePurchases()) return;
           state.overlay = { type: "paywall", reason: "filters" }; render(); return;
         }
         state.filters.event = id; render(); return;
@@ -8588,7 +8605,7 @@
         const toId = act === "send-like" ? (o && o.id) : Number(id);
         if (!toId) return;
         if (!isPlus() && state.likesLeft === 0) {
-          state.overlay = { type: isNativeIos() ? "likeLimit" : "paywall", reason: "likes" };
+          state.overlay = { type: hidePurchases() ? "likeLimit" : "paywall", reason: "likes" };
           render(); return;
         }
         const person = (o && o.person)
@@ -8673,7 +8690,7 @@
       }
       if (act === "pick-plan") { state.pendingPlan = id; render(); return; }
       if (act === "buy") {
-        if (isNativeIos() || !paymentsEnabled()) { state.overlay = { type: "upgrade", reason: "upgrade" }; render(); return; }
+        if (hidePurchases() || !paymentsEnabled()) { state.overlay = { type: "upgrade", reason: "upgrade" }; render(); return; }
         const interval = state.billing === "founding" ? "founding" : state.billing;
         const plan = interval === "founding" ? "founding" : "plus";
         const data = await api("/api/billing/checkout", { method: "POST", body: { plan, interval } });
@@ -8681,7 +8698,7 @@
         throw new Error("Checkout could not be started.");
       }
       if (act === "claim-founding") {
-        if (!state.me || isNativeIos()) return;
+        if (!state.me || hidePurchases()) return;
         const data = await api("/api/plus/claim-founding", {
           method: "POST",
           body: {
@@ -8699,13 +8716,13 @@
         return;
       }
       if (act === "manage-billing") {
-        if (isNativeIos() || !paymentsEnabled()) return;
+        if (hidePurchases() || !paymentsEnabled()) return;
         const data = await api("/api/billing/portal", { method: "POST", body: {} });
         if (data && data.url) { location.href = data.url; return; }
         throw new Error("Could not open the membership portal.");
       }
       if (act === "cancel-sub") {
-        if (isNativeIos()) return;
+        if (hidePurchases()) return;
         const data = await api("/api/subscribe/cancel", { method: "POST", body: {} });
         state.me = data.user; render(); return;
       }

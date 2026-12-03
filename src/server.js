@@ -42,6 +42,8 @@ const { createEngagement, compareDiscover, compareGoers } = require("./engagemen
 const { createDemoChat } = require("./demo-chat");
 const { catalog: genreCatalog, normalizeGenreIds, publicGenres, sharedGenreIds, sharedGenreChip, eventMatchesGenre, getGenre, MAX_GENRES } = require("./genres");
 const billing = require("./stripe-billing");
+const nativeClient = require("./native-client");
+const { isNativeIosClient, hidePurchasesClient, purchaseBlockedMessage } = nativeClient;
 const founding = require("./founding");
 const iap = require("./iap");
 const mailer = require("./email");
@@ -472,12 +474,6 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function isNativeIosClient(req) {
-  const h = String((req.get && req.get("x-kandi-client")) || req.headers["x-kandi-client"] || "").toLowerCase();
-  if (h === "ios" || h === "capacitor-ios") return true;
-  const ua = String((req.get && req.get("user-agent")) || req.headers["user-agent"] || "");
-  return /Capacitor/i.test(ua) && /iPhone|iPad|iPod/i.test(ua);
-}
 
 function paidStripeStatus(user) {
   const status = String((user && user.subscription_status) || "").toLowerCase();
@@ -535,7 +531,7 @@ function selfBillingExtra(user, req) {
     plusUntil: user.plus_until || null,
     complimentaryActive: founding.hasActiveComp(user),
     founding: founding.publicFounding(user),
-    billing: billing.publicBillingForUser(user, billing.getConfig(), { ios: isNativeIosClient(req) }),
+    billing: billing.publicBillingForUser(user, billing.getConfig(), { ios: isNativeIosClient(req), hidePurchases: hidePurchasesClient(req) }),
     objectStorage: objectStore.clientConfig(),
     ageCheck: ageCheck.publicAgeCheck(user),
   };
@@ -1652,12 +1648,13 @@ app.post("/api/safety/share", auth, async (req, res) => {
   res.json({ ok: true, demo: true, message: "Location share recorded in-app only. No real location was sent." });
 });
 
-// ---- billing (Stripe on the web; never exposed inside the iOS app) ----
+// ---- billing (Stripe on the web; never exposed inside the iOS or Android store apps) ----
 billing.installStripeBilling({
   app,
   getDb: () => db,
   auth,
   isNativeIosClient,
+  hidePurchasesClient,
   publicUser,
 });
 iap.installIapRoutes({ app, auth, isNativeIosClient });
@@ -1668,9 +1665,11 @@ app.get("/api/plus/founding", async (_req, res) => {
 });
 
 app.post("/api/plus/claim-founding", auth, async (req, res) => {
-  if (isNativeIosClient(req)) {
+  if (hidePurchasesClient(req)) {
     return res.status(403).json({
-      error: "Founding membership isn't available in the iOS app.",
+      error: isNativeIosClient(req)
+        ? "Founding membership isn't available in the iOS app."
+        : "Founding membership isn't available in the Android app.",
       code: "plus_coming_soon",
     });
   }
@@ -1736,8 +1735,8 @@ app.post("/api/admin/users/:who/beta", auth, async (req, res) => {
 });
 
 app.post("/api/subscribe", auth, async (req, res) => {
-  if (isNativeIosClient(req)) {
-    return res.status(403).json({ error: "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase.", code: "plus_coming_soon" });
+  if (hidePurchasesClient(req)) {
+    return res.status(403).json({ error: purchaseBlockedMessage(req), code: "plus_coming_soon" });
   }
   const config = billing.getConfig();
   if (config.enabled) {
@@ -1747,8 +1746,8 @@ app.post("/api/subscribe", auth, async (req, res) => {
 });
 
 app.post("/api/subscribe/cancel", auth, async (req, res) => {
-  if (isNativeIosClient(req)) {
-    return res.status(403).json({ error: "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase.", code: "plus_coming_soon" });
+  if (hidePurchasesClient(req)) {
+    return res.status(403).json({ error: purchaseBlockedMessage(req), code: "plus_coming_soon" });
   }
   const config = billing.getConfig();
   if (config.enabled && req.user.stripe_customer_id) {

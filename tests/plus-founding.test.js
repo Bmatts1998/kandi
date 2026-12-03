@@ -167,6 +167,21 @@ describe("billing catalog for iOS", () => {
     assert.equal(blob.includes("checkout"), false);
     assert.equal(/\$\d/.test(blob), false);
   });
+
+  test("Android hidePurchases catalog hides prices and Stripe without mentioning Apple IAP", () => {
+    const cfg = billing.getConfig({ STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PRICE_IDS: "plus_monthly:price_a" });
+    const plans = billing.publicPlans(cfg, { hidePurchases: true });
+    assert.equal(plans.paymentsEnabled, false);
+    assert.equal(plans.store, "unavailable_in_app");
+    assert.deepEqual(plans.catalog.plans, []);
+    assert.equal(plans.catalog.founding.available, false);
+    const blob = JSON.stringify(plans).toLowerCase();
+    assert.equal(blob.includes("stripe"), false);
+    assert.equal(blob.includes("checkout"), false);
+    assert.equal(/\$\d/.test(blob), false);
+    assert.equal(blob.includes("apple"), false);
+    assert.equal(blob.includes("iap"), false);
+  });
 });
 
 describe("offer: 500 founders, 3 months free, beta testers 1 year", () => {

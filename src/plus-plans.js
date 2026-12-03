@@ -111,14 +111,16 @@ function foundingRateEligible(user = {}) {
   return Boolean(Number(user.is_founder) || Number(user.is_beta) || user.isFounder || user.isBeta);
 }
 
-function publicCatalog({ ios = false, isFounder = false, isBeta = false, stripePrices = {}, stripeEnabled = false } = {}) {
-  if (ios) {
+function publicCatalog({ ios = false, hidePurchases = false, isFounder = false, isBeta = false, stripePrices = {}, stripeEnabled = false } = {}) {
+  if (ios || hidePurchases) {
     return {
       features: [],
       plans: [],
       founding: { available: false },
       yearlyConfirmed: true,
-      payments: { iapComingSoon: true, websiteReady: false },
+      payments: ios
+        ? { iapComingSoon: true, websiteReady: false }
+        : { websiteReady: false },
     };
   }
   const plans = planList().map((p) => {

@@ -129,7 +129,22 @@ describe("public plans and iOS hiding", () => {
     assert.equal(plans.store, "disabled");
   });
 
+  test("Android hidePurchases catalog omits prices and Stripe", () => {
+    const cfg = { enabled: true, prices: PRICE, secretKey: "sk_test_x", webhookSecret: "whsec_x", publicUrl: "https://kandi.example" };
+    const plans = billing.publicPlans(cfg, { hidePurchases: true, priceDetails: { plus_monthly: { label: "$9.99", amount: 999, currency: "usd" } } });
+    assert.equal(plans.paymentsEnabled, false);
+    assert.equal(plans.store, "unavailable_in_app");
+    assert.deepEqual(plans.catalog.plans, []);
+    const blob = JSON.stringify(plans).toLowerCase();
+    assert.equal(blob.includes("stripe"), false);
+    assert.equal(/\$\d/.test(blob), false);
+    const flags = billing.publicBillingForUser({ stripe_customer_id: "cus_x" }, cfg, { hidePurchases: true });
+    assert.equal(flags.paymentsEnabled, false);
+    assert.equal(flags.managed, false);
+  });
+
   test("web exposes monthly/yearly plans when configured, without leaking price ids that look like checkout urls", () => {
+
     const plans = billing.publicPlans(enabled, {
       ios: false,
       priceDetails: { plus_monthly: { label: "$9.99", amount: 999, currency: "usd" }, plus_yearly: { label: "$79.99", amount: 7999, currency: "usd" } },
@@ -255,7 +270,7 @@ describe("entitlement webhooks", () => {
 });
 
 describe("HTTP routes", () => {
-  test("checkout and portal stay closed on iOS and work on the web with mocked Stripe", async () => {
+  test("checkout and portal stay closed on iOS and Android and work on the web with mocked Stripe", async () => {
     process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
     process.env.STRIPE_PRICE_IDS = JSON.stringify(PRICE);
     process.env.STRIPE_WEBHOOK_SECRET = TEST_SECRET;
@@ -285,11 +300,19 @@ describe("HTTP routes", () => {
       const ua = String(req.headers["user-agent"] || "");
       return /Capacitor/i.test(ua) && /iPhone|iPad|iPod/i.test(ua);
     };
+    const hidePurchasesClient = (req) => {
+      if (isNativeIosClient(req)) return true;
+      const h = String(req.headers["x-kandi-client"] || "").toLowerCase();
+      if (h === "android" || h === "capacitor-android") return true;
+      const ua = String(req.headers["user-agent"] || "");
+      return /Capacitor/i.test(ua) && /Android/i.test(ua);
+    };
     billing.installStripeBilling({
       app,
       getDb: () => db,
       auth,
       isNativeIosClient,
+      hidePurchasesClient,
       publicUser: (u, extra) => ({ id: Number(u.id), subscription: u.subscription || null, ...(extra || {}) }),
     });
 
@@ -352,6 +375,37 @@ describe("HTTP routes", () => {
       });
       assert.equal(iosPortal.status, 403);
       assert.ok(!iosPortal.json.url);
+
+      const androidPlans = await call("/api/plans", { headers: { "x-kandi-client": "android" } });
+      assert.equal(androidPlans.status, 200);
+      assert.equal(androidPlans.json.paymentsEnabled, false);
+      assert.equal(androidPlans.json.store, "unavailable_in_app");
+      const androidBlob = JSON.stringify(androidPlans.json).toLowerCase();
+      assert.equal(androidBlob.includes("stripe"), false);
+      assert.equal(/\$\d/.test(androidBlob), false);
+      assert.equal(androidBlob.includes("apple"), false);
+
+      const androidUaPlans = await call("/api/plans", { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) Capacitor/7.0.0" } });
+      assert.equal(androidUaPlans.json.paymentsEnabled, false);
+
+      const androidCheckout = await call("/api/billing/checkout", {
+        method: "POST",
+        headers: { "x-kandi-client": "android", "content-type": "application/json" },
+        body: { plan: "plus", interval: "monthly" },
+      });
+      assert.equal(androidCheckout.status, 403);
+      assert.equal(androidCheckout.json.code, "plus_coming_soon");
+      assert.ok(!androidCheckout.json.url);
+      assert.equal(JSON.stringify(androidCheckout.json).includes("stripe.com"), false);
+      assert.equal(/apple/i.test(JSON.stringify(androidCheckout.json)), false);
+
+      const androidPortal = await call("/api/billing/portal", {
+        method: "POST",
+        headers: { "x-kandi-client": "android", "content-type": "application/json" },
+        body: {},
+      });
+      assert.equal(androidPortal.status, 403);
+      assert.ok(!androidPortal.json.url);
 
       const webCheckout = await call("/api/billing/checkout", {
         method: "POST",

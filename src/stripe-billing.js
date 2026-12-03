@@ -3,7 +3,7 @@
 /**
  * Raveheart+ website billing via Stripe Checkout (subscription mode).
  * Disabled until STRIPE_SECRET_KEY and STRIPE_PRICE_IDS are set.
- * Never expose Stripe or any outside-payment link inside the iOS Capacitor app.
+ * Never expose Stripe or any outside-payment link inside the iOS or Android Capacitor apps.
  * Never log secrets or raw key material.
  */
 
@@ -158,18 +158,20 @@ function foundingTrialDays(user, now = Date.now()) {
   return null;
 }
 
-function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false, isBeta = false } = {}) {
+function publicPlans(config, { ios = false, hidePurchases = false, priceDetails = {}, isFounder = false, isBeta = false } = {}) {
+  const hide = Boolean(ios || hidePurchases);
   const catalog = plusPlans.publicCatalog({
     ios,
+    hidePurchases: hide,
     isFounder,
     isBeta,
     stripePrices: priceDetails,
     stripeEnabled: Boolean(config && config.enabled),
   });
-  if (ios) {
+  if (hide) {
     return {
       paymentsEnabled: false,
-      store: "iap_coming_soon",
+      store: ios ? "iap_coming_soon" : "unavailable_in_app",
       intervals: DEFAULT_INTERVALS,
       catalog,
       plans: {
@@ -177,7 +179,9 @@ function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false
       },
       founding: catalog.founding,
       yearlyConfirmed: true,
-      note: "Raveheart+ will be sold through Apple In-App Purchase.",
+      note: ios
+        ? "Raveheart+ will be sold through Apple In-App Purchase."
+        : "Raveheart+ isn't available to purchase in this version of the app.",
     };
   }
   const paymentsEnabled = Boolean(config && config.enabled);
@@ -197,11 +201,12 @@ function publicPlans(config, { ios = false, priceDetails = {}, isFounder = false
   };
 }
 
-function publicBillingForUser(user, config, { ios = false } = {}) {
+function publicBillingForUser(user, config, { ios = false, hidePurchases = false } = {}) {
+  const hide = Boolean(ios || hidePurchases);
   const hasCustomer = Boolean(user && user.stripe_customer_id);
   return {
-    paymentsEnabled: Boolean(config.enabled) && !ios,
-    managed: Boolean(config.enabled) && hasCustomer && !ios,
+    paymentsEnabled: Boolean(config.enabled) && !hide,
+    managed: Boolean(config.enabled) && hasCustomer && !hide,
     status: user && user.subscription_status ? String(user.subscription_status) : null,
   };
 }
@@ -474,21 +479,30 @@ function expressRawJson() {
   return express.raw({ type: "application/json" });
 }
 
-function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser }) {
+function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchasesClient, publicUser }) {
+  const isIos = (req) => Boolean(isNativeIosClient && isNativeIosClient(req));
+  const shouldHidePurchases = (req) => Boolean(
+    (hidePurchasesClient && hidePurchasesClient(req)) || isIos(req)
+  );
+  const blockedMessage = (req) => isIos(req)
+    ? "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase."
+    : "Raveheart+ isn't available to purchase in the Android app.";
+
   app.get("/api/plans", async (req, res) => {
     const config = getConfig();
-    const ios = isNativeIosClient(req);
+    const ios = isIos(req);
+    const hide = shouldHidePurchases(req);
     let priceDetails = {};
-    if (config.enabled && !ios) {
+    if (config.enabled && !hide) {
       try { priceDetails = await loadPriceDetails(config); } catch (_) { priceDetails = {}; }
     }
-    res.json(publicPlans(config, { ios, priceDetails }));
+    res.json(publicPlans(config, { ios, hidePurchases: hide, priceDetails }));
   });
 
   app.post("/api/billing/checkout", auth, async (req, res) => {
-    if (isNativeIosClient(req)) {
+    if (shouldHidePurchases(req)) {
       return res.status(403).json({
-        error: "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase.",
+        error: blockedMessage(req),
         code: "plus_coming_soon",
       });
     }
@@ -543,9 +557,9 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
   });
 
   app.post("/api/billing/portal", auth, async (req, res) => {
-    if (isNativeIosClient(req)) {
+    if (shouldHidePurchases(req)) {
       return res.status(403).json({
-        error: "Raveheart+ is coming soon and will be sold only through Apple In-App Purchase.",
+        error: blockedMessage(req),
         code: "plus_coming_soon",
       });
     }
@@ -576,7 +590,7 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
   app.post("/api/billing/sync", auth, async (req, res) => {
     const config = getConfig();
     const db = getDb();
-    if (!isNativeIosClient(req) && config.enabled) {
+    if (!shouldHidePurchases(req) && config.enabled) {
       const sessionId = String((req.body && (req.body.sessionId || req.body.session_id)) || "").trim();
       if (sessionId) {
         try {
@@ -593,7 +607,7 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, publicUser 
     }
     const user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
     res.json({
-      user: publicUser(user, { billing: publicBillingForUser(user, config, { ios: isNativeIosClient(req) }) }),
+      user: publicUser(user, { billing: publicBillingForUser(user, config, { ios: isIos(req), hidePurchases: shouldHidePurchases(req) }) }),
     });
   });
 
