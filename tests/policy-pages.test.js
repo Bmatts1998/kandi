@@ -1,0 +1,142 @@
+"use strict";
+
+const { test, describe, before, after } = require("node:test");
+const assert = require("node:assert");
+const { spawn } = require("node:child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const root = path.join(__dirname, "..");
+
+function readPublic(name) {
+  return fs.readFileSync(path.join(root, "public", name), "utf8");
+}
+
+function startServer() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kandi-policy-"));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", KANDI_SQLITE_PATH: path.join(dir, "k.sqlite"), SEED_ON_BOOT: "0", NODE_ENV: "production", EMAIL_VERIFICATION: "off", EMAIL_PROVIDER: "none" };
+  delete env.DATABASE_URL;
+  for (const k of ["RENDER", "RENDER_SERVICE_ID", "RENDER_GIT_COMMIT", "RESEND_API_KEY", "POSTMARK_SERVER_TOKEN", "GMAIL_REFRESH_TOKEN", "KANDI_PUBLIC_URL"]) {
+    delete env[k];
+  }
+  const child = spawn(process.execPath, [path.join(root, "src", "server.js")], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  const base = "http://127.0.0.1:" + port;
+  const ready = new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("server did not start:\n" + out)), 60000);
+    const iv = setInterval(() => {
+      if (/listening on/.test(out)) { clearInterval(iv); clearTimeout(t); resolve(); }
+    }, 100);
+  });
+  return { child, base, ready, stop: () => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+describe("Stripe dating-services public policy pages", () => {
+  test("terms prohibit human trafficking, sexual exploitation, and aiding abuse", () => {
+    const html = readPublic("terms.html");
+    assert.match(html, /human trafficking/i);
+    assert.match(html, /sexual exploitation/i);
+    assert.match(html, /aid, abet, or encourage abuse/i);
+    assert.match(html, /Acceptable Use Policy/);
+    assert.match(html, /href="\/pricing"/);
+    assert.match(html, /href="\/refund-policy"/);
+    assert.match(html, /<h2>Safety Buddy<\/h2>/);
+    assert.match(html, /not an emergency service/);
+    assert.doesNotMatch(html, /Raveheart is free to use in this version/);
+  });
+
+  test("acceptable use policy covers trafficking and abuse", () => {
+    const html = readPublic("acceptable-use.html");
+    assert.match(html, /Acceptable Use Policy/);
+    assert.match(html, /human trafficking/i);
+    assert.match(html, /sexual exploitation/i);
+    assert.match(html, /aid, abet, or encourage abuse/i);
+    assert.match(html, /illegal drugs/);
+  });
+
+  test("privacy policy lists email collected at signup", () => {
+    const html = readPublic("privacy.html");
+    assert.match(html, /email address/);
+    assert.doesNotMatch(html, /We do not collect your email address when you sign up/);
+    assert.match(html, /do not sell your personal information/i);
+    assert.match(html, /Safety Buddy/);
+    assert.match(html, /Law Enforcement Protocols/);
+  });
+
+  test("contact page lists email and mailing address", () => {
+    const html = readPublic("contact.html");
+    assert.match(html, /raveheart\.app@gmail\.com/);
+    assert.match(html, /227 N 250 E/);
+    assert.match(html, /Salem, UT 84653/);
+    assert.match(html, /Raveheart LLC/);
+  });
+
+  test("pricing page lists the published website rates", () => {
+    const html = readPublic("pricing.html");
+    assert.match(html, /\$7\.99\/mo/);
+    assert.match(html, /\$19\.99/);
+    assert.match(html, /\$34\.99/);
+    assert.match(html, /\$69\.99\/yr/);
+    assert.match(html, /\$4\.99\/mo/);
+    assert.match(html, /first 500 members/);
+    assert.match(html, /Stripe/);
+  });
+
+  test("refund policy matches Stripe website subscriptions", () => {
+    const html = readPublic("refund-policy.html");
+    assert.match(html, /Stripe/);
+    assert.match(html, /Manage membership/);
+    assert.match(html, /do not automatically refund the unused part/i);
+    assert.match(html, /raveheart\.app@gmail\.com/);
+    assert.match(html, /Apple/);
+    assert.match(html, /delete your Raveheart account/i);
+  });
+
+  test("law enforcement protocols require process and allow emergency disclosure", () => {
+    const html = readPublic("law-enforcement.html");
+    assert.match(html, /raveheart\.app@gmail\.com/);
+    assert.match(html, /valid legal process/i);
+    assert.match(html, /subpoena, court order, or search warrant/i);
+    assert.match(html, /emergency involving death or serious bodily harm/i);
+    assert.match(html, /call 911/);
+  });
+});
+
+describe("policy page routes are public HTML, not the app shell", () => {
+  let srv;
+  before(async () => {
+    srv = startServer();
+    await srv.ready;
+  });
+  after(() => { if (srv) srv.stop(); });
+
+  const routes = [
+    ["/terms", "Terms of Service"],
+    ["/terms.html", "Terms of Service"],
+    ["/privacy", "Privacy Policy"],
+    ["/acceptable-use", "Acceptable Use Policy"],
+    ["/aup", "Acceptable Use Policy"],
+    ["/contact", "Contact"],
+    ["/pricing", "Pricing"],
+    ["/pricing.html", "Pricing"],
+    ["/refund-policy", "Refund Policy"],
+    ["/refund", "Refund Policy"],
+    ["/refunds", "Refund Policy"],
+    ["/law-enforcement", "Law Enforcement Protocols"],
+    ["/support", "Support"],
+  ];
+
+  for (const [pathName, heading] of routes) {
+    test("GET " + pathName + " serves " + heading, async () => {
+      const res = await fetch(srv.base + pathName);
+      assert.strictEqual(res.status, 200, pathName);
+      const html = await res.text();
+      assert.match(html, new RegExp("<h1>" + heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "</h1>"));
+      assert.doesNotMatch(html, /Raveheart — Rave friends &amp; dating/);
+    });
+  }
+});

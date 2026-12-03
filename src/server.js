@@ -2209,6 +2209,21 @@ app.get(["/safety", "/safety.html"], (_req, res) => {
 app.get(["/support", "/support.html"], (_req, res) => {
   res.sendFile(path.join(root, "public", "support.html"));
 });
+app.get(["/acceptable-use", "/acceptable-use.html", "/aup"], (_req, res) => {
+  res.sendFile(path.join(root, "public", "acceptable-use.html"));
+});
+app.get(["/contact", "/contact.html"], (_req, res) => {
+  res.sendFile(path.join(root, "public", "contact.html"));
+});
+app.get(["/pricing", "/pricing.html"], (_req, res) => {
+  res.sendFile(path.join(root, "public", "pricing.html"));
+});
+app.get(["/refund-policy", "/refund-policy.html", "/refund", "/refunds"], (_req, res) => {
+  res.sendFile(path.join(root, "public", "refund-policy.html"));
+});
+app.get(["/law-enforcement", "/law-enforcement.html"], (_req, res) => {
+  res.sendFile(path.join(root, "public", "law-enforcement.html"));
+});
 app.get(["/verify-email", "/verify-email.html"], (_req, res) => {
   noStore(res);
   res.sendFile(path.join(root, "public", "verify-email.html"));

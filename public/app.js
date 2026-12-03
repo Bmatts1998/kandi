@@ -5674,6 +5674,11 @@
         ${(state.blocked || []).length ? state.blocked.map((b) => `<div class="set-row static"><div class="grow">Blocked: ${esc(b.name)}</div><button type="button" class="btn sm ghost" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join("") : `<div class="set-row static"><div class="grow"><div>Blocked people</div><div class="tiny">No one blocked</div></div></div>`}
         <a class="set-row" href="/privacy"><div class="grow">Privacy policy</div><span aria-hidden="true">›</span></a>
         <a class="set-row" href="/terms"><div class="grow">Terms of service</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/acceptable-use"><div class="grow">Acceptable use</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/pricing"><div class="grow">Pricing</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/refund-policy"><div class="grow">Refund policy</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/law-enforcement"><div class="grow">Law enforcement protocols</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/contact"><div class="grow">Contact</div><span aria-hidden="true">›</span></a>
         <a class="set-row" href="/support"><div class="grow">Support</div><span aria-hidden="true">›</span></a>
       </div>
       <div class="notice warn" style="margin-bottom:18px"><strong>Consent first.</strong> Ask, wait for a yes, and look out for each other. You never owe anyone a dance, a meetup, or a hookup.</div>`;
