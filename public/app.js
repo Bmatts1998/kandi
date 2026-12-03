@@ -384,16 +384,63 @@
       }, 1500);
     }
   }
+  // ---- Spotify (catalog search + official embed player) ----
+  // Spotify logo: use as supplied (no recoloring beyond Spotify Green), never smaller than 21px.
+  const SP_PATH = "M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z";
+  function spIcon(px) {
+    const n = Math.max(21, px || 21);
+    return `<svg class="sp-ico" width="${n}" height="${n}" viewBox="0 0 24 24" role="img" aria-label="Spotify"><path fill="currentColor" d="${SP_PATH}"/></svg>`;
+  }
+  const SP_ID_RE = /^[A-Za-z0-9]{22}$/;
+  function isSpotify(x) { return Boolean(x) && x.source === "spotify"; }
+  function sameSong(a, b) { return Boolean(a && b) && String(a.trackId) === String(b.trackId) && isSpotify(a) === isSpotify(b); }
+  function sameArtist(a, b) { return Boolean(a && b) && String(a.artistId) === String(b.artistId) && isSpotify(a) === isSpotify(b); }
+  function spOpenUrl(song) { return SP_ID_RE.test(String(song.trackId || "")) ? "https://open.spotify.com/track/" + song.trackId : ""; }
+  // The official Spotify player lives outside the re-rendered app tree so it keeps playing while the UI redraws.
+  function closeSpDock() {
+    const d = document.getElementById("sp-dock");
+    if (d) d.remove();
+    document.body.classList.remove("sp-dock-on");
+  }
+  function openSpDock(btn) {
+    const id = btn.getAttribute("data-id") || "";
+    if (!SP_ID_RE.test(id)) return;
+    const cur = document.getElementById("sp-dock");
+    if (cur && cur.getAttribute("data-id") === id) { closeSpDock(); return; }
+    stopSong();
+    closeSpDock();
+    const title = btn.getAttribute("data-title") || "Song";
+    const artist = btn.getAttribute("data-artist") || "";
+    const dock = document.createElement("div");
+    dock.id = "sp-dock"; dock.className = "sp-dock"; dock.setAttribute("data-id", id);
+    dock.setAttribute("role", "region"); dock.setAttribute("aria-label", "Spotify player");
+    dock.innerHTML = `<div class="sp-dock-head">
+        <span class="sp-dock-nm"><b>${esc(title)}</b>${artist ? " · " + esc(artist) : ""}</span>
+        <a class="sp-dock-open" href="https://open.spotify.com/track/${id}" target="_blank" rel="noopener noreferrer">${spIcon(21)}<span>Open in Spotify</span></a>
+        <button type="button" class="icon-btn sp-dock-x" aria-label="Close Spotify player">${kIcon("x")}</button>
+      </div>
+      <iframe class="sp-dock-frame" src="https://open.spotify.com/embed/track/${id}?utm_source=generator&theme=0" title="Spotify player for ${esc(title)}" height="80" loading="eager" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`;
+    dock.querySelector(".sp-dock-x").addEventListener("click", closeSpDock);
+    document.body.appendChild(dock);
+    const tb = document.querySelector(".tabbar");
+    const h = tb && tb.getClientRects().length && getComputedStyle(tb).visibility !== "hidden" ? Math.round(tb.getBoundingClientRect().height) : 0;
+    dock.style.bottom = h + "px";
+    document.body.classList.add("sp-dock-on");
+  }
+  function spCredit(text) { return `<p class="tiny sp-credit">${spIcon(21)}<span>${text}</span></p>`; }
   function songCard(song, key, opts) {
     if (!song || !song.title) return "";
     opts = opts || {};
     const k = esc(key + "-" + song.trackId);
     const playing = songAudio.key === key + "-" + song.trackId;
     const art = song.artworkUrl ? `style="background-image:url('${esc(songArt(song.artworkUrl, opts.compact ? 300 : 600))}')"` : "";
-    const play = song.previewUrl
+    const play = isSpotify(song)
+      ? `<button type="button" class="song-play" data-act="song-spotify" data-id="${esc(song.trackId)}" data-title="${esc(song.title)}" data-artist="${esc(song.artist)}" aria-label="Play ${esc(song.title)} in the Spotify player"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>`
+      : song.previewUrl
       ? `<button type="button" class="song-play" data-act="song-play" data-key="${k}" data-src="${esc(song.previewUrl)}" data-title="${esc(song.title)}" aria-pressed="${playing ? "true" : "false"}" aria-label="${playing ? "Pause" : "Play"} preview of ${esc(song.title)}"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>`
       : "";
-    const am = song.trackViewUrl ? `<a class="song-am" href="${esc(song.trackViewUrl)}" target="_blank" rel="noopener noreferrer">Listen on Apple Music ↗</a>` : "";
+    const am = isSpotify(song) ? (spOpenUrl(song) ? `<a class="song-am sp-open" href="${esc(spOpenUrl(song))}" target="_blank" rel="noopener noreferrer">${spIcon(21)}<span>Listen on Spotify ↗</span></a>` : "")
+      : song.trackViewUrl ? `<a class="song-am" href="${esc(song.trackViewUrl)}" target="_blank" rel="noopener noreferrer">Listen on Apple Music ↗</a>` : "";
     return `<div class="song-card${opts.compact ? " compact" : ""}${playing ? " playing" : ""}" data-song-key="${k}">
       <div class="song-art" ${art}>${play}</div>
       <div class="song-meta">${opts.label === false ? "" : `<div class="label">${esc(opts.label || "Favorite song")}</div>`}
@@ -765,6 +812,7 @@
     return list.filter((x) => x && x.title).slice(0, MAX_SONGS);
   }
   function songPlayBtn(song, k, sm) {
+    if (isSpotify(song)) return `<button type="button" class="song-play${sm ? " sm" : ""}" data-act="song-spotify" data-id="${esc(song.trackId)}" data-title="${esc(song.title)}" data-artist="${esc(song.artist)}" aria-label="Play ${esc(song.title)} in the Spotify player"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>`;
     if (!song.previewUrl) return "";
     const playing = songAudio.key === k;
     return `<button type="button" class="song-play${sm ? " sm" : ""}" data-act="song-play" data-key="${esc(k)}" data-src="${esc(song.previewUrl)}" data-title="${esc(song.title)}" aria-pressed="${playing ? "true" : "false"}" aria-label="${playing ? "Pause" : "Play"} preview of ${esc(song.title)}"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>`;
@@ -781,6 +829,8 @@
         <button type="button" class="icon-btn" data-act="song-up" data-id="${i}" aria-label="Move ${esc(song.title)} up"${i === 0 ? " disabled" : ""}>${kIcon("up")}</button>
         <button type="button" class="icon-btn" data-act="song-down" data-id="${i}" aria-label="Move ${esc(song.title)} down"${i >= n - 1 ? " disabled" : ""}>${kIcon("down")}</button>
         <button type="button" class="icon-btn" data-act="song-remove" data-id="${i}" aria-label="Remove ${esc(song.title)}">${kIcon("x")}</button></div>`;
+    } else if (isSpotify(song) && spOpenUrl(song)) {
+      right = `<a class="icon-btn song-am-link sp-link" href="${esc(spOpenUrl(song))}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(song.title)} in Spotify">${spIcon(24)}</a>`;
     } else if (song.trackViewUrl) {
       right = `<a class="icon-btn song-am-link" href="${esc(song.trackViewUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(song.title)} in Apple Music">${kIcon("external")}</a>`;
     }
@@ -804,27 +854,40 @@
       if (opts.edit) {
         return `<span class="artist-tile">${inner}<button type="button" class="artist-x" data-act="artist-remove" data-id="${i}" aria-label="Remove ${esc(a.name)}">×</button></span>`;
       }
-      const href = a.artistUrl && /^https:\/\/music\.apple\.com\//.test(a.artistUrl) ? a.artistUrl : "";
+      const href = a.artistUrl && /^https:\/\/(music\.apple\.com|open\.spotify\.com)\//.test(a.artistUrl) ? a.artistUrl : "";
       return href
         ? `<a class="artist-tile" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
         : `<span class="artist-tile">${inner}</span>`;
     }).join("")}</div>`;
   }
+  function artistCredit(list) {
+    const sp = list.some(isSpotify);
+    const ap = list.some((x) => !isSpotify(x));
+    if (sp && ap) return spCredit("Artists from Spotify and Apple Music");
+    if (sp) return spCredit("Artists from Spotify");
+    return `<p class="tiny song-credit">From Apple Music search</p>`;
+  }
   function profileArtists(p) {
     const list = myArtists(p);
     if (!list.length) return "";
-    return `<section class="prof-artists"><div class="label">Top artists</div>${artistTiles(list)}<p class="tiny song-credit">From Apple Music search</p></section>`;
+    return `<section class="prof-artists"><div class="label">Top artists</div>${artistTiles(list)}${artistCredit(list)}</section>`;
   }
   function discoverArtists(p) {
     const list = myArtists(p);
     if (!list.length) return "";
     return `<div class="disco-artists"><div class="label">Top artists</div>${artistTiles(list)}</div>`;
   }
+  function songCredit(list) {
+    let h = "";
+    if (list.some(isSpotify)) h += spCredit("Songs from Spotify. Tap play to listen in the Spotify player.");
+    if (list.some((x) => !isSpotify(x))) h += `<p class="tiny song-credit">15-second previews from Apple Music</p>`;
+    return h;
+  }
   function profileSongs(p, keyPrefix) {
     const list = mySongs(p);
     if (!list.length) return "";
     if (list.length === 1) return `<section class="prof-song">${songCard(list[0], keyPrefix)}</section>`;
-    return `<section class="prof-song"><div class="label">My songs</div><div class="song-list">${list.map((x, i) => songListRow(x, keyPrefix, i)).join("")}</div><p class="tiny song-credit">15-second previews from Apple Music</p></section>`;
+    return `<section class="prof-song"><div class="label">My songs</div><div class="song-list">${list.map((x, i) => songListRow(x, keyPrefix, i)).join("")}</div>${songCredit(list)}</section>`;
   }
   // Discover: the first song as a card, then the rest as a strip of small album-art tiles.
   function discoverSongs(p) {
@@ -843,10 +906,16 @@
   function songSearchRow(song, i) {
     const k = "s-" + song.trackId;
     const playing = songAudio.key === k;
+    const sp = isSpotify(song);
+    const thumbPlay = sp
+      ? `<button type="button" class="song-play sm" data-act="song-spotify" data-id="${esc(song.trackId)}" data-title="${esc(song.title)}" data-artist="${esc(song.artist)}" aria-label="Play ${esc(song.title)} in the Spotify player"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>`
+      : (song.previewUrl ? `<button type="button" class="song-play sm" data-act="song-play" data-key="${esc(k)}" data-src="${esc(song.previewUrl)}" data-title="${esc(song.title)}" aria-label="Play preview of ${esc(song.title)}"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>` : "");
+    const added = ((state.editDraft && state.editDraft.songs) || []).some((x) => sameSong(x, song));
     return `<div class="song-row${playing ? " playing" : ""}" data-song-key="${esc(k)}">
-      <div class="song-thumb" style="background-image:url('${esc(songArt(song.artworkUrl, 120))}')">${song.previewUrl ? `<button type="button" class="song-play sm" data-act="song-play" data-key="${esc(k)}" data-src="${esc(song.previewUrl)}" data-title="${esc(song.title)}" aria-label="Play preview of ${esc(song.title)}"><span class="ic-play" aria-hidden="true"></span><span class="ic-pause" aria-hidden="true"></span></button>` : ""}</div>
-      <div class="grow song-row-meta"><div class="song-title">${esc(song.title)}</div><div class="song-artist">${esc(song.artist)}${song.album ? " · " + esc(song.album) : ""}</div><div class="song-progress" aria-hidden="true"><i></i></div></div>
-      ${((state.editDraft && state.editDraft.songs) || []).some((x) => x.trackId === song.trackId)
+      <div class="song-thumb" style="background-image:url('${esc(songArt(song.artworkUrl, 120))}')">${thumbPlay}</div>
+      <div class="grow song-row-meta"><div class="song-title">${esc(song.title)}</div><div class="song-artist">${esc(song.artist)}${song.album && !sp ? " · " + esc(song.album) : ""}</div>${sp ? "" : `<div class="song-progress" aria-hidden="true"><i></i></div>`}</div>
+      ${sp && spOpenUrl(song) ? `<a class="sp-link" href="${esc(spOpenUrl(song))}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(song.title)} in Spotify">${spIcon(21)}</a>` : ""}
+      ${added
         ? `<span class="tiny song-added">Added</span>`
         : `<button type="button" class="btn sm primary" data-act="song-pick" data-id="${i}" aria-label="Add ${esc(song.title)}">Add</button>`}
     </div>`;
@@ -865,7 +934,11 @@
     if (ss.loading) html += `<p class="tiny" style="margin-top:8px"><span class="spin"></span> Searching…</p>`;
     if (ss.error) html += `<div class="err">${esc(ss.error)}</div>`;
     if (!ss.loading && ss.q && !ss.error && !(ss.results || []).length) html += `<p class="tiny" style="margin-top:8px">No songs found for “${esc(ss.q)}”. Try the artist name too.</p>`;
-    if ((ss.results || []).length) html += `<div class="song-results">${ss.results.map(songSearchRow).join("")}</div><p class="tiny" style="margin-top:6px">Previews courtesy of Apple Music.</p>`;
+    if ((ss.results || []).length) {
+      html += `<div class="song-results">${ss.results.map(songSearchRow).join("")}</div>`;
+      if (ss.hasMore) html += `<button type="button" class="btn sm ghost sp-more" data-act="song-more"${ss.loadingMore ? " disabled" : ""}>${ss.loadingMore ? "Loading…" : "Show more"}</button>`;
+      html += ss.source === "spotify" ? spCredit("Search results from Spotify. Tap play to listen in the Spotify player.") : `<p class="tiny" style="margin-top:6px">Previews courtesy of Apple Music.</p>`;
+    }
     if (list.length) html += `<button type="button" class="btn sm ghost" style="margin-top:8px" data-act="song-cancel-change">Done adding</button>`;
     return html;
   }
@@ -884,10 +957,12 @@
     if (ss.error) html += `<div class="err">${esc(ss.error)}</div>`;
     if (!ss.loading && ss.q && !ss.error && !(ss.results || []).length) html += `<p class="tiny" style="margin-top:8px">No artists found for “${esc(ss.q)}”.</p>`;
     if ((ss.results || []).length) html += `<div class="artist-results">${ss.results.map((a, i) => {
-      const on = list.some((x) => x.artistId === a.artistId);
+      const on = list.some((x) => sameArtist(x, a));
       const art = a.artworkUrl ? `<span class="artist-av" style="background-image:url('${esc(songArt(a.artworkUrl, 200))}')"></span>` : `<span class="artist-av letter">${esc((a.name || "?").charAt(0))}</span>`;
-      return `<button type="button" class="artist-result${on ? " on" : ""}" data-act="artist-pick" data-id="${i}" ${on ? "disabled" : ""}>${art}<span class="grow">${esc(a.name)}</span>${on ? "<span class=\"tiny\">Added</span>" : ""}</button>`;
-    }).join("")}</div><p class="tiny" style="margin-top:6px">Artist info from Apple Music search.</p>`;
+      const btn = `<button type="button" class="artist-result${on ? " on" : ""}" data-act="artist-pick" data-id="${i}" ${on ? "disabled" : ""}>${art}<span class="grow">${esc(a.name)}</span>${on ? "<span class=\"tiny\">Added</span>" : ""}</button>`;
+      const link = isSpotify(a) && a.artistUrl ? `<a class="sp-link" href="${esc(a.artistUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(a.name)} in Spotify">${spIcon(21)}</a>` : "";
+      return `<div class="artist-result-row">${btn}${link}</div>`;
+    }).join("")}</div>${ss.hasMore ? `<button type="button" class="btn sm ghost sp-more" data-act="artist-more"${ss.loadingMore ? " disabled" : ""}>${ss.loadingMore ? "Loading…" : "Show more"}</button>` : ""}${ss.source === "spotify" ? spCredit("Artists from Spotify.") : `<p class="tiny" style="margin-top:6px">Artist info from Apple Music search.</p>`}`;
     return html;
   }
 
@@ -7178,7 +7253,8 @@
       const used = await KandiTrades.handle(act, el, extra, id);
       if (used) return;
     }
-    if (act === "song-play") { toggleSong(el); return; }
+    if (act === "song-play") { closeSpDock(); toggleSong(el); return; }
+    if (act === "song-spotify") { openSpDock(el); return; }
     if (SC && act && act.indexOf("screw-") === 0) {
       try { await SC.handle(act, el); } catch (err) { toast((err && err.message) || "Something went wrong.", "err"); }
       return;
@@ -7355,10 +7431,26 @@
           const data = await api("/api/music/search?q=" + encodeURIComponent(q));
           if (state.songSearch !== ss || ss.q !== q) return;
           ss.results = data.results || [];
+          ss.source = data.source || ""; ss.hasMore = Boolean(data.hasMore); ss.nextOffset = Number(data.nextOffset) || 0; ss.loadingMore = false;
         } catch (e) {
-          ss.results = []; ss.error = e.message || "Search failed. Try again.";
+          ss.results = []; ss.hasMore = false; ss.error = e.message || "Search failed. Try again.";
         }
         ss.loading = false; render(); return;
+      }
+      if (act === "song-more" || act === "artist-more") {
+        const ss = act === "song-more" ? state.songSearch : state.artistSearch;
+        if (!ss || !ss.hasMore || ss.loadingMore || !ss.q) return;
+        ss.loadingMore = true; ss.error = ""; render();
+        try {
+          const data = await api("/api/music/search?" + (act === "artist-more" ? "type=artist&" : "") + "q=" + encodeURIComponent(ss.q) + "&offset=" + encodeURIComponent(ss.nextOffset || 0));
+          if ((act === "song-more" ? state.songSearch : state.artistSearch) !== ss) return;
+          const same = act === "song-more" ? sameSong : sameArtist;
+          for (const r of (data.results || [])) if (!ss.results.some((x) => same(x, r))) ss.results.push(r);
+          ss.hasMore = Boolean(data.hasMore); ss.nextOffset = Number(data.nextOffset) || 0;
+        } catch (e) {
+          ss.error = e.message || "Couldn't load more. Try again.";
+        }
+        ss.loadingMore = false; render(); return;
       }
       if (act === "song-pick") {
         const ss = state.songSearch || { results: [] };
@@ -7367,7 +7459,7 @@
         if (song && d) {
           d.songs = d.songs || [];
           if (d.songs.length >= MAX_SONGS) toast("You can add up to " + MAX_SONGS + " songs.", "warn");
-          else if (!d.songs.some((x) => x.trackId === song.trackId)) { stopSong(); d.songs.push(song); toast("Added “" + song.title + "”"); }
+          else if (!d.songs.some((x) => sameSong(x, song))) { stopSong(); d.songs.push(song); toast("Added “" + song.title + "”"); }
           if (d.songs.length >= MAX_SONGS) ss.open = false;
         }
         render(); return;
@@ -7389,8 +7481,9 @@
           const data = await api("/api/music/search?type=artist&q=" + encodeURIComponent(q));
           if (state.artistSearch !== ss || ss.q !== q) return;
           ss.results = data.results || [];
+          ss.source = data.source || ""; ss.hasMore = Boolean(data.hasMore); ss.nextOffset = Number(data.nextOffset) || 0; ss.loadingMore = false;
         } catch (e) {
-          ss.results = []; ss.error = e.message || "Search failed. Try again.";
+          ss.results = []; ss.hasMore = false; ss.error = e.message || "Search failed. Try again.";
         }
         ss.loading = false; render(); return;
       }
@@ -7401,7 +7494,7 @@
         if (artist && d) {
           d.artists = d.artists || [];
           if (d.artists.length >= MAX_ARTISTS) toast("You can add up to " + MAX_ARTISTS + " top artists.", "warn");
-          else if (!d.artists.some((x) => x.artistId === artist.artistId)) { d.artists.push(artist); toast("Added “" + artist.name + "”"); }
+          else if (!d.artists.some((x) => sameArtist(x, artist))) { d.artists.push(artist); toast("Added “" + artist.name + "”"); }
         }
         render(); return;
       }
@@ -7905,6 +7998,7 @@
         render(); return;
       }
       if (act === "logout") {
+        closeSpDock();
         if (pushPlugin()) { try { await pushForgetToken(); } catch (_) {} }
         try { await api("/api/logout", { method: "POST", body: {} }); } catch (_) { /* still sign out locally */ }
         state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = "";
@@ -9521,7 +9615,7 @@
 
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
-  const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
+  const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
     "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "admin-delete-user", "admin-delete-cancel",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",

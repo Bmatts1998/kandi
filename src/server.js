@@ -46,6 +46,7 @@ const founding = require("./founding");
 const iap = require("./iap");
 const mailer = require("./email");
 const songs = require("./song");
+const music = require("./music");
 const followRules = require("./follow-rules");
 const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
@@ -919,7 +920,7 @@ app.put("/api/me", auth, async (req, res) => {
     const raw = body.topArtists || [];
     if (raw.length > songs.MAX_ARTISTS) return res.status(400).json({ error: "You can add up to " + songs.MAX_ARTISTS + " top artists.", field: "topArtists" });
     const clean = songs.normalizeArtistList(raw);
-    if (clean.length !== new Set(raw.map((x) => x && Number(x.artistId))).size) return res.status(400).json({ error: "Pick your top artists from the search results.", field: "topArtists" });
+    if (raw.some((x) => !songs.normalizeArtist(x))) return res.status(400).json({ error: "Pick your top artists from the search results.", field: "topArtists" });
     artistList = clean;
   }
   // My songs: up to 5 picks from /api/music/search, in order. Omitted = unchanged.
@@ -930,7 +931,7 @@ app.put("/api/me", auth, async (req, res) => {
     const raw = body.songs || [];
     if (raw.length > songs.MAX_SONGS) return res.status(400).json({ error: "You can add up to " + songs.MAX_SONGS + " songs.", field: "songs" });
     const clean = songs.normalizeSongList(raw);
-    if (clean.length !== new Set(raw.map((x) => x && Number(x.trackId))).size) return res.status(400).json({ error: "Pick your songs from the search results.", field: "songs" });
+    if (raw.some((x) => !songs.normalizeSong(x))) return res.status(400).json({ error: "Pick your songs from the search results.", field: "songs" });
     songList = clean;
     favoriteSong = songList[0] ? JSON.stringify(songList[0]) : "";
   } else if (body.favoriteSong !== undefined) {
@@ -943,7 +944,7 @@ app.put("/api/me", auth, async (req, res) => {
     }
     // Older clients edit only the first slot.
     const first = favoriteSong ? JSON.parse(favoriteSong) : null;
-    songList = first ? [first, ...songList.slice(1).filter((x) => x.trackId !== first.trackId)].slice(0, songs.MAX_SONGS) : songList.slice(1);
+    songList = first ? [first, ...songList.slice(1).filter((x) => songs.songKey(x) !== songs.songKey(first))].slice(0, songs.MAX_SONGS) : songList.slice(1);
     if (!first && songList[0]) favoriteSong = JSON.stringify(songList[0]);
   }
   await db.prepare(`UPDATE users SET name=?, bio=?, vibes=?, looking=?, prompts=?, age=?, gender=?, pronouns=?, interested_in=?, favorite_artists=?, favorite_festival=?, favorite_venue=?, favorite_hangout=?, kandi_trades=?, rave_totem=?, years_raving=?, sex=?, height_in=?, hobbies=?, favorite_tunes=?, show_upcoming=?, date_of_birth=?, home_location=?, instagram=?, facebook=?, spotify=?, top_artists=?, favorite_song=?, songs=?, meet_intent=? WHERE id=?`).run(
@@ -1881,16 +1882,16 @@ app.get("/api/share/:username", async (req, res) => {
   });
 });
 
-// Song search for the "Favorite song" picker (Apple iTunes Search API, cached + rate-limited).
+// Song and artist search for the My songs / Top artists pickers.
+// Spotify catalog search when SPOTIFY_CLIENT_ID/SECRET are set (10 per page, "Show more" sends
+// offset); otherwise, or if Spotify errors, the Apple iTunes Search API. Both are cached + rate-limited.
 app.get("/api/music/search", auth, async (req, res) => {
   try {
     const kind = String(req.query.type || req.query.entity || "song").toLowerCase();
     const q = req.query.q || req.query.term || "";
-    const out = (kind === "artist" || kind === "musicartist")
-      ? await songs.searchArtists(q, { userId: req.user.id })
-      : await songs.searchSongs(q, { userId: req.user.id });
+    const out = await music.searchMusic((kind === "artist" || kind === "musicartist") ? "artist" : "song", q, { userId: req.user.id, offset: req.query.offset });
     res.setHeader("Cache-Control", "private, max-age=300");
-    res.json({ results: out.results });
+    res.json({ results: out.results, source: out.source, hasMore: out.hasMore, nextOffset: out.nextOffset });
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message || "Search failed." });
   }

@@ -1,7 +1,8 @@
 "use strict";
 
-// "Favorite song" for profiles: Apple iTunes Search API (free, no key) behind a
-// cached, rate-limited proxy, plus strict validation of what gets stored.
+// Songs and artists for profiles. Search: Spotify (src/spotify.js, when configured) with the
+// Apple iTunes Search API (free, no key) behind a cached, rate-limited proxy as the fallback.
+// Also strict validation of everything that gets stored, for both catalogs.
 
 const SEARCH_URL = "https://itunes.apple.com/search";
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -37,9 +38,30 @@ function bigArtwork(url, size) {
   return String(url || "").replace(/\/\d+x\d+(bb|cc)?(-\d+)?\.(jpg|png|webp)$/i, `/${px}x${px}bb.jpg`);
 }
 
+const spotify = require("./spotify");
+
+// Spotify songs are stored as { trackId: "<22-char Spotify id>", source: "spotify", ... }.
+// iTunes songs (everything saved before Spotify search) keep their numeric trackId and have no
+// `source` field, so existing profiles round-trip byte-for-byte.
+function normalizeSpotifySong(raw) {
+  const id = String(raw.trackId || "");
+  if (!spotify.SPOTIFY_ID.test(id)) return null;
+  const title = clip(raw.title != null ? raw.title : raw.trackName, 160);
+  const artist = clip(raw.artist != null ? raw.artist : raw.artistName, 160);
+  if (!title || !artist) return null;
+  return {
+    trackId: id, source: "spotify", title, artist,
+    album: clip(raw.album, 160),
+    artworkUrl: spotify.httpsUrl(raw.artworkUrl, spotify.IMG_HOST),
+    previewUrl: "",
+    trackViewUrl: "https://open.spotify.com/track/" + id,
+  };
+}
+
 // Accepts an iTunes result or our stored shape. Returns a clean object or null.
 function normalizeSong(raw) {
   if (!raw || typeof raw !== "object") return null;
+  if (raw.source === "spotify") return normalizeSpotifySong(raw);
   const trackId = Number(raw.trackId);
   if (!Number.isSafeInteger(trackId) || trackId <= 0) return null;
   const title = clip(raw.title != null ? raw.title : raw.trackName, 160);
@@ -130,6 +152,16 @@ async function searchSongs(term, { userId, fetchImpl } = {}) {
 
 const MAX_SONGS = 5;
 
+// Identity used to dedupe a list: "spotify:<id>" or the numeric iTunes id.
+function songKey(song) {
+  if (!song) return "";
+  return song.source === "spotify" ? "spotify:" + song.trackId : "apple:" + song.trackId;
+}
+function artistKey(a) {
+  if (!a) return "";
+  return a.source === "spotify" ? "spotify:" + a.artistId : "apple:" + a.artistId;
+}
+
 // A clean list of up to 5 songs (no duplicates). Invalid entries are dropped.
 function normalizeSongList(list) {
   if (!Array.isArray(list)) return [];
@@ -137,8 +169,8 @@ function normalizeSongList(list) {
   const seen = new Set();
   for (const raw of list) {
     const song = normalizeSong(raw);
-    if (!song || seen.has(song.trackId)) continue;
-    seen.add(song.trackId);
+    if (!song || seen.has(songKey(song))) continue;
+    seen.add(songKey(song));
     out.push(song);
     if (out.length >= MAX_SONGS) break;
   }
@@ -215,8 +247,17 @@ async function searchArtists(term, { userId, fetchImpl } = {}) {
 
 const MAX_ARTISTS = 5;
 
+function normalizeSpotifyArtist(raw) {
+  const id = String(raw.artistId || "");
+  if (!spotify.SPOTIFY_ID.test(id)) return null;
+  const name = clip(raw.name != null ? raw.name : raw.artistName, 160);
+  if (!name) return null;
+  return { artistId: id, source: "spotify", name, artworkUrl: spotify.httpsUrl(raw.artworkUrl, spotify.IMG_HOST), artistUrl: "https://open.spotify.com/artist/" + id };
+}
+
 function normalizeArtist(raw) {
   if (!raw || typeof raw !== "object") return null;
+  if (raw.source === "spotify") return normalizeSpotifyArtist(raw);
   const artistId = Number(raw.artistId);
   if (!Number.isSafeInteger(artistId) || artistId <= 0) return null;
   const name = clip(raw.name != null ? raw.name : raw.artistName, 160);
@@ -233,8 +274,8 @@ function normalizeArtistList(list) {
   const seen = new Set();
   for (const raw of list) {
     const a = normalizeArtist(raw);
-    if (!a || seen.has(a.artistId)) continue;
-    seen.add(a.artistId);
+    if (!a || seen.has(artistKey(a))) continue;
+    seen.add(artistKey(a));
     out.push(a);
     if (out.length >= MAX_ARTISTS) break;
   }
@@ -251,5 +292,5 @@ function parseStoredArtists(val) {
   }
 }
 
-module.exports = { normalizeSong, parseStoredSong, normalizeSongList, parseStoredSongs, searchSongs, searchArtists, normalizeArtist, normalizeArtistList, parseStoredArtists, bigArtwork, MAX_SONGS, MAX_ARTISTS };
+module.exports = { songKey, artistKey, normalizeSong, parseStoredSong, normalizeSongList, parseStoredSongs, searchSongs, searchArtists, normalizeArtist, normalizeArtistList, parseStoredArtists, bigArtwork, MAX_SONGS, MAX_ARTISTS };
 

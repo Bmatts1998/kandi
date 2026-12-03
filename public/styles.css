@@ -1023,3 +1023,24 @@ body.safety-dock-on .toast { bottom: calc(var(--tabbar-h) + 92px + env(safe-area
 .lu-blk.me small { color: #2b1200; }
 .lu-row + div, .lu-tl + div, .lu-tl + .lu-note { margin-top: 12px; }
 .lu-tl { padding-bottom: 18px; }
+
+/* ---- Spotify catalog search + official embed player ---- */
+.sp-ico { flex: 0 0 auto; color: #1ed760; display: block; }
+.sp-credit { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.sp-credit span { min-width: 0; }
+.sp-link { flex: 0 0 auto; display: grid; place-items: center; width: 32px; height: 44px; color: #1ed760; text-decoration: none; }
+.sp-link:active { opacity: .7; }
+.song-am.sp-open { display: inline-flex; align-items: center; gap: 8px; }
+.sp-more { width: 100%; margin-top: 10px; }
+.artist-result-row { display: flex; align-items: center; gap: 4px; }
+.artist-result-row .artist-result { flex: 1 1 auto; width: auto; min-width: 0; }
+.sp-dock { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); width: 100%; max-width: 620px; bottom: 0;
+  background: #111; border-top: 1px solid rgba(30,215,96,.45); padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
+.sp-dock-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.sp-dock-nm { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--muted, #a1a1a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-dock-nm b { color: #fff; font-weight: 700; }
+.sp-dock-open { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #1ed760; text-decoration: none; white-space: nowrap; }
+.sp-dock-x { width: 36px; height: 36px; flex: 0 0 auto; }
+.sp-dock-frame { display: block; width: 100%; height: 80px; border: 0; border-radius: 12px; background: #000; }
+body.sp-dock-on #app { padding-bottom: 130px; }
+@media (max-width: 430px) { .sp-dock { max-width: none; } }

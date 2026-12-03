@@ -98,6 +98,18 @@ For a real launch you’ll want:
 6. **Moderation.** There is report/block storage, but no admin review queue or photo moderation yet. You’ll need a process (and probably tooling) before opening this to strangers.
 7. **Legal.** Terms of service, privacy policy, and dating-app specific consent / safety copy, plus age verification stronger than a typed age if you go public.
 
+## Spotify search (My songs and Top artists)
+
+The song and artist pickers search Spotify's catalog from the server (client credentials, no member login).
+Set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` on the web service to turn it on. Without them, or if
+Spotify errors or rate limits, search falls back to the Apple iTunes Search API automatically.
+
+- Development Mode limits: 10 results per page ("Show more" pages up to 40), no `preview_url`, app owner needs Spotify Premium.
+- Playback is Spotify's official embed player, never a raw MP3.
+- Results are cached 24 hours; tokens are cached until they expire; 429s and repeated errors pause Spotify and use the fallback.
+- Songs and artists saved before this keep working: they stay iTunes-shaped (numeric id). New Spotify picks are stored with `source: "spotify"` and a 22-character Spotify id.
+- `SPOTIFY_API_BASE` and `SPOTIFY_ACCOUNTS_BASE` exist only so tests can point at a local mock server.
+
 ## What’s intentionally not in v1
 
 - Stripe keys (optional until launch) and Apple In-App Purchase for iOS
