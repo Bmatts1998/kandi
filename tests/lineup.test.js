@@ -207,6 +207,17 @@ describe("show lineup API", () => {
     assert.equal(r.data.lineup.multiStage, true);
   });
 
+  test("a resync keeps headliner/support roles set by the importer", async () => {
+    const boston = client(srv.base);
+    await boston("POST", "/api/login", { username: "boston", password: "test-pass-123" });
+    const raw = new DatabaseSync(srv.dbPath);
+    raw.prepare(`UPDATE sets_lineup SET role='headliner' WHERE event_id='lu-vr' AND artist='Virtual Riot'`).run();
+    raw.close();
+    await boston("POST", "/api/admin/lineups/resync", {});
+    const r = await boston("GET", "/api/events/lu-vr/sets");
+    assert.equal(r.data.sets.find((s) => s.artist === "Virtual Riot").role, "headliner");
+  });
+
   test("a resync keeps admin-entered times", async () => {
     const boston = client(srv.base);
     await boston("POST", "/api/login", { username: "boston", password: "test-pass-123" });
