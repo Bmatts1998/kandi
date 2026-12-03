@@ -406,7 +406,7 @@ async function syncImportedSets(db, events) {
           const nextEnd = realStart ? realEnd : (nextStart ? (row.ends_at || "") : "");
           if (row.starts_at && !nextStart) cleared += 1;
           await db.prepare(`
-            UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, import_key=?, sort_order=?, role=?, status='approved', updated_at=datetime('now')
+            UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, import_key=?, sort_order=?, role=COALESCE(NULLIF(?, ''), role), status='approved', updated_at=datetime('now')
             WHERE id=?
           `).run(item.artist, item.stage || row.stage || "", nextStart, nextEnd, importKey(item.artist, item.stage || row.stage || "", nextStart), item.sortOrder, item.role || "", row.id);
           upserted += 1;
