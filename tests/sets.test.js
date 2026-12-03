@@ -144,7 +144,7 @@ describe("set-time matching API", () => {
   });
   after(() => srv && srv.stop());
 
-  test("admin can add a set, going users can star it, suggestions need approval", async () => {
+  test("admin can add a set, going users can star it, members can never add or edit sets", async () => {
     const boston = client(srv.base);
     const alice = client(srv.base);
     const bob = client(srv.base);
@@ -164,15 +164,14 @@ describe("set-time matching API", () => {
     r = await bob("POST", "/api/events/sets-test-yheti/going", { going: true });
     assert.equal(r.status, 200, r.data.error);
 
+    // Even a member who is going cannot suggest or add a set: lineups are admin-only.
     r = await alice("POST", "/api/events/sets-test-yheti/sets", { artist: "Toadface", startsAt: "11:00 PM", endsAt: "12:30 AM" });
-    assert.equal(r.status, 200, r.data.error);
-    assert.equal(r.data.pending, true);
-    assert.equal(r.data.set.status, "pending");
-    const suggestedId = r.data.set.id;
-
+    assert.equal(r.status, 403);
+    r = await alice("POST", "/api/admin/events/sets-test-yheti/sets", { artist: "Toadface" });
+    assert.ok([401, 403, 404].includes(r.status));
     r = await alice("GET", "/api/events/sets-test-yheti/sets");
     assert.equal(r.status, 200);
-    assert.equal((r.data.sets || []).length, 0, "pending suggestions stay off the public lineup");
+    assert.equal((r.data.sets || []).length, 0, "nothing was added by a member");
 
     r = await boston("POST", "/api/admin/events/sets-test-yheti/sets", { artist: "Yheti", startsAt: "12:30 AM", endsAt: "2:00 AM" });
     assert.equal(r.status, 200, r.data.error);
@@ -180,9 +179,14 @@ describe("set-time matching API", () => {
     const yhetiId = r.data.set.id;
     assert.equal(r.data.set.startLabel, "12:30 AM");
 
-    r = await boston("POST", "/api/admin/sets/" + suggestedId + "/review", { decision: "approve" });
+    r = await boston("POST", "/api/admin/events/sets-test-yheti/sets", { artist: "Toadface", startsAt: "11:00 PM", endsAt: "12:30 AM" });
     assert.equal(r.status, 200, r.data.error);
     assert.equal(r.data.set.status, "approved");
+    const toadId = r.data.set.id;
+    r = await alice("PUT", "/api/admin/sets/" + toadId, { artist: "Hacked" });
+    assert.ok([401, 403, 404].includes(r.status));
+    r = await alice("DELETE", "/api/admin/sets/" + toadId);
+    assert.ok([401, 403, 404].includes(r.status));
 
     r = await alice("POST", "/api/sets/" + yhetiId + "/catch", { catching: true });
     assert.equal(r.status, 200, r.data.error);

@@ -937,9 +937,9 @@ function installSets({
     if (!ev || ev.is_example || String(ev.status || "active") === "removed") {
       return res.status(404).json({ error: "Event not found." });
     }
-    const going = await isGoingTo(db(), req.user.id, ev);
+    // Lineups are admin-only: members star sets and ask to be notified, but never add or edit artists.
     const admin = isAdminUser(req.user);
-    if (!going && !admin) return res.status(403).json({ error: "Mark yourself as going before you add a set." });
+    if (!admin) return res.status(403).json({ error: "Only admins can add or edit lineups." });
     const fields = validateSetFields({
       artist: req.body && req.body.artist,
       stage: req.body && req.body.stage,

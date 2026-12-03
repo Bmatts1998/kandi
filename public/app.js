@@ -4375,22 +4375,10 @@
     }).join("");
     return `<div class="lu-tl" style="grid-template-columns:34px repeat(${stageNames.length},minmax(84px,1fr))"><div class="lu-tl-hrs" style="height:${hours * PX}px">${hourLabels}</div>${cols}</div>`;
   }
+  // Members can't add or edit artists/sets: only admins update lineups. Members just star sets.
   function luSuggest(e) {
-    if (eventIsOver(e)) return "";
-    if (!e.imGoing) return `<p class="lu-note tiny">Mark yourself as going to star sets and suggest set times.</p>`;
-    const open = state.drafts.suggestSetFor === String(e.id);
-    let html = `<button type="button" class="btn sm ghost" style="margin:0 14px 12px" data-act="toggle-suggest-set" data-id="${esc(e.id)}">${open ? "Close suggestion" : "Suggest a set time"}</button>`;
-    if (open) {
-      html += `<div class="suggest-set" style="margin:0 14px 12px">
-        <p class="tiny">Know who plays when? Add the artist, stage, and times. Boston approves it before it shows.</p>
-        <input data-field="suggestArtist" placeholder="Artist" value="${esc(state.drafts.suggestArtist || "")}" style="margin-top:8px" />
-        <input data-field="suggestStage" placeholder="Stage (optional)" value="${esc(state.drafts.suggestStage || "")}" style="margin-top:8px" />
-        <div class="row"><input data-field="suggestStart" placeholder="Start (e.g. 11:30 PM)" value="${esc(state.drafts.suggestStart || "")}" />
-          <input data-field="suggestEnd" placeholder="End (optional)" value="${esc(state.drafts.suggestEnd || "")}" /></div>
-        <button type="button" class="btn sm primary" style="margin-top:8px" data-act="suggest-set" data-id="${esc(e.id)}">Send suggestion</button>
-      </div>`;
-    }
-    return html;
+    if (eventIsOver(e) || e.imGoing) return "";
+    return `<p class="lu-note tiny">Mark yourself as going to star the sets you're catching.</p>`;
   }
   function luAdminTools(e) {
     if (!(state.me && state.me.isAdmin)) return "";
@@ -4408,7 +4396,7 @@
     html += `<button type="button" class="btn sm ghost" style="margin:0 14px 12px" data-act="open-admin-lineups" data-id="${esc(e.id)}">Edit set times (admin)</button>`;
     return html;
   }
-  // The expanded body: day tabs, list/timeline, rows, notify + suggest.
+  // The expanded body: day tabs, list/timeline, rows, notify (+ admin tools).
   function lineupBody(e, info) {
     const id = String(e.id);
     let html = "";
@@ -8655,28 +8643,6 @@
         loadEvents().catch(() => {});
         return;
       }
-      if (act === "toggle-suggest-set") {
-        state.drafts.suggestSetFor = state.drafts.suggestSetFor === String(id) ? "" : String(id);
-        render(); return;
-      }
-      if (act === "suggest-set") {
-        const artist = (state.drafts.suggestArtist || "").trim();
-        if (!artist) { toast("Add the artist or set name.", "err"); return; }
-        const data = await api("/api/events/" + encodeURIComponent(id) + "/sets", { method: "POST", body: {
-          artist,
-          stage: state.drafts.suggestStage || "",
-          startsAt: state.drafts.suggestStart || "",
-          endsAt: state.drafts.suggestEnd || "",
-        } });
-        state.drafts.suggestArtist = "";
-        state.drafts.suggestStage = "";
-        state.drafts.suggestStart = "";
-        state.drafts.suggestEnd = "";
-        state.drafts.suggestSetFor = "";
-        toast(data.pending ? "Suggestion sent. It'll show up once it's approved." : "Set added.");
-        await loadEventSets(id);
-        render(); return;
-      }
       if (act === "discover-same-sets") {
         state.filters.sets = id || "same";
         state.tab = "discover";
@@ -9436,7 +9402,7 @@
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
-    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-suggest-set", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "admin-delete-user", "admin-delete-cancel",
+    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "admin-delete-user", "admin-delete-cancel",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",
