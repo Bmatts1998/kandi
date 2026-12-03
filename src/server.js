@@ -20,7 +20,8 @@ const referrals = require("./referrals");
 const { normalizeMeetIntent, canConnect, visibleInMode, resolveMode, allowedModes, matchKindFromMode, backfillMatchKinds } = require("./meet-intent");
 const { installGroups } = require("./group-routes");
 const { installSocialExtras } = require("./social-extras");
-const { savePhotoFile, sendUploadedMedia, startPhotoBackfill, removePhotoFile, removePhotoFilesForUser, registerStoredPhotoFile, MAX_UPLOAD_BYTES } = require("./photo");
+const { savePhotoFile, sendUploadedMedia, startPhotoBackfill, removePhotoFile, removePhotoFilesForUser, registerStoredPhotoFile, setMediaScanHook, MAX_UPLOAD_BYTES } = require("./photo");
+const mediaScan = require("./media-scan");
 const objectStore = require("./object-store");
 const { installObjectStoreRoutes } = require("./object-store-routes");
 const { eventKey, chipLabel } = require("./event-key");
@@ -187,6 +188,13 @@ app.get("/uploads/:id", async (req, res, next) => {
     // Videos are too big for the photo cache; keep a few in memory so iPhone range requests stay fast.
     // Object-stored files redirect to a signed or public URL and never load the blob through Render.
     const vid = String(req.params.id || "");
+    if (await mediaScan.isFileHeld(db, vid)) {
+      const viewer = await getUserFromReq(req);
+      const row = await db.prepare(`SELECT user_id FROM photo_files WHERE id=?`).get(vid);
+      const owner = row && viewer && Number(row.user_id) === Number(viewer.id);
+      const admin = viewer && isAdminUser(viewer);
+      if (!owner && !admin) return res.status(404).end();
+    }
     if (await sendUploadedMedia(req, res, db)) return;
     const cached = videoTools.cacheGet(vid);
     if (cached) {
@@ -349,7 +357,7 @@ async function auth(req, res, next) {
       return res.status(403).json({ error: BANNED_ERROR, code: "banned" });
     }
     if (ageCheck.isUnder18(user) && !allowedWhileAgeBlocked(req)) {
-      return res.status(403).json({ error: "Raveheart is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" });
+      return res.status(403).json({ error: "Raveheart is 18+, so this account can't be used.", code: "age_blocked" });
     }
     if (mailer.isLocked(user) && !allowedWhileUnverified(req)) {
       return res.status(403).json({ error: "Confirm your email to start using Raveheart.", code: "email_unverified" });
@@ -395,7 +403,7 @@ async function saveUserPhotos(userId, photos) {
   await db.prepare(`UPDATE users SET photos=? WHERE id=?`).run(JSON.stringify(photos), userId);
   const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(userId);
   await referrals.maybeQualifyReferral(db, fresh);
-  return publicUser(fresh);
+  return publicUser(fresh, { includeHeld: true, ...selfEmailExtra(fresh) });
 }
 
 async function deletePhotoFileIfOwned(fileId, userId) {
@@ -422,6 +430,10 @@ function parseJsonList(val, fallback) {
 
 function publicUser(u, extra) {
   if (!u) return null;
+  const opts = Object.assign({}, extra || {});
+  const includeHeld = Boolean(opts.includeHeld);
+  delete opts.includeHeld;
+  extra = opts;
   return {
     id: Number(u.id),
     username: u.username,
@@ -431,8 +443,8 @@ function publicUser(u, extra) {
     vibes: parseJsonList(u.vibes, []),
     looking: parseJsonList(u.looking, []),
     prompts: parseJsonList(u.prompts, []),
-    photos: photosOnly(parseJsonList(u.photos, [])),
-    media: parseJsonList(u.photos, []).filter(Boolean),
+    photos: mediaScan.visibleMedia(photosOnly(parseJsonList(u.photos, [])), { includeHeld }),
+    media: mediaScan.visibleMedia(parseJsonList(u.photos, []).filter(Boolean), { includeHeld }),
     events: parseJsonList(u.events, []),
     gender: u.gender || "",
     pronouns: u.pronouns || "",
@@ -512,6 +524,9 @@ function selfEmailExtra(user) {
     emailVerified: Boolean(user.email_verified_at),
     emailLocked: mailer.isLocked(user),
     emailVerificationOn: mailer.verificationActive(),
+    emailNudge: Boolean(mailer.verificationActive() && user.email && !user.email_verified_at && !mailer.isLocked(user)),
+    needsDateOfBirth: !user.date_of_birth,
+    includeHeld: true,
     allowLinkFollows: followRules.shareFollowEnabled(user),
     isAdmin: isAdminUser(user),
     hideSets: sets.publicHideSets(user),
@@ -568,6 +583,19 @@ const moderation = moderationLib.createModeration({
   notifyPush: (userId, payload) => { try { push.notify(userId, payload, {}).catch(() => {}); } catch (_) { /* push not ready */ } },
   publicBase: () => mailer.publicBase(null),
 });
+setMediaScanHook(async ({ db: hookDb, fileId, userId, buffer, mime }) => {
+  let user = null;
+  try { user = await hookDb.prepare(`SELECT * FROM users WHERE id=?`).get(userId); } catch (_) {}
+  return mediaScan.reviewUpload({
+    db: hookDb,
+    user,
+    fileId,
+    buffer,
+    mime,
+    photoUrl: "/uploads/" + fileId,
+    createReport: (opts) => moderation.createReport(opts),
+  });
+});
 
 function parseProfileDob(raw, { required = false } = {}) {
   if (raw == null || String(raw).trim() === "") {
@@ -585,7 +613,6 @@ app.post("/api/signup", async (req, res) => {
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
   const name = String(req.body.name || "").trim().replace(/\s+/g, " ");
-  const age = Number(req.body.age);
   if (!/^[a-z0-9_]{3,20}$/.test(username)) return res.status(400).json({ error: "Username must be 3–20 letters, numbers, or underscores." });
   const emailCheck = mailer.validateEmail(req.body.email);
   if (emailCheck.error) return res.status(400).json({ error: emailCheck.error, field: "email" });
@@ -593,14 +620,17 @@ app.post("/api/signup", async (req, res) => {
   if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
   if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
   if (name.length > 40) return res.status(400).json({ error: "Keep your name to 40 characters or fewer." });
-  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: "Raveheart is 18+. Enter an age between 18 and 99." });
   if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Service and Privacy Policy to create an account." });
   const nameBad = contentRejected(name);
   if (nameBad) return res.status(400).json({ error: nameBad });
-  const dob = parseProfileDob(req.body.dateOfBirth || req.body.date_of_birth, { required: false });
-  if (dob && dob.error) return res.status(400).json({ error: dob.error });
-  if (dob && dob.age != null && dob.age !== age) {
-    // Birthday is the source of truth for 18+.
+  const dob = parseProfileDob(req.body.dateOfBirth || req.body.date_of_birth, { required: true });
+  if (dob.error) return res.status(400).json({ error: dob.error, field: "dateOfBirth" });
+  const age = dob.age;
+  if (req.body.age != null && String(req.body.age).trim() !== "") {
+    const stated = Number(req.body.age);
+    if (Number.isInteger(stated) && stated !== age) {
+      return res.status(400).json({ error: "The age you entered doesn't match your date of birth.", field: "dateOfBirth" });
+    }
   }
   const homeLocation = homeCity.cleanHomeLocation(clipText(req.body.homeLocation || req.body.home_location || "", 80, ""), 80);
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
@@ -615,7 +645,7 @@ app.post("/api/signup", async (req, res) => {
   let info;
   try {
     const terms = stampAcceptance();
-    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, (dob && dob.value) || null, homeLocation || null, email, mustVerify, meetIntent, gender, selfieGate, terms.at, terms.version);
+    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, email, mustVerify, meetIntent, gender, selfieGate, terms.at, terms.version);
   } catch (err) {
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });
     throw err;
@@ -873,10 +903,32 @@ app.put("/api/me", auth, async (req, res) => {
   }
   let dateOfBirth = req.user.date_of_birth || null;
   if (body.dateOfBirth !== undefined || body.date_of_birth !== undefined) {
-    const dob = parseProfileDob(body.dateOfBirth != null ? body.dateOfBirth : body.date_of_birth, { required: false });
-    if (dob && dob.error) return res.status(400).json({ error: dob.error });
-    dateOfBirth = dob ? dob.value : null;
-    if (dob && dob.age != null) age = dob.age;
+    const raw = body.dateOfBirth != null ? body.dateOfBirth : body.date_of_birth;
+    if (raw != null && String(raw).trim() !== "") {
+      const parsed = founding.parseDob(raw);
+      if (!parsed) return res.status(400).json({ error: "Enter your birthday as YYYY-MM-DD.", field: "dateOfBirth" });
+      const computed = founding.ageFromDob(parsed);
+      if (computed == null) return res.status(400).json({ error: "Enter your birthday as YYYY-MM-DD.", field: "dateOfBirth" });
+      if (computed < 18 || computed > 120) {
+        dateOfBirth = parsed;
+        age = computed;
+        await db.prepare(`UPDATE users SET date_of_birth=?, age=? WHERE id=?`).run(parsed, computed, req.user.id);
+        const blocked = await ageCheck.saveAgeCheck(db, req.user.id, { status: "under18", reason: "date of birth is under 18" });
+        return res.status(403).json({ error: "Raveheart is 18+, so this account can't be used.", code: "age_blocked", user: publicUser(blocked, selfBillingExtra(blocked, req)) });
+      }
+      dateOfBirth = parsed;
+      age = computed;
+    }
+    // Do not clear a birthday once it has been saved.
+  }
+  if (dateOfBirth && body.age != null && body.age !== "") {
+    const stated = Number(body.age);
+    if (Number.isInteger(stated) && stated !== founding.ageFromDob(dateOfBirth)) {
+      return res.status(400).json({ error: "The age you entered doesn't match your date of birth.", field: "dateOfBirth" });
+    }
+    age = founding.ageFromDob(dateOfBirth);
+  } else if (dateOfBirth) {
+    age = founding.ageFromDob(dateOfBirth);
   }
   let homeLocation = req.user.home_location || "";
   if (body.homeLocation !== undefined || body.home_location !== undefined) {
@@ -970,18 +1022,23 @@ app.post("/api/me/photo", auth, async (req, res) => {
       return res.status(400).json({ error: "You can add up to 6 photos. Remove one to add another." });
     }
     let fileId;
+    const scanOut = {};
     try {
-      fileId = await savePhotoFile(db, { userId: req.user.id, buffer: req.file.buffer, mime: req.file.mimetype, uploadDir });
+      fileId = await savePhotoFile(db, { userId: req.user.id, buffer: req.file.buffer, mime: req.file.mimetype, uploadDir, scanOut });
     } catch (normErr) {
       return res.status(normErr.status || 400).json({ error: normErr.message || "Couldn't process that photo." });
     }
-    const entry = { type: "file", url: "/uploads/" + fileId, caption: String((req.body && req.body.caption) || "") };
+    let entry = { type: "file", url: "/uploads/" + fileId, caption: String((req.body && req.body.caption) || "") };
+    entry = mediaScan.stampHeldEntry(entry, scanOut.result) || entry;
     const asMain = req.body && (req.body.main === "1" || req.body.main === "true" || req.body.asMain === "1");
-    if (asMain || photos.length === 0) photos.unshift(entry);
+    if (entry.held) photos.push(entry); // held media never becomes the public main photo
+    else if (asMain || photos.length === 0) photos.unshift(entry);
     else photos.push(entry);
     const user = await saveUserPhotos(req.user.id, photos);
-    console.log("photo-upload ok", { userId: Number(req.user.id), bytesIn: req.file.size, fileId, main: Boolean(asMain) });
-    res.json({ user });
+    console.log("photo-upload ok", { userId: Number(req.user.id), bytesIn: req.file.size, fileId, main: Boolean(asMain), held: Boolean(entry.held) });
+    const payload = { user };
+    if (entry.held) payload.held = true, payload.warning = "That photo was held for review and is not visible to other members.";
+    res.json(payload);
   });
 });
 
@@ -1097,10 +1154,28 @@ app.post("/api/me/video", auth, (req, res) => {
         if (!posterId && done.poster) posterId = await savePhotoFile(db, { userId: req.user.id, buffer: done.poster, mime: "image/jpeg", ext: ".jpg" });
       } catch (_) { posterId = null; /* poster is optional */ }
       const duration = Math.round(Number(done.duration) || Number(req.body && req.body.duration) || 0);
-      list.push({ type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration: Math.min(60, Math.max(0, duration)), caption: "" });
+      let entry = { type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration: Math.min(60, Math.max(0, duration)), caption: "" };
+      if (posterId) {
+        const pRow = await db.prepare(`SELECT scan_status, scan_labels FROM photo_files WHERE id=?`).get(posterId);
+        if (pRow && (pRow.scan_status === "flagged" || pRow.scan_status === "pending")) {
+          let reason = "Automated: possible nudity or sexual content";
+          try {
+            const labels = pRow.scan_labels ? JSON.parse(pRow.scan_labels) : {};
+            if (labels && labels.reason) reason = labels.reason;
+          } catch (_) {}
+          entry = mediaScan.stampHeldEntry(entry, { action: "hold", reason });
+          await mediaScan.markFile(db, videoId, { action: "hold", reason, labels: ["from_poster"] });
+        }
+      }
+      list.push(entry);
       const user = await saveUserPhotos(req.user.id, list);
-      console.log("profile-video ok", { userId: Number(req.user.id), bytes: done.buffer.length, videoId });
-      res.json({ user });
+      console.log("profile-video ok", { userId: Number(req.user.id), bytes: done.buffer.length, videoId, held: Boolean(entry.held) });
+      const payload = { user };
+      if (entry.held) {
+        payload.held = true;
+        payload.warning = "That video was held for review and is not visible to other members.";
+      }
+      res.json(payload);
     } catch (e) {
       console.error("profile video upload failed:", e && (e.message || e));
       res.status(500).json({ error: "Couldn't add that video. Try again." });
@@ -2387,6 +2462,7 @@ async function boot() {
   } catch (err) {
     console.error("Founding backfill failed:", err && err.message);
   }
+  try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);
     if (objectStore.enabled()) {

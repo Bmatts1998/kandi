@@ -441,7 +441,10 @@ async function sendUploadedMedia(req, res, db) {
   return true;
 }
 
-async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir } = {}) {
+let mediaScanHook = null;
+function setMediaScanHook(fn) { mediaScanHook = typeof fn === "function" ? fn : null; }
+
+async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir, scanOut } = {}) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   let outBuf = buf;
   let outMime = mime || "application/octet-stream";
@@ -508,6 +511,14 @@ async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir } = 
       if (thumbBuf) mediaCache.set(fileId + ":thumb", { buffer: thumbBuf, mime: thumbMime });
     } else if (isVideoOrAudioMime(outMime)) {
       mediaCache.set(fileId + ":full", { buffer: outBuf, mime: outMime });
+    }
+  }
+  if (mediaScanHook && !isVideoOrAudioMime(outMime) && (thumbBuf || outBuf)) {
+    try {
+      const scan = await mediaScanHook({ db, fileId, userId, buffer: thumbBuf || outBuf, mime: thumbMime || outMime });
+      if (scanOut && typeof scanOut === "object") scanOut.result = scan;
+    } catch (err) {
+      console.error("[media-scan] hook failed:", err && err.message);
     }
   }
   return fileId;
@@ -603,6 +614,7 @@ module.exports = {
   buildVariants,
   servePhoto,
   savePhotoFile,
+  setMediaScanHook,
   removePhotoFile,
   removePhotoFilesForUser,
   registerStoredPhotoFile,

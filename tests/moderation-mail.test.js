@@ -51,7 +51,7 @@ function client(base) {
 
 async function signup(base, username) {
   const c = client(base);
-  const r = await c("POST", "/api/signup", { username, password: "test-pass-123", name: username, age: 25, acceptedTerms: true, email: username + "@example.com", meetIntent: "both" });
+  const r = await c("POST", "/api/signup", { username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: "both" });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return { c, id: r.data.user.id, username };
 }

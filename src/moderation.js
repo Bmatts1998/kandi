@@ -26,6 +26,12 @@ const KINDS = new Set(["profile", "post", "message", "photo", "misconduct"]);
 function nowIso() { return new Date().toISOString(); }
 function isPg(db) { return db && db.driver === "postgres"; }
 function clip(s, n) { return String(s == null ? "" : s).trim().slice(0, n); }
+function isHighPriorityReason(reason) {
+  const r = String(reason || "").toLowerCase();
+  if (/traffick|exploitation/.test(r)) return true;
+  if (/\bunder\s*18\b|\bunderage\b|\bminor\b/.test(r)) return true;
+  return false;
+}
 function parseJson(raw, fallback) {
   if (raw == null || raw === "") return fallback;
   if (typeof raw === "object") return raw;
@@ -66,6 +72,7 @@ async function migrateModeration(db) {
     ["resolved_at", "TEXT"],
     ["resolved_by", "INTEGER"],
     ["alert_sent_at", "TEXT"],
+    ["priority", "INTEGER DEFAULT 0"],
   ]);
   await addColumns(db, "users", [
     ["banned_at", "TEXT"],
@@ -204,9 +211,10 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     const to = String(E.REPORT_ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
     const base = (publicBase && publicBase()) || "https://raveheart.app";
     const link = base.replace(/\/$/, "") + "/admin/reports";
-    const subject = "Raveheart report #" + report.id + ": " + (report.target_username ? "@" + report.target_username : "member") + " (" + report.reason + ")";
+    const high = Number(report.priority) === 1 || isHighPriorityReason(report.reason);
+    const subject = (high ? "HIGH PRIORITY: " : "") + "Raveheart report #" + report.id + ": " + (report.target_username ? "@" + report.target_username : "member") + " (" + report.reason + ")";
     const text = [
-      "A new report needs review. Raveheart promises review within 24 hours.",
+      high ? "HIGH PRIORITY report — review first. Raveheart promises review within 24 hours." : "A new report needs review. Raveheart promises review within 24 hours.",
       "",
       "Report #" + report.id + " (" + (report.kind || "profile") + ")",
       "Reported: " + (report.target_username ? "@" + report.target_username : "(not given)") + (report.target_id ? " (id " + report.target_id + ")" : ""),
@@ -240,13 +248,15 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
   async function createReport({ reporter, target, targetUsername, reason, kind, postId, messageId, photoUrl, details }) {
     const k = KINDS.has(kind) ? kind : (postId ? "post" : "profile");
     const evidence = await buildEvidence(db(), { reporterId: reporter.id, target, postId, messageId, photoUrl });
+    const reasonText = clip(reason, 200) || "Something else";
+    const priority = isHighPriorityReason(reasonText) ? 1 : 0;
     const info = await db().prepare(
-      `INSERT INTO reports (reporter_id, target_id, reason, post_id, kind, status, details, message_id, photo_url, evidence, reporter_username, target_username, target_name, target_email, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO reports (reporter_id, target_id, reason, post_id, kind, status, details, message_id, photo_url, evidence, reporter_username, target_username, target_name, target_email, created_at, priority)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
-      reporter.id, target ? target.id : 0, clip(reason, 200) || "Something else", postId || null, k, "open",
+      reporter.id, target ? target.id : 0, reasonText, postId || null, k, "open",
       clip(details, 2000), messageId || null, photoUrl ? clip(photoUrl, 300) : null, JSON.stringify(evidence),
-      reporter.username || "", target ? target.username : clip(targetUsername, 60), target ? (target.name || "") : "", target ? (target.email || "") : "", nowIso()
+      reporter.username || "", target ? target.username : clip(targetUsername, 60), target ? (target.name || "") : "", target ? (target.email || "") : "", nowIso(), priority
     );
     const row = await db().prepare(`SELECT * FROM reports WHERE id=?`).get(Number(info.lastInsertRowid));
     alertAdmins(row).catch((err) => console.error("[moderation] alert failed:", err.message || err));
@@ -363,6 +373,7 @@ function publicReport(r) {
     resolutionNote: r.resolution_note || "",
     resolvedAt: r.resolved_at || null,
     alertSentAt: r.alert_sent_at || null,
+    priority: Number(r.priority) === 1 || isHighPriorityReason(r.reason) ? 1 : 0,
   };
 }
 
@@ -379,7 +390,7 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
     const where = want === "open" ? "WHERE COALESCE(r.status,'open')='open'" : (want === "resolved" ? "WHERE COALESCE(r.status,'open')<>'open'" : "");
     const rows = await db().prepare(`SELECT r.*, u.banned_at AS target_banned_at, u.warned_at AS target_warned_at,
         (SELECT COUNT(DISTINCT r2.reporter_id) FROM reports r2 WHERE r2.target_id=r.target_id AND r.target_id<>0) AS target_report_count
-      FROM reports r LEFT JOIN users u ON u.id=r.target_id ${where} ORDER BY r.id DESC LIMIT 200`).all();
+      FROM reports r LEFT JOIN users u ON u.id=r.target_id ${where} ORDER BY CASE WHEN COALESCE(r.priority,0)=1 THEN 0 ELSE 1 END, r.id DESC LIMIT 200`).all();
     const openCount = await db().prepare(`SELECT COUNT(*) AS c FROM reports WHERE COALESCE(status,'open')='open'`).get();
     res.json({ status: want, open: Number((openCount && openCount.c) || 0), reports: (rows || []).map(publicReport) });
   });
@@ -416,6 +427,13 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
       await db().prepare(`UPDATE reports SET status='open', resolution=NULL, resolved_at=NULL, resolved_by=NULL WHERE id=?`).run(id);
     } else if (action === "dismiss") {
       await db().prepare(`UPDATE reports SET status='dismissed', resolution='dismiss', resolution_note=?, resolved_at=?, resolved_by=? WHERE id=?`).run(note, at, req.user.id, id);
+      if (Number(report.reporter_id) === 0 && report.photo_url) {
+        try {
+          const mediaScan = require("./media-scan");
+          const fid = mediaScan.uploadIdFromUrl(report.photo_url);
+          if (fid) await mediaScan.clearHold(db(), fid);
+        } catch (err) { console.error("[moderation] clear hold failed:", err && err.message); }
+      }
     } else {
       if (!target) return res.status(409).json({ error: "That account no longer exists. Dismiss the report or keep it for the record." });
       if (isAdminUser(target)) return res.status(400).json({ error: "Admin accounts can't be warned or banned here." });
@@ -523,4 +541,5 @@ module.exports = {
   fraudNoticeText,
   buildEvidence,
   uploadId,
+  isHighPriorityReason,
 };

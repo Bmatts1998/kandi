@@ -58,16 +58,22 @@ describe("profile favorite song API", () => {
   after(() => { child && child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
 
   test("demo profiles have songs; save, keep, and clear work", async () => {
-    let cookie = "";
+    const jar = new Map();
     const call = async (method, url, body) => {
+      const cookie = [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
       const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-      const sc = r.headers.get("set-cookie"); if (sc) cookie = sc.split(";")[0];
+      const list = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+      for (const sc of list) {
+        const pair = String(sc || "").split(";")[0];
+        const i = pair.indexOf("=");
+        if (i > 0) jar.set(pair.slice(0, i), pair.slice(i + 1));
+      }
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
     let r = await call("POST", "/api/login", { username: "nova", password: "plur-demo" });
     assert.equal(r.status, 200);
     assert.equal(r.data.user.favoriteSong && r.data.user.favoriteSong.artist, "Charlotte de Witte");
-    r = await call("POST", "/api/signup", { username: "song_tester", password: "pass-12345", name: "Song", age: 25, acceptedTerms: true, email: "song@example.com" });
+    r = await call("POST", "/api/signup", { username: "song_tester", password: "pass-12345", name: "Song", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "song@example.com" });
     assert.equal(r.status, 200);
     assert.equal(r.data.user.favoriteSong, null);
     r = await call("PUT", "/api/me", { favoriteSong: songs.normalizeSong(SAMPLE) });
@@ -112,17 +118,23 @@ describe("My songs (up to 5)", () => {
 
   test("save, reorder, cap, legacy single-song edits, demo lists, and migration", async () => {
     const base = "http://127.0.0.1:" + port;
-    let cookie = "";
+    const jar = new Map();
     const call = async (method, url, body) => {
+      const cookie = [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
       const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-      const sc = r.headers.get("set-cookie"); if (sc) cookie = sc.split(";")[0];
+      const list = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+      for (const sc of list) {
+        const pair = String(sc || "").split(";")[0];
+        const i = pair.indexOf("=");
+        if (i > 0) jar.set(pair.slice(0, i), pair.slice(i + 1));
+      }
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
     let r = await call("POST", "/api/login", { username: "luna", password: "plur-demo" });
     assert.ok(r.data.user.songs.length >= 3 && r.data.user.songs.length <= 5, "demo has 3-5 songs");
     assert.equal(r.data.user.favoriteSong.trackId, r.data.user.songs[0].trackId);
-    cookie = "";
-    r = await call("POST", "/api/signup", { username: "songs_tester", password: "pass-12345", name: "Songs", age: 25, acceptedTerms: true, email: "songs@example.com" });
+    jar.clear();
+    r = await call("POST", "/api/signup", { username: "songs_tester", password: "pass-12345", name: "Songs", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "songs@example.com" });
     const myId = r.data.user.id;
     assert.deepEqual(r.data.user.songs, []);
     r = await call("PUT", "/api/me", { songs: [mk(1), mk(2), mk(3)] });
@@ -154,7 +166,7 @@ describe("My songs (up to 5)", () => {
     raw.prepare("UPDATE users SET favorite_song=?, songs='' WHERE id=?").run(JSON.stringify(mk(7)), myId);
     raw.close();
     await start();
-    cookie = "";
+    jar.clear();
     await call("POST", "/api/login", { username: "songs_tester", password: "pass-12345" });
     r = await call("GET", "/api/me");
     assert.deepEqual(r.data.user.songs.map((x) => x.title), ["Song 7"]);

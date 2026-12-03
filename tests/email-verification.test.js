@@ -30,17 +30,22 @@ function startServer(extraEnv) {
 }
 
 function client(base) {
-  let cookie = "";
+  const jar = new Map();
   return async function call(method, url, body) {
+    const cookie = [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
     const res = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    const sc = res.headers.get("set-cookie");
-    if (sc) cookie = sc.split(";")[0];
+    const list = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : (res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : []);
+    for (const sc of list) {
+      const pair = String(sc || "").split(";")[0];
+      const i = pair.indexOf("=");
+      if (i > 0) jar.set(pair.slice(0, i), pair.slice(i + 1));
+    }
     return { status: res.status, data: await res.json().catch(() => ({})) };
   };
 }
 
 function signupBody(username, email) {
-  return { username, password: "test-pass-123", name: "Tester", age: 25, acceptedTerms: true, email };
+  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email };
 }
 
 describe("email helpers", () => {

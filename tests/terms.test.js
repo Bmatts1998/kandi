@@ -58,7 +58,7 @@ function signupBody(username, extra) {
     username,
     password: "test-pass-123",
     name: "Tester",
-    age: 25,
+    age: 25, dateOfBirth: "2001-01-15",
     acceptedTerms: true,
     email: username + "@example.com",
     meetIntent: "both",
@@ -153,7 +153,7 @@ describe("terms acceptance", () => {
     assert.match(String(noAgree.data.error || ""), /Terms of Service/i);
 
     const ok = client(srv.base);
-    const r = await ok("POST", "/api/claim", { token, password: "test-pass-123", age: 21, acceptedTerms: true });
+    const r = await ok("POST", "/api/claim", { token, password: "test-pass-123", age: 21, dateOfBirth: "2005-01-15", acceptedTerms: true });
     assert.strictEqual(r.status, 200, JSON.stringify(r.data));
 
     const me = await ok("GET", "/api/me");

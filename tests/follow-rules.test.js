@@ -25,16 +25,22 @@ describe("follow rules", () => {
   after(() => { child && child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
 
   function client() {
-    let cookie = "";
+    const jar = new Map();
     return async (method, url, body) => {
+      const cookie = [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
       const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-      const sc = r.headers.get("set-cookie"); if (sc) cookie = sc.split(";")[0];
+      const list = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+      for (const sc of list) {
+        const pair = String(sc || "").split(";")[0];
+        const i = pair.indexOf("=");
+        if (i > 0) jar.set(pair.slice(0, i), pair.slice(i + 1));
+      }
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
   }
   async function signup(name) {
     const c = client();
-    const r = await c("POST", "/api/signup", { username: name, password: "pass-12345", name: "N " + name, age: 25, acceptedTerms: true, email: name + "@example.com" });
+    const r = await c("POST", "/api/signup", { username: name, password: "pass-12345", name: "N " + name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: name + "@example.com" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     return { c, id: r.data.user.id };
   }

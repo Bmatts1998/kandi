@@ -33,9 +33,18 @@ describe("profile videos", { skip: !ffmpeg && "ffmpeg-static missing" }, () => {
   after(() => { child && child.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
 
   test("mixed media rules: photo first, 3-video cap, delete and reorder", async () => {
-    let cookie = "";
-    const keep = (r) => { const sc = r.headers.get("set-cookie"); if (sc) cookie = sc.split(";")[0]; };
+    const jar = new Map();
+    const cookieHeader = () => [...jar.entries()].map(([k, v]) => k + "=" + v).join("; ");
+    const keep = (r) => {
+      const list = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+      for (const sc of list) {
+        const pair = String(sc || "").split(";")[0];
+        const i = pair.indexOf("=");
+        if (i > 0) jar.set(pair.slice(0, i), pair.slice(i + 1));
+      }
+    };
     const call = async (method, url, body) => {
+      const cookie = cookieHeader();
       const r = await fetch(base + url, { method, headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
       keep(r);
       return { status: r.status, data: await r.json().catch(() => ({})) };
@@ -43,10 +52,12 @@ describe("profile videos", { skip: !ffmpeg && "ffmpeg-static missing" }, () => {
     const send = async (url, fields) => {
       const fd = new FormData();
       for (const [k, v] of Object.entries(fields)) fd.append(k, new Blob([fs.readFileSync(v.file)], { type: v.type }), path.basename(v.file));
-      const r = await fetch(base + url, { method: "POST", headers: { Cookie: cookie }, body: fd });
+      const cookie = cookieHeader();
+      const r = await fetch(base + url, { method: "POST", headers: { ...(cookie ? { Cookie: cookie } : {}) }, body: fd });
+      keep(r);
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
-    let r = await call("POST", "/api/signup", { username: "vid_tester", password: "pass-12345", name: "Vid", age: 25, acceptedTerms: true, email: "vid@example.com" });
+    let r = await call("POST", "/api/signup", { username: "vid_tester", password: "pass-12345", name: "Vid", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "vid@example.com" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     // Clear any default placeholder so we start with no photos.
     while ((r.data.user.media || []).length) r = await call("DELETE", "/api/me/photo/0", {});
@@ -69,10 +80,10 @@ describe("profile videos", { skip: !ffmpeg && "ffmpeg-static missing" }, () => {
     assert.match(v.url, /^\/uploads\//);
     assert.ok(v.poster, "has a poster frame");
     assert.ok(v.duration >= 1 && v.duration <= 60);
-    const vr = await fetch(base + v.url, { headers: { Cookie: cookie, Range: "bytes=0-99" } });
+    const vr = await fetch(base + v.url, { headers: { Cookie: cookieHeader(), Range: "bytes=0-99" } });
     assert.equal(vr.status, 206);
     assert.match(vr.headers.get("content-type"), /^video\//);
-    const pr = await fetch(base + v.poster, { headers: { Cookie: cookie } });
+    const pr = await fetch(base + v.poster, { headers: { Cookie: cookieHeader() } });
     assert.equal(pr.status, 200);
     assert.match(pr.headers.get("content-type"), /^image\//);
     r = await send("/api/me/video", { video });
@@ -89,13 +100,13 @@ describe("profile videos", { skip: !ffmpeg && "ffmpeg-static missing" }, () => {
     r = await call("DELETE", "/api/me/photo/1", {});
     assert.equal(r.status, 200);
     assert.equal(r.data.user.media.length, 3);
-    const gone = await fetch(base + u.media[3].url, { headers: { Cookie: cookie } });
+    const gone = await fetch(base + u.media[3].url, { headers: { Cookie: cookieHeader() } });
     assert.equal(gone.status, 404, "deleted video file is gone");
-    const goneP = await fetch(base + u.media[3].poster, { headers: { Cookie: cookie } });
+    const goneP = await fetch(base + u.media[3].poster, { headers: { Cookie: cookieHeader() } });
     assert.equal(goneP.status, 404, "and its poster");
     // Others see the videos in media, never in photos.
     const meId = r.data.user.id;
-    cookie = "";
+    jar.clear();
     r = await call("POST", "/api/login", { username: "nova", password: "plur-demo" });
     assert.equal(r.status, 200);
     r = await call("GET", "/api/users/" + meId);

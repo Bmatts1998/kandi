@@ -51,7 +51,7 @@ function client(base) {
 }
 
 function signupBody(username) {
-  return { username, password: "test-pass-123", name: "Tester", age: 25, acceptedTerms: true, email: username + "@example.com", meetIntent: "both" };
+  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: "both" };
 }
 
 describe("age-check helpers", () => {

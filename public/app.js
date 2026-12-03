@@ -1779,7 +1779,7 @@
     crewBadges: {},
     profileCrews: [],
     crewPeople: [],
-    drafts: { user: "", pass: "", name: "", age: "", email: "", gender: "", forgotLogin: "", verifyEmail: "", setEmail: "", comment: "", chat: "", promptQ: "", promptA: "", caption: "", postEvent: "", postPreview: "", commentText: "", reportReason: "", editName: "", editBio: "", editAge: "", editFavoriteArtists: "", editFavoriteFestival: "", editFavoriteVenue: "", editFavoriteHangout: "", editRaveTotem: "", editYearsRaving: "", filterAgeMin: "18", filterAgeMax: "99", claimPreview: "", storyText: "", storyEvent: "", storyReply: "", crewName: "", crewBio: "", crewScene: "", crewEmoji: "🧡", crewJoinMode: "public", crewSearch: "", crewChat: "", agreeTerms: false, safetyInterval: "120", safetyTime: "", safetyNote: "", safetyShareGps: false },
+    drafts: { user: "", pass: "", name: "", age: "", dateOfBirth: "", email: "", gender: "", forgotLogin: "", verifyEmail: "", setEmail: "", comment: "", chat: "", promptQ: "", promptA: "", caption: "", postEvent: "", postPreview: "", commentText: "", reportReason: "", editName: "", editBio: "", editAge: "", editFavoriteArtists: "", editFavoriteFestival: "", editFavoriteVenue: "", editFavoriteHangout: "", editRaveTotem: "", editYearsRaving: "", filterAgeMin: "18", filterAgeMax: "99", claimPreview: "", storyText: "", storyEvent: "", storyReply: "", crewName: "", crewBio: "", crewScene: "", crewEmoji: "🧡", crewJoinMode: "public", crewSearch: "", crewChat: "", agreeTerms: false, safetyInterval: "120", safetyTime: "", safetyNote: "", safetyShareGps: false },
     uploadingPhoto: false,
     uploadProgress: null,
     uploadError: "",
@@ -2981,6 +2981,38 @@
     return `<div class="nudge selfie-nudge"><span class="selfie-nudge-ic">${kIcon("check")}</span><div class="grow"><strong>Verify you're real</strong><p>${esc(s.state === "rejected" ? "Your last selfie didn't match. Try another quick one." : line)}</p></div>
       <button type="button" class="btn sm primary" data-act="open-get-verified">Verify</button>
       ${s.mustVerify ? "" : `<button type="button" class="icon-btn" data-act="dismiss-selfie-banner" aria-label="Dismiss">✕</button>`}</div>`;
+  }
+  function dobBannerHtml() {
+    const me = state.me || {};
+    if (!me.needsDateOfBirth) return "";
+    let hidden = 0;
+    try { hidden = Number(localStorage.getItem("rh-hide-dob-banner") || 0); } catch (_) {}
+    if (hidden && Date.now() - hidden < 3 * 24 * 3600 * 1000) return "";
+    return `<div class="nudge selfie-nudge"><div class="grow"><strong>Add your date of birth</strong><p>Raveheart is 18+. Please confirm your birthday so we can keep the community safe. You can keep using the app in the meantime.</p></div>
+      <button type="button" class="btn sm primary" data-act="open-dob-prompt">Add</button>
+      <button type="button" class="icon-btn" data-act="dismiss-dob-banner" aria-label="Dismiss">✕</button></div>`;
+  }
+  function emailNudgeHtml() {
+    const me = state.me || {};
+    if (!me.emailNudge) return "";
+    let hidden = 0;
+    try { hidden = Number(localStorage.getItem("rh-hide-email-nudge") || 0); } catch (_) {}
+    if (hidden && Date.now() - hidden < 3 * 24 * 3600 * 1000) return "";
+    return `<div class="nudge selfie-nudge"><div class="grow"><strong>Confirm your email</strong><p>Add a confirmation so we can reach you about your account. You can keep using Raveheart without it.</p></div>
+      <button type="button" class="btn sm primary" data-act="open-email">Confirm</button>
+      <button type="button" class="icon-btn" data-act="dismiss-email-nudge" aria-label="Dismiss">✕</button></div>`;
+  }
+  function viewDobPrompt() {
+    const me = state.me || {};
+    return `<div class="overlay" data-act="close-dob-prompt"><div class="sheet" onclick="event.stopPropagation()">
+      <h2 class="h2">Date of birth</h2>
+      <p class="sub">Raveheart is 18+. We calculate your age from your birthday. This is a soft request — you can dismiss it and keep using the app.</p>
+      <label class="label" for="prompt-dob" style="margin-top:16px">Date of birth</label>
+      <input id="prompt-dob" data-field="promptDob" type="date" aria-label="Date of birth" value="${esc(state.drafts.promptDob || me.dateOfBirth || "")}" max="${esc(maxAdultDob())}" style="margin-top:8px" />
+      ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+      <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="save-dob-prompt">Save birthday</button>
+      <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="close-dob-prompt">Not now</button>
+    </div></div>`;
   }
   // Blocking screen for accounts an admin flagged "verification required".
   function viewSelfieGate() {
@@ -4309,7 +4341,7 @@
         <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-mod-warning">I understand</button>
       </div></div></div>`;
   }
-  const MISCONDUCT_REASONS = ["Sexual or dating violence", "Scam or asking for money", "Harassment or threats", "Under 18", "Fake or impersonation", "Something else"];
+  const MISCONDUCT_REASONS = ["Human trafficking / exploitation", "Sexual or dating violence", "Scam or asking for money", "Harassment or threats", "Under 18", "Fake or impersonation", "Something else"];
   function viewMisconduct(o) {
     return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
       <h2 class="h2" style="font-size:22px">Report misconduct</h2>
@@ -4677,7 +4709,7 @@
       const flagged = ev.message ? `<div class="notice warn" style="margin-top:8px">Flagged message: “${esc(ev.message.text || "[" + (ev.message.attachType || "media") + "]")}”</div>` : "";
       const flaggedPhoto = r.photoUrl ? `<div style="margin-top:8px"><div class="tiny">Flagged photo</div><img src="${esc(mediaUrl(r.photoUrl, 600))}" alt="" style="max-width:160px;border-radius:10px;margin-top:4px"></div>` : "";
       const post = ev.post ? `<div class="card" style="margin-top:8px"><div class="tiny">Reported post</div><div>${esc(ev.post.caption || "")}</div>${(ev.post.photoUrls || []).slice(0, 3).map((u) => `<img src="${esc(mediaUrl(u, 400))}" alt="" style="max-width:96px;border-radius:8px;margin:4px 4px 0 0">`).join("")}</div>` : "";
-      const status = r.status === "open" ? `<span class="chip on" style="pointer-events:none">Open</span>` : `<span class="chip" style="pointer-events:none">${esc(r.resolution || r.status)}</span>`;
+      const status = (r.priority ? `<span class="chip" style="pointer-events:none;background:#5a1020;color:#ffd0d0">High priority</span> ` : "") + (r.status === "open" ? `<span class="chip on" style="pointer-events:none">Open</span>` : `<span class="chip" style="pointer-events:none">${esc(r.resolution || r.status)}</span>`);
       const gone = t.deletedAt ? ` <span class="tiny muted">(deleted their account)</span>` : (t.bannedAt ? ` <span class="tiny" style="color:#ff5c00">(banned)</span>` : (t.warnedAt ? ` <span class="tiny">(warned)</span>` : ""));
       const actions = r.status === "open" ? `<input data-field="reportNote${r.id}" placeholder="Note to the member (warn) or internal reason" value="${esc(state.drafts["reportNote" + r.id] || "")}" style="margin-top:10px" />
         <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
@@ -4890,6 +4922,21 @@
     }
   }
 
+  function maxAdultDob() {
+    const d = new Date();
+    d.setUTCFullYear(d.getUTCFullYear() - 18);
+    return d.toISOString().slice(0, 10);
+  }
+  function ageFromDobStr(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "").trim());
+    if (!m) return null;
+    const y = Number(m[1]), mo = Number(m[2]), da = Number(m[3]);
+    const now = new Date();
+    let age = now.getUTCFullYear() - y;
+    const month = now.getUTCMonth() + 1, day = now.getUTCDate();
+    if (month < mo || (month === mo && day < da)) age -= 1;
+    return age;
+  }
   function viewAuth() {
     const mode = state.overlay && state.overlay.type === "signup" ? "signup" : (state.overlay && state.overlay.type === "forgot" ? "forgot" : "login");
     const cfg = state.authConfig || {};
@@ -4915,7 +4962,9 @@
       ${trustNote()}
       ${mode === "signup" ? `
         <input id="f-name" data-field="name" aria-label="Name" autocomplete="given-name" placeholder="Name" value="${esc(state.drafts.name)}" style="margin-top:24px" />
-        <input id="f-age" data-field="age" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" aria-label="Age" placeholder="Age (18+)" value="${esc(state.drafts.age)}" style="margin-top:8px" />
+        <label class="label" for="f-dob" style="margin-top:16px">Date of birth</label>
+        <input id="f-dob" data-field="dateOfBirth" type="date" aria-label="Date of birth" autocomplete="bday" value="${esc(state.drafts.dateOfBirth || "")}" style="margin-top:8px" max="${esc(maxAdultDob())}" />
+        <p class="tiny" style="margin-top:6px">You must be 18 or older. We calculate your age from your birthday.</p>
         <div class="label" style="margin-top:16px">Gender <span class="tiny" style="font-weight:500">(optional)</span></div>
         <div class="chips">${GENDERS.map((g) =>
           `<button type="button" class="chip${state.drafts.gender === g.id ? " on" : ""}" data-act="set-signup-gender" data-id="${g.id}">${esc(g.label)}</button>`
@@ -5052,7 +5101,7 @@
       : "";
     const mode = discoverMode();
     if (!p) {
-      return header("Raveheart", right) + `<div class="scroll pad">${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
+      return header("Raveheart", right) + `<div class="scroll pad">${dobBannerHtml()}${emailNudgeHtml()}${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
           ? (allowedDiscoverModes(state.me).includes("friends") ? "No one in Dating mode right now. Try Friends, or check back when more ravers join." : "No one in Dating mode right now. Check back when more ravers join, or rewind a pass.")
           : (allowedDiscoverModes(state.me).includes("dating") ? "No one in Friends mode right now. Try Dating, or check back when more ravers join." : "No one in Friends mode right now. Check back when more ravers join, or rewind a pass."))}</p>
         ${trustNote()}
@@ -5091,7 +5140,7 @@
       ${upcomingBlock(shows, { hidden: showsHidden })}
       <div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>
       <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
-    return header("Raveheart", right) + `<div class="scroll">${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
+    return header("Raveheart", right) + `<div class="scroll">${dobBannerHtml()}${emailNudgeHtml()}${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
         <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="${esc((meetCopy().likeButtonLabel && meetCopy().likeButtonLabel(mode, p.name)) || (mode === "friends" ? "Add friend" : ("Like " + p.name)))}">${mode === "friends" ? "✓" : "♥"}</button>
@@ -5459,7 +5508,7 @@
     </div>`;
     html += `<div class="scroll">`;
     html += storyBarHtml();
-    html += selfieBannerHtml();
+    html += dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml();
     if (SC) html += SC.homeBannerHtml();
     if (state.me && !state.me.isDemo && !hasRealPhoto(state.me.photos) && !localStorage.getItem("kandi-hide-photo-nudge")) {
       html += `<div class="nudge"><div class="grow"><strong>Add a profile photo</strong><p>Ravers recognize you faster in the feed, in Discover, and in chat.</p></div>
@@ -6339,6 +6388,7 @@
     if (state.storyViewer) return storyViewerHtml();
     const o = state.overlay;
     if (!o) return "";
+    if (o.type === "dobPrompt") return viewDobPrompt();
     if (o.type === "showCrew") return SC ? SC.overlayHtml(o) : "";
     if (window.KandiTrades && KandiTrades.overlayHtml) {
       const tradeHtml = KandiTrades.overlayHtml(state);
@@ -6363,7 +6413,7 @@
           <button class="btn sm primary" data-act="send-comment">Send</button></div></div></div>`;
     }
     if (o.type === "reportPost") {
-      const reasons = ["Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"];
+      const reasons = ["Human trafficking / exploitation", "Under 18", "Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"];
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2">Report post</h2>
         <p class="muted" style="margin-top:8px">This also blocks the person who posted it. You won't see their posts anymore.</p>
@@ -6863,8 +6913,8 @@
     }
     if (o.type === "report") {
       const reasons = o.context === "photo"
-        ? ["Nudity or sexual content", "Not them / fake", "Under 18", "Violence or hate", "Something else"]
-        : ["Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", "Under 18", "Feels unsafe", "Something else"];
+        ? ["Human trafficking / exploitation", "Nudity or sexual content", "Not them / fake", "Under 18", "Violence or hate", "Something else"]
+        : ["Human trafficking / exploitation", "Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", "Under 18", "Feels unsafe", "Something else"];
       const title = o.context === "message" ? "Report this message" : (o.context === "photo" ? "Report this photo" : "Report misconduct or block");
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2" style="font-size:22px">${esc(title)}</h2>
@@ -7962,8 +8012,11 @@
           render(); return;
         }
         if (!(state.drafts.email || "").trim()) { state.err = "Enter your email address."; render(); return; }
+        if (!(state.drafts.dateOfBirth || "").trim()) { state.err = "Enter your date of birth."; render(); return; }
+        const dobAge = ageFromDobStr(state.drafts.dateOfBirth);
+        if (dobAge == null || dobAge < 18) { state.err = "Raveheart is 18+. Check the birthday you entered."; render(); return; }
         if (!state.drafts.meetIntent) { state.err = "Choose whether you're here for friends, dating, or both."; render(); return; }
-        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: Number(state.drafts.age), email: (state.drafts.email || "").trim(), acceptedTerms: true, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
+        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
         applyMe({ user: data.user, likesLeft: DAILY });
         state.drafts.pass = "";
         await syncAppleAgeCheck();
@@ -8035,6 +8088,39 @@
       }
       if (act === "dismiss-selfie-banner") {
         try { localStorage.setItem("rh-hide-selfie-banner", String(Date.now())); } catch (_) {}
+        render(); return;
+      }
+      if (act === "dismiss-dob-banner") {
+        try { localStorage.setItem("rh-hide-dob-banner", String(Date.now())); } catch (_) {}
+        render(); return;
+      }
+      if (act === "dismiss-email-nudge") {
+        try { localStorage.setItem("rh-hide-email-nudge", String(Date.now())); } catch (_) {}
+        render(); return;
+      }
+      if (act === "open-dob-prompt") {
+        state.overlay = { type: "dobPrompt" };
+        state.drafts.promptDob = (state.me && state.me.dateOfBirth) || "";
+        state.err = "";
+        render(); return;
+      }
+      if (act === "close-dob-prompt") {
+        state.overlay = null;
+        state.err = "";
+        try { localStorage.setItem("rh-hide-dob-banner", String(Date.now())); } catch (_) {}
+        render(); return;
+      }
+      if (act === "save-dob-prompt") {
+        const dob = String(state.drafts.promptDob || "").trim();
+        if (!dob) { state.err = "Enter your date of birth."; render(); return; }
+        const age = ageFromDobStr(dob);
+        if (age == null) { state.err = "Enter your birthday as a valid date."; render(); return; }
+        const data = await api("/api/me", { method: "PUT", body: { dateOfBirth: dob, age } });
+        if (data && data.user) state.me = Object.assign({}, state.me, data.user);
+        if (data && data.code === "age_blocked") { /* auth/api may throw; handled below if needed */ }
+        state.overlay = null;
+        state.err = "";
+        state.info = "Birthday saved.";
         render(); return;
       }
       if (act === "verify-retake") {
@@ -9638,7 +9724,7 @@
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
-    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "admin-delete-user", "admin-delete-cancel",
+    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",

@@ -9,7 +9,7 @@ fs.mkdirSync(shotDir, { recursive: true });
 
 async function signup(page, username, name) {
   const res = await page.request.post("/api/signup", {
-    data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, acceptedTerms: true, meetIntent: "both" },
+    data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, meetIntent: "both" },
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   const put = await page.request.put("/api/me", { data: { vibes: ["dubstep"], looking: ["friends"], meetIntent: "both", prompts: [{ id: "p1", q: "My go-to set is...", a: "Midnight at the rail." }] } });
