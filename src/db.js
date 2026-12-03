@@ -1371,6 +1371,16 @@ async function sets_migrate(db) {
     )`);
     await db.exec("CREATE INDEX IF NOT EXISTS idx_sets_catching_set ON sets_catching(set_id)");
     await db.exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS hide_sets INTEGER DEFAULT 0");
+    // Show lineup box (additive): artist role + "tell me when set times post" subscriptions.
+    await db.exec("ALTER TABLE sets_lineup ADD COLUMN IF NOT EXISTS role TEXT DEFAULT ''");
+    await db.exec(`CREATE TABLE IF NOT EXISTS lineup_notify (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      created_at TEXT DEFAULT (NOW()::text),
+      notified_at TEXT DEFAULT '',
+      PRIMARY KEY (user_id, event_id)
+    )`);
+    await db.exec("CREATE INDEX IF NOT EXISTS idx_lineup_notify_event ON lineup_notify(event_id)");
   } else {
     await db.exec(`CREATE TABLE IF NOT EXISTS sets_lineup (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1401,6 +1411,17 @@ async function sets_migrate(db) {
     )`);
     try { await db.exec("CREATE INDEX IF NOT EXISTS idx_sets_catching_set ON sets_catching(set_id)"); } catch (_) {}
     try { await db.exec("ALTER TABLE users ADD COLUMN hide_sets INTEGER DEFAULT 0"); } catch (_) {}
+    try { await db.exec("ALTER TABLE sets_lineup ADD COLUMN role TEXT DEFAULT ''"); } catch (_) {}
+    await db.exec(`CREATE TABLE IF NOT EXISTS lineup_notify (
+      user_id INTEGER NOT NULL,
+      event_id TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      notified_at TEXT DEFAULT '',
+      PRIMARY KEY (user_id, event_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+    )`);
+    try { await db.exec("CREATE INDEX IF NOT EXISTS idx_lineup_notify_event ON lineup_notify(event_id)"); } catch (_) {}
   }
 }
 

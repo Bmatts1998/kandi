@@ -19,6 +19,7 @@ const { URL } = require("url");
 const ROOT = path.join(__dirname, "..");
 const { eventKey } = require("../src/event-key");
 const { lineupFromSource, syncImportedSets } = require("../src/sets");
+const lineupLib = require("../src/lineup");
 const JSON_PATH = path.join(ROOT, "data", "slc-events-2026.json");
 const USER_AGENT = "KandiEventBot/1.0 (+https://github.com/Bmatts1998/kandi)";
 const FETCH_TIMEOUT_MS = 20000;
@@ -406,6 +407,7 @@ function finalize(partial) {
     id: partial.id || `${eventDateKey(partial.startsAt)}-${slugify(partial.name)}-${slugify(partial.venue)}`,
     name: stripHtml(partial.name),
     artists: (partial.artists || []).map(stripHtml).filter(Boolean),
+    headliners: (partial.headliners || []).map(stripHtml).filter(Boolean),
     venue: stripHtml(partial.venue),
     city: partial.city || cityFor(partial.venue),
     startsAt: partial.startsAt,
@@ -574,22 +576,14 @@ async function fetchResidentAdvisor() {
           venue { name area { name } }
           artists { name }
           genres { name }`;
-  const queryWithLineup = `query ($f: FilterInputDtoInput, $s: SortInputDtoInput) {
-    eventListings(filters: $f, pageSize: 80, page: 1, sort: $s) {
-      data {
-        event {
-          ${queryCore}
-          timetable { start end startTime endTime area { name } artists { name } }
-        }
-      }
-      totalResults
-    }
-  }`;
+  // RA has no per-set timetable on this schema (asking for one fails validation), but it does
+  // expose a free-text `lineup` field with the billed names.
   const query = `query ($f: FilterInputDtoInput, $s: SortInputDtoInput) {
     eventListings(filters: $f, pageSize: 80, page: 1, sort: $s) {
       data {
         event {
           ${queryCore}
+          lineup
         }
       }
       totalResults
@@ -615,13 +609,7 @@ async function fetchResidentAdvisor() {
     if (status !== 200) throw new Error("HTTP " + status);
     return JSON.parse(text);
   }
-  let data;
-  try {
-    data = await raQuery(queryWithLineup);
-    if (data.errors && data.errors.length) data = await raQuery(query);
-  } catch {
-    data = await raQuery(query);
-  }
+  const data = await raQuery(query);
   if (data.errors && data.errors.length) throw new Error(data.errors[0].message);
   const rows = (((data.data || {}).eventListings || {}).data) || [];
   const events = [];
@@ -634,7 +622,7 @@ async function fetchResidentAdvisor() {
     const ev = finalize({
       id: "ra-" + e.id,
       name: e.title,
-      artists: (e.artists || []).map((a) => a.name).filter(Boolean),
+      artists: lineupLib.mergeArtistLists((e.artists || []).map((a) => a.name).filter(Boolean), lineupLib.raLineupNames(e.lineup)),
       venue,
       city: cityFor(venue, (e.venue && e.venue.area && e.venue.area.name) || CITY_DEFAULT),
       startsAt: built.startsAt,
@@ -742,14 +730,9 @@ async function fetchComplexAeg() {
     const built = iso && /[+-]\d{2}:\d{2}$/.test(iso)
       ? { startsAt: iso, dateOnly: false }
       : toStartsAt(day, timeHint);
-    const artists = [];
-    const heads = ((e.associations || {}).headliners) || [];
-    const support = ((e.associations || {}).supportingActs) || [];
-    for (const a of heads.concat(support)) {
-      const n = a.name || a.title || (a.locale && a.locale.name);
-      // headliners may only have performerId; title is in e.title
-    }
-    if (title.headlinersText) artists.push(stripHtml(title.headlinersText));
+    // Headliners (linked names) first, then the supporting acts AXS lists ("With Support: A, B").
+    const aeg = lineupLib.aegArtists(title);
+    const artists = aeg.headliners.concat(aeg.support);
     const ticketUrl = (e.ticketing && (e.ticketing.url || e.ticketing.eventUrl)) || "";
     const blob = [display, e.bio, e.description].map((x) => stripHtml(x || "")).join(" ");
     if (SKIP_TYPE_RE.test(blob) || SKIP_ARTIST_RE.test(blob)) continue;
@@ -757,6 +740,7 @@ async function fetchComplexAeg() {
       id: "complex-" + e.eventId,
       name: display,
       artists: artists.filter(Boolean),
+      headliners: aeg.headliners,
       venue,
       address: venueAddress,
       city: (e.venue && e.venue.city) || "Salt Lake City",
@@ -902,7 +886,8 @@ function mergeEvents(groups) {
       if (!prefer.endsAt && other.endsAt) merged.endsAt = other.endsAt;
       if (!prefer.imageUrl && other.imageUrl) merged.imageUrl = other.imageUrl;
       if (!prefer.ageLimit && other.ageLimit) merged.ageLimit = other.ageLimit;
-      if ((prefer.artists || []).length < (other.artists || []).length) merged.artists = other.artists;
+      merged.headliners = lineupLib.dedupe([].concat(prefer.headliners || [], other.headliners || []));
+      merged.artists = lineupLib.mergeArtistLists(merged.headliners, prefer.artists || [], other.artists || []);
       const preferLineup = prefer.lineup || [];
       const otherLineup = other.lineup || [];
       const timed = (list) => (list || []).filter((s) => s && (s.startsAt || s.starts_at)).length;
@@ -1125,6 +1110,35 @@ async function runSource(id, fn, { curated = false } = {}) {
   }
 }
 
+// Venue pages (Sky SLC, Soundwell) print support acts under the title. Cheap, best-effort:
+// failures never block the import.
+async function enrichVenueSupport(events) {
+  const hosts = /(^|\.)(skyslc\.com|soundwellslc\.com)$/i;
+  const targets = events.filter((ev) => {
+    try { return hosts.test(new URL(ev.ticketUrl || ev.sourceUrl || "").hostname); } catch { return false; }
+  });
+  let added = 0;
+  let i = 0;
+  async function worker() {
+    while (i < targets.length) {
+      const ev = targets[i++];
+      try {
+        const url = ev.ticketUrl && hosts.test(new URL(ev.ticketUrl).hostname) ? ev.ticketUrl : ev.sourceUrl;
+        const { status, text } = await fetchText(url);
+        if (status !== 200) continue;
+        const names = lineupLib.venuePageSupport(text, (ev.artists && ev.artists[0]) || ev.name, ev.venue);
+        const before = ev.artists.length;
+        ev.artists = lineupLib.mergeArtistLists(ev.headliners || [], ev.artists || [], names);
+        added += Math.max(0, ev.artists.length - before);
+      } catch (err) {
+        console.log("venue page skipped for " + ev.name + ": " + (err.message || err));
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  console.log("venue pages: " + targets.length + " checked, " + added + " support acts added");
+}
+
 async function main() {
   loadEnv();
   const args = new Set(process.argv.slice(2));
@@ -1150,6 +1164,7 @@ async function main() {
   sourceResults.push(curated);
 
   const events = mergeEvents(sourceResults.map((s) => ({ source: s.id, events: s.events || [] })));
+  if (!noLive) await enrichVenueSupport(events);
 
   for (const s of sourceResults) {
     const flag = s.skipped ? "skipped" : (s.ok ? "ok" : "FAIL");
