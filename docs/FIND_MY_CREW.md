@@ -60,3 +60,14 @@ Native config (ships only with the next build, **not submitted**):
 ```
 env -u DATABASE_URL KANDI_SQLITE_PATH=/tmp/fmc.sqlite FIND_MY_CREW_V2=1 PORT=8799 node src/server.js
 ```
+
+## Dev-branch test (Dec 3, 2026)
+
+Neon branch `test-find-my-crew` (br-royal-surf-akzenk89, child of main; production untouched). Local server on that
+branch with `FIND_MY_CREW_V2=1`; the additive migration ran cleanly on Postgres. Test accounts `fmctest_ana` (sharer),
+`fmctest_ben` (friend), `fmctest_cal` (match) and the show `fmc-devtest-saltair` exist only on that branch.
+25/25 flow checks passed: setup (v2 + Saltair preset, friend/match relations), share with defaults (friends & matches,
+venue area), small venue-rounded ack, friend and match see it (snapshot + websocket), 30 s throttle, narrow to matches
+(friend gets `null` live, match keeps it), I'm lost (crew of 2 notified, push flag set, coordinates only for the audience),
+resolve, stop (spot gone), 1 h timer, past-timer hide + 409 `share_ended`, sweeper wipe, no audience rows left.
+Note: events inserted by hand need `source` set (and `is_example=0`) or the app treats them as example events.
