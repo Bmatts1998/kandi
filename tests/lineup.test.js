@@ -55,6 +55,8 @@ describe("lineup helpers", () => {
 
   test("mergeArtistLists drops tour-title pseudo artists already stored on events", () => {
     assert.deepEqual(L.mergeArtistLists(["Suicide Silence", "Suicide Silence: REMINDERS OF HELL TOUR", "Emmure"]), ["Suicide Silence", "Emmure"]);
+    assert.deepEqual(L.mergeArtistLists(["Suicide Silence: REMINDERS OF HELL TOUR"]), ["Suicide Silence"]);
+    assert.deepEqual(L.mergeArtistLists(["CG5 Presents: The GAMER Tour"]), ["CG5"]);
   });
 
   test("venue page support acts between the title and start time", () => {

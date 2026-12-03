@@ -149,12 +149,21 @@ function mergeArtistLists(...lists) {
     }
   }
   // Drop a combined entry ("A & B", "A + B") when every part is already listed alone.
-  const pre = out.filter((name) => {
-    if (!looksLikeTourTitle(name)) return true;
-    const head = normName(String(name).split(":")[0]);
-    if (/\btour\b/i.test(name)) return false;
-    return !(head && out.some((o) => o !== name && normName(o) === head));
-  });
+  // "Suicide Silence: REMINDERS OF HELL TOUR" / "CG5 Presents: The GAMER Tour" -> the artist before the colon.
+  const seenPre = new Set();
+  const pre = [];
+  for (const name of out) {
+    let n = name;
+    if (looksLikeTourTitle(n)) {
+      const head = String(n).split(":")[0].replace(/\s+presents?$/i, "").trim();
+      if (!head || looksLikeTourTitle(head) || head === n) continue;
+      n = head;
+    }
+    const k = normName(n);
+    if (!k || seenPre.has(k)) continue;
+    seenPre.add(k);
+    pre.push(n);
+  }
   return pre.filter((name) => {
     const parts = String(name).split(/\s+(?:&|\+|and|x)\s+/i).map(normName).filter(Boolean);
     if (parts.length < 2) return true;

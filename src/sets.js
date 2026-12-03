@@ -373,7 +373,14 @@ async function syncImportedSets(db, events) {
   for (const ev of events) {
     if (!ev || !ev.id) continue;
     const desired = lineupFromSource(ev, ev.raw || ev.sourcePayload);
-    if (!desired.length) continue;
+    if (!desired.length) {
+      // Nothing to show, but never leave a placeholder time behind.
+      if (ev.startsAt) {
+        const res = await db.prepare(`UPDATE sets_lineup SET starts_at='', ends_at='' WHERE event_id=? AND source='import' AND starts_at=?`).run(ev.id, ev.startsAt);
+        cleared += Number(res && res.changes) || 0;
+      }
+      continue;
+    }
     const existing = await db.prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id);
     const byArtist = new Map();
     for (const row of existing) {
