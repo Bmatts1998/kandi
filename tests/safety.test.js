@@ -8,11 +8,19 @@ const os = require("node:os");
 const path = require("node:path");
 const safety = require("../src/safety");
 
+// Optional: run this file against a Postgres TEST BRANCH instead of sqlite.
+//   SAFETY_PG_ENV_FILE=/path/to/file-with-DATABASE_URL node --test tests/safety.test.js
+// Never point it at production: it creates users and safety nights.
+const PG_ENV_FILE = process.env.SAFETY_PG_ENV_FILE || "";
+const PG_URL = PG_ENV_FILE ? fs.readFileSync(PG_ENV_FILE, "utf8").trim().replace(/^DATABASE_URL=/, "") : "";
+const PG_SUFFIX = PG_URL ? "_" + Date.now().toString(36).slice(-5) : "";
+
 function startServer(extraEnv) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kandi-safety-"));
   const port = 20000 + Math.floor(Math.random() * 20000);
   const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", KANDI_SQLITE_PATH: path.join(dir, "k.sqlite"), SEED_ON_BOOT: "0", ...extraEnv };
   delete env.DATABASE_URL;
+  if (PG_URL) Object.assign(env, { DATABASE_URL: PG_URL, PG_DRIVER: "neon-serverless", KANDI_SELFIE_GATE: "off", KANDI_SAFETY_SWEEP_MS: "3600000" });
   for (const k of ["RENDER", "RENDER_SERVICE_ID", "RENDER_GIT_COMMIT", "RESEND_API_KEY", "POSTMARK_SERVER_TOKEN", "GMAIL_REFRESH_TOKEN", "EMAIL_PROVIDER", "EMAIL_VERIFICATION", "KANDI_PUBLIC_URL"]) {
     if (!(k in (extraEnv || {}))) delete env[k];
   }
@@ -22,12 +30,12 @@ function startServer(extraEnv) {
   child.stderr.on("data", (d) => { out += d; });
   const base = "http://127.0.0.1:" + port;
   const ready = new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("server did not start:\n" + out)), 60000);
+    const t = setTimeout(() => reject(new Error("server did not start:\n" + out)), PG_URL ? 300000 : 60000);
     const iv = setInterval(() => {
       if (/listening on/.test(out)) { clearInterval(iv); clearTimeout(t); resolve(); }
     }, 100);
   });
-  return { child, base, dir, ready, log: () => out, stop: () => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { child, base, dir, ready, log: () => out, stop: () => { if (PG_URL) console.log("[server log tail]\n" + out.split("\n").slice(-25).map((l) => l.slice(0, 220)).join("\n")); child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 function client(base) {
@@ -51,10 +59,23 @@ function client(base) {
 }
 
 function signupBody(username, name) {
+  username += PG_SUFFIX;
   return { username, password: "test-pass-123", name: name || "Tester", age: 25, acceptedTerms: true, email: username + "@example.com", meetIntent: "both" };
 }
 
+let pgShared = null;
 async function openDb(file) {
+  if (PG_URL) {
+    // One shared Postgres connection (opening runs the migrations, which is slow over WebSocket); never closed here.
+    if (!pgShared) {
+      process.env.DATABASE_URL = PG_URL;
+      process.env.PG_DRIVER = "neon-serverless";
+      const resolved = require.resolve("../src/db");
+      delete require.cache[resolved];
+      pgShared = await require("../src/db").open();
+    }
+    return Object.create(pgShared, { close: { value: async () => {} } });
+  }
   process.env.KANDI_SQLITE_PATH = file;
   delete process.env.DATABASE_URL;
   const resolved = require.resolve("../src/db");
@@ -286,7 +307,8 @@ describe("Safety Buddy upgrade: venue, Made it home, wipe, reminders, share link
     assert.ok(match.data.matched);
     const db = await openDb(dbFile());
     evId = "sb-test-show";
-    await db.prepare(`INSERT OR REPLACE INTO events (id, name, city, date_label, venue, address, starts_at, status) VALUES (?,?,?,?,?,?,?,?)`)
+    if (PG_URL) evId = "complex-1489836"; // a real upcoming show already on the test branch: Rockwell at The Complex
+    else await db.prepare(`INSERT OR REPLACE INTO events (id, name, city, date_label, venue, address, starts_at, status) VALUES (?,?,?,?,?,?,?,?)`)
       .run(evId, "Sample Rave", "Salt Lake City", "Fri, Dec 4", "Rockwell at The Complex", "536 W 100 S, Salt Lake City, UT 84101", new Date(Date.now() + 3600000).toISOString(), "active");
     if (typeof db.close === "function") await db.close();
   });

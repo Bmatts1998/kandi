@@ -9174,7 +9174,7 @@
           scheduleKind: kind,
           buddyIds: state.drafts.safetyLinkOnly ? [] : selectedSafetyBuddyIds().slice(0, 1),
           linkOnly: Boolean(state.drafts.safetyLinkOnly),
-          eventId: state.drafts.safetyEvent || "",
+          eventId: state.drafts.safetyEvent || (state.drafts.safetyEventTouched ? "" : ((state.events || []).find((e) => e.imGoing) || {}).id || ""),
           locationNote: state.drafts.safetyNote || "",
           shareGps: Boolean(state.drafts.safetyShareGps),
           timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Denver"),

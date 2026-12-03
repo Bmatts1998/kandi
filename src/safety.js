@@ -1198,7 +1198,7 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     clearInterval(wait);
     ensure().then(() => {
       runSweep();
-      setInterval(runSweep, 30 * 1000).unref();
+      setInterval(runSweep, Math.max(1000, Number(process.env.KANDI_SAFETY_SWEEP_MS) || 30 * 1000)).unref(); // env is for slow-DB tests only
     }).catch((err) => console.error("safety scheduler", err.message || err));
   }, 3000);
   wait.unref();

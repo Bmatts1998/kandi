@@ -82,6 +82,7 @@ test.describe("Safety Buddy (iPhone WebKit)", () => {
     // One default buddy is already picked; the "not on Raveheart" option sits below.
     await expect(setup.locator('[data-act="safety-toggle-buddy"].on')).toHaveCount(1);
     await expect(setup.locator('[data-act="safety-link-only"]')).toBeVisible();
+    await expect(setup.locator(".chip.on", { hasText: ev.name })).toBeVisible({ timeout: 30_000 });
     await pa.locator('[data-field="safetyNote"]').fill("rail, left side");
     await shot(pa, "02-setup-one-buddy");
     await pa.locator('[data-act="safety-start"]').click();
