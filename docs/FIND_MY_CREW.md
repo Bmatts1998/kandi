@@ -8,19 +8,24 @@ no new columns or tables are created, and the existing Find My Crew screens run 
 - Pre-permission explainer before the first share, then a setup sheet:
   - **Who:** friends & matches (default) / only matches / only friends / pick people (up to 50).
   - **How long:** until the show ends (6:00 AM MT) / 1 h / 2 h / 4 h.
-  - **How exact:** exact spot / venue area only (~100 m).
+  - **How exact:** venue area only (~110 m, the default) / exact spot (opt-in).
   - **Keep sharing when Raveheart is closed:** native builds with the plugin only; the web shows "coming in the next app update".
 - "Sharing location" pill over every screen with one-tap **Stop** (spot deleted immediately).
 - Venue map (no map tiles, no third-party calls) for Utah festival venues: The Great Saltair, Utah State Fairpark,
   America First Field, The Complex (`src/venue-presets.js`). Other venues fall back to the radar view.
-- Location updates: foreground `watchPosition` (or the native plugin), at most every 15 s and only after moving 20 m
-  (3 min heartbeat). Server rate-limits at 15 s and skips same-spot writes; it answers with a small ack and fans the
+- Location updates: foreground `watchPosition` (or the native plugin), at most every 30 s and only after moving 20 m
+  (3 min heartbeat). Server rate-limits at 30 s and skips same-spot writes; it answers with a small ack and fans the
   point out over websockets to the chosen audience only (others get `null`).
 - "I'm lost": alert in the app + push (`push:true`) to the whole crew. The push says only "<First> is lost at <show>".
   Coordinates on the ping go only to the chosen audience.
 - Blocks: blocked either way are never in your crew, so they never see you (unchanged rule, now tested in v2).
 - Retention: share ends at the timer, 6:00 AM at the latest. Expired points are hidden on read and wiped by the
   existing 10-minute sweep; audience rows are deleted on stop/leave/expiry/account delete.
+
+## Plans
+
+The basic map and finding stay free. There is no separate Find My Crew add-on; any paid extras later come
+bundled with Raveheart+. Nothing paid is built in Phase 1.
 
 ## Background (closed app) path
 
@@ -41,7 +46,7 @@ Native config (ships only with the next build, **not submitted**):
    `DATABASE_URL`, set `FIND_MY_CREW_V2=1`, boot once (the additive migration `migrateShowCrewV2` runs on boot), run through
    the screens with two accounts.
 2. Merge `feature/find-my-crew-phase1` to `main` (flag still off in production; behavior unchanged).
-3. Publish the privacy update from `docs/find-my-crew-privacy-draft.md` into `public/privacy.html`.
+3. The privacy update is already in `public/privacy.html` on this branch, so it goes live with the merge + deploy. Do not deploy the merge before you are ready to turn the flag on.
 4. On Render, set `FIND_MY_CREW_V2=1` and redeploy. The boot runs the additive migration (adds 5 nullable columns to
    `crew_show_status`, creates `crew_show_audience`). To turn off: remove the env var and redeploy; old screens come back,
    the extra columns are ignored.

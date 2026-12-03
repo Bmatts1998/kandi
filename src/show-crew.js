@@ -67,8 +67,8 @@
 //   Blocks and the crew rules above still apply first.
 // Time limit: share_until (1, 2 or 4 hours, or until the crew window ends).
 //   After it, the point is hidden at once and wiped by the sweeper.
-// Precision: "precise" (~11 m, 4 decimals) or "venue" (~110 m, 3 decimals).
-// Rate limit: one stored point per person per show every 15 s, and a point
+// Precision: "venue" (default, ~110 m, 3 decimals) or "precise" (opt-in, ~11 m, 4 decimals).
+// Rate limit: one stored point per person per show every 30 s, and a point
 //   within 10 m of the last one is not re-stored for 60 s. Location posts get
 //   a tiny ack instead of a full snapshot, and the crew gets the point over
 //   the websocket, so a busy show does not multiply Neon reads and transfer.
@@ -97,7 +97,7 @@ const LOCATION_FRESH_MS = 30 * 60 * 1000;
 
 // ---------- Phase 1 (FIND_MY_CREW_V2) ----------
 const V2_FLAG = "FIND_MY_CREW_V2";
-const MIN_LOCATION_MS = 15 * 1000;
+const MIN_LOCATION_MS = 30 * 1000;
 const SAME_SPOT_M = 10;
 const SAME_SPOT_MS = 60 * 1000;
 const AUDIENCES = new Set(["all", "matches", "friends", "picked"]);
@@ -197,7 +197,7 @@ async function connectedIds(db, userId) {
 }
 
 function audienceOf(row) { const a = row && row.audience; return AUDIENCES.has(a) ? a : "all"; }
-function precisionOf(row) { const p = row && row.precision; return PRECISIONS.has(p) ? p : "precise"; }
+function precisionOf(row) { const p = row && row.precision; return PRECISIONS.has(p) ? p : "venue"; }
 
 // May viewerId see ownerId's location point? Crew membership is checked by the caller.
 async function audienceAllows(db, eventId, ownerRow, ownerId, viewerId, relation) {
@@ -572,7 +572,7 @@ async function migrateShowCrewV2(db) {
   const cols = [
     ["audience", "TEXT DEFAULT 'all'"],
     ["share_until", "TEXT"],
-    ["precision", "TEXT DEFAULT 'precise'"],
+    ["precision", "TEXT DEFAULT 'venue'"],
     ["background", "INTEGER DEFAULT 0"],
     ["bg_token_hash", "TEXT"],
   ];
@@ -802,7 +802,7 @@ function installShowCrew(ctx) {
     if (!ev) return;
     const b = req.body || {};
     const audience = AUDIENCES.has(b.audience) ? b.audience : "all";
-    const precision = PRECISIONS.has(b.precision) ? b.precision : "precise";
+    const precision = PRECISIONS.has(b.precision) ? b.precision : "venue";
     const win = crewWindow(ev);
     const now = Date.now();
     let until = null;

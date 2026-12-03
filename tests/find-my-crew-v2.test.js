@@ -102,7 +102,7 @@ describe("flag", () => {
 
 describe("audience", () => {
   test("default is friends and matches; relation tags are set", async () => {
-    const r = await as("ava")("POST", `/api/show-crew/${EV}/share`, {});
+    const r = await as("ava")("POST", `/api/show-crew/${EV}/share`, { precision: "precise" });
     assert.strictEqual(r.status, 200);
     assert.strictEqual(r.data.v2, true);
     assert.strictEqual(r.data.me.audience, "all");
@@ -122,7 +122,7 @@ describe("audience", () => {
 
   test("matches only: friend loses the point, gets a null location over ws", async () => {
     clearSent();
-    const r = await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "matches" });
+    const r = await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "matches", precision: "precise" });
     assert.strictEqual(r.data.me.audience, "matches");
     assert.strictEqual(r.data.me.visibleTo, 3); // ben, dee, eli
     assert.ok(member((await as("ben")("GET", `/api/show-crew/${EV}`)).data, "ava").location);
@@ -136,7 +136,7 @@ describe("audience", () => {
   });
 
   test("friends only", async () => {
-    await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "friends" });
+    await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "friends", precision: "precise" });
     assert.strictEqual(member((await as("ben")("GET", `/api/show-crew/${EV}`)).data, "ava").location, null);
     assert.ok(member((await as("cam")("GET", `/api/show-crew/${EV}`)).data, "ava").location);
     assert.ok(member((await as("dee")("GET", `/api/show-crew/${EV}`)).data, "ava").location);
@@ -145,7 +145,7 @@ describe("audience", () => {
   test("picked: only chosen crew members; strangers and bad ids are dropped", async () => {
     const bad = await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "picked", picked: [U.fay, 99999] });
     assert.strictEqual(bad.status, 400);
-    const r = await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "picked", picked: [U.cam, U.fay] });
+    const r = await as("ava")("POST", `/api/show-crew/${EV}/share`, { audience: "picked", picked: [U.cam, U.fay], precision: "precise" });
     assert.strictEqual(r.status, 200);
     assert.deepStrictEqual(r.data.me.picked, [U.cam]);
     assert.strictEqual(r.data.me.visibleTo, 1);
@@ -175,15 +175,23 @@ describe("audience", () => {
 });
 
 describe("rate limit, precision, time limit", () => {
-  test("second point inside 15 s is throttled and not stored", async () => {
+  test("second point inside 30 s is throttled and not stored", async () => {
     await as("ben")("POST", `/api/show-crew/${EV}/share`, {});
     const a = await as("ben")("POST", `/api/show-crew/${EV}/location`, { lat: 40.7470, lng: -112.1880 });
     assert.ok(a.data.location);
     const b = await as("ben")("POST", `/api/show-crew/${EV}/location`, { lat: 40.7480, lng: -112.1890 });
     assert.strictEqual(b.data.throttled, true);
-    assert.ok(b.data.retryInMs > 0 && b.data.retryInMs <= 15000);
+    assert.ok(b.data.retryInMs > 0 && b.data.retryInMs <= 30000 && b.data.retryInMs > 15000);
     const row = await db.prepare(`SELECT lat FROM crew_show_status WHERE event_id=? AND user_id=?`).get(EV, U.ben);
     assert.strictEqual(row.lat, 40.747);
+  });
+
+  test("venue area is the default; exact spot is opt-in", async () => {
+    const r = await as("eli")("POST", `/api/show-crew/${EV}/share`, {});
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.me.precision, "venue");
+    const p = await as("eli")("POST", `/api/show-crew/${EV}/share`, { precision: "precise" });
+    assert.strictEqual(p.data.me.precision, "precise");
   });
 
   test("venue-area precision rounds to ~110 m", async () => {
@@ -249,7 +257,7 @@ describe("background token", () => {
 
 describe("block, stop-all, leave, delete", () => {
   test("a block removes the point both ways", async () => {
-    await as("ava")("POST", `/api/show-crew/${EV}/share`, {});
+    await as("ava")("POST", `/api/show-crew/${EV}/share`, { precision: "precise" });
     await db.prepare(`INSERT INTO blocks (user_id, blocked_id) VALUES (?,?)`).run(U.eli, U.ava);
     const eliView = (await as("eli")("GET", `/api/show-crew/${EV}`)).data;
     assert.ok(!member(eliView, "ava"));

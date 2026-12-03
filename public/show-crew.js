@@ -132,7 +132,7 @@
 
   // ---------- Phase 1 (FIND_MY_CREW_V2) ----------
   const EXPLAINED_KEY = "kandiCrewExplained";
-  const SEND_MIN_MS = 15 * 1000;          // matches the server rate limit
+  const SEND_MIN_MS = 30 * 1000;          // matches the server rate limit
   const SEND_MOVE_M = 20;                 // only send when you moved this far...
   const SEND_HEARTBEAT_MS = 3 * 60 * 1000; // ...or this long passed, so a still phone stays "fresh"
   const live = { eventId: null, kind: null, watchId: null, last: null, token: null, background: false, sending: false, tick: null };
@@ -257,7 +257,7 @@
         (err) => {
           if (err && err.code === 1) { ctx.toast("Location is off for Raveheart. You can still share a location note.", "err"); stopShare(eventId, true); }
         },
-        { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+        { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 });
     }
     // Local backstop for the time limit (the server also refuses and hides).
     live.tick = setInterval(() => {
@@ -317,7 +317,7 @@
       audience: me.audience || "all",
       picked: (me.picked || []).slice(),
       minutes: null,
-      precision: me.precision || "precise",
+      precision: me.precision || "venue",
       background: Boolean(me.background),
     };
     ctx.render();
@@ -374,8 +374,8 @@
       <div class="tiny">Ends by ${esc(endsLabel(d.expiresAt))} no matter what.</div>
       <div class="label sc-sheet-label">How exact</div>
       <div class="chips sc-wrap-chips">
-        ${opt("screw-prec", "precise", sh.precision, "Exact spot")}
         ${opt("screw-prec", "venue", sh.precision, "Venue area only")}
+        ${opt("screw-prec", "precise", sh.precision, "Exact spot")}
       </div>
       <div class="tiny">${sh.precision === "venue" ? "Your crew sees roughly where you are on the grounds (about a block)." : "Close enough to find you in the crowd (about 10 m)."}</div>
       ${bgRow}
