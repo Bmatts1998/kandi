@@ -925,6 +925,8 @@ html { height: 100%; height: -webkit-fill-available; }
 .disco-artists { padding: 4px 16px 8px; }
 
 /* ---- Safety buddy check-in ---- */
+/* A bottom sheet (help confirm, share link) sits above the dock, not under it. */
+body:has(.sheet-bg) .safety-dock { display: none; }
 .safety-dock {
   position: fixed; z-index: 44; left: 50%; transform: translateX(-50%);
   width: 100%; max-width: 390px;
@@ -955,6 +957,18 @@ body.safety-dock-on .toast { bottom: calc(var(--tabbar-h) + 92px + env(safe-area
 .btn.danger.safety-help, .btn.safety-help { background: #3a0a0a; color: #ffb4b4; border: 1px solid #ff5c5c; }
 .btn.danger.safety-help:active { background: #520e0e; }
 .safety-phase { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent, #ff5c00); }
+/* Safety Buddy upgrade */
+.safety-when { font-size: 28px; font-weight: 600; letter-spacing: -.022em; line-height: 1.1; margin-top: 4px; }
+.safety-venue { display: flex; align-items: center; gap: 12px; background: var(--card, #141414); border: 1px solid var(--line, #333); border-radius: 14px; padding: 12px 14px; }
+.safety-venue .ico { width: 36px; height: 36px; border-radius: 10px; background: rgba(255,92,0,.12); color: var(--accent, #ff5c00); display: grid; place-items: center; flex: 0 0 auto; }
+.safety-venue .grow { min-width: 0; }
+.safety-venue .btn.sm { flex: 0 0 auto; text-decoration: none; }
+.safety-ico { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; border: 1.5px dashed var(--line-strong, rgba(255,255,255,.2)); background: var(--surface-2, #17171a); color: var(--accent, #ff5c00); font-size: 22px; flex: 0 0 auto; }
+.safety-outside { border-top: 1px solid var(--line, #333); margin-top: 4px; padding-top: 10px; }
+.btn.call911, a.btn.call911 { background: var(--danger, #ff453a); color: #fff; text-decoration: none; }
+.btn.call911:active { opacity: .9; }
+.notice.safety-loc { background: rgba(255,69,58,.1); border: 1px solid rgba(255,69,58,.4); }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent, #ff5c00); font: inherit; font-weight: 700; text-decoration: underline; }
 
 /* Set-time matching */
 .lineup-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }

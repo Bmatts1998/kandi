@@ -117,6 +117,29 @@ function describeEvent(payload, opts) {
       data: { type: "lineup", eventId: String(payload.eventId) },
     };
   }
+  if (type === "safety") {
+    // Safety Buddy. Short and calm; never includes location or notes.
+    const kind = String(payload.kind || "");
+    const who = firstName(payload.from && payload.from.name) || "Someone";
+    const actorId = payload.from && payload.from.id != null ? Number(payload.from.id) : 0;
+    const collapse = "safety-" + String(payload.checkId || "") + "-" + kind + (kind === "safety_due" ? "-" + String(payload.stage || 1) : "");
+    const data = { type: "safety", kind, checkId: String(payload.checkId || "") };
+    const title = "Raveheart Safety Buddy";
+    if (kind === "safety_due") {
+      return {
+        kind: "safety",
+        title: payload.stage === 2 ? "Last call: you good?" : "You good?",
+        body: payload.stage === 2 ? "Tap to check in, or your buddy gets an alert." : "Tap to check in with your Safety Buddy.",
+        actorId: 0, collapse, data,
+      };
+    }
+    if (kind === "safety_help") return { kind: "safety", title, body: who + " needs help. Open Raveheart.", actorId, collapse, data };
+    if (kind === "safety_missed") return { kind: "safety", title, body: who + " missed a check-in. Open Raveheart.", actorId, collapse, data };
+    if (kind === "safety_started") return { kind: "safety", title, body: who + " picked you as their Safety Buddy tonight.", actorId, collapse, data };
+    if (kind === "safety_ok") return { kind: "safety", title, body: who + " checked in. They're good.", actorId, collapse, data };
+    if (kind === "safety_ended" && payload.reason === "home") return { kind: "safety", title, body: who + " made it home.", actorId, collapse, data };
+    return null;
+  }
   if (type === "like" && payload.from) {
     const who = firstName(payload.from.name);
     return {

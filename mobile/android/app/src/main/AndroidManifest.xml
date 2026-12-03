@@ -37,7 +37,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Camera: profile/story photos and videos, selfie verification. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Find My Crew (opt-in, only while the screen is open). -->
+    <!-- Find My Crew and Safety Buddy (opt-in, only while the app is open; never background). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Photos and videos are picked with the system picker, so no storage permission is needed. -->

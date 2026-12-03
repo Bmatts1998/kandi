@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Safety Buddy · Raveheart</title>
+  <style>
+    @font-face { font-family: "Inter"; font-style: normal; font-display: swap; font-weight: 100 900; src: url("/fonts/inter-latin.woff2") format("woff2"); }
+    :root { --bg:#000; --surface:#0f0f10; --surface2:#17171a; --text:#f5f5f7; --text2:#a1a1a6; --text3:#8e8e93; --line:rgba(255,255,255,.1); --accent:#ff5c00; --danger:#ff453a; --ok:#30d158; --gold:#ffb020; }
+    * { box-sizing: border-box; margin: 0; }
+    html, body { background: var(--bg); color: var(--text); font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+    main { max-width: 480px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top, 0px)) 20px calc(40px + env(safe-area-inset-bottom, 0px)); }
+    .brand { font-weight: 600; letter-spacing: .32em; color: var(--accent); font-size: 13px; }
+    .pill { display: inline-block; margin-top: 22px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 5px 10px; border-radius: 999px; background: rgba(48,209,88,.12); color: var(--ok); }
+    .pill.due { background: rgba(255,176,32,.14); color: var(--gold); }
+    .pill.missed, .pill.help { background: rgba(255,69,58,.14); color: var(--danger); }
+    .pill.ended, .pill.invalid { background: var(--surface2); color: var(--text2); }
+    h1 { font-size: 28px; line-height: 1.15; letter-spacing: -.022em; font-weight: 600; margin-top: 12px; }
+    p.sub { color: var(--text2); font-size: 15px; line-height: 1.5; margin-top: 8px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-top: 14px; }
+    .card.alert { background: rgba(255,69,58,.1); border-color: rgba(255,69,58,.45); }
+    .card .k { font-size: 12px; color: var(--text3); margin-bottom: 4px; }
+    .card .v { font-size: 16px; font-weight: 600; }
+    .card .s { font-size: 13px; color: var(--text2); margin-top: 2px; }
+    a.btn { display: flex; align-items: center; justify-content: center; height: 52px; border-radius: 14px; font-size: 17px; font-weight: 600; color: #000; background: var(--accent); text-decoration: none; margin-top: 12px; }
+    a.btn.ghost { background: var(--surface2); color: var(--text); }
+    a.btn.danger { background: var(--danger); color: #fff; }
+    .fine { font-size: 12px; color: var(--text3); line-height: 1.5; margin-top: 16px; }
+    .fine a { color: var(--accent); font-weight: 700; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand">RAVEHEART</div>
+  <div id="pill" class="pill ended">Loading</div>
+  <h1 id="title">Safety Buddy</h1>
+  <p class="sub" id="sub"></p>
+  <div id="cards"></div>
+  <div id="actions"></div>
+  <p class="fine" id="disclaimer">Safety Buddy is not an emergency service. If someone is in danger, <a href="tel:911">call 911</a>.</p>
+  <p class="fine">This page updates while it is open. It does not send you texts or alerts, so check it if you don't hear from them. It stops working when their night ends. <a href="/safety">Safety tips</a></p>
+</main>
+<script>
+(function () {
+  var token = (location.pathname.split("/")[2] || "").trim();
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function when(iso, tz) {
+    if (!iso) return "";
+    var d = new Date(iso); if (isNaN(d)) return "";
+    try { return d.toLocaleString(undefined, { timeZone: tz || undefined, weekday: "short", hour: "numeric", minute: "2-digit" }); }
+    catch (_) { return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }); }
+  }
+  function ago(iso) {
+    if (!iso) return "";
+    var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (m < 1) return "just now"; if (m < 60) return m + " min ago";
+    var h = Math.floor(m / 60); return h + " hr" + (h > 1 ? "s" : "") + " ago";
+  }
+  function card(k, v, s, cls) { var c = el("div", "card" + (cls ? " " + cls : "")); c.appendChild(el("div", "k", k)); c.appendChild(el("div", "v", v)); if (s) c.appendChild(el("div", "s", s)); return c; }
+  function btn(label, href, cls, ext) { var a = el("a", "btn" + (cls ? " " + cls : ""), label); a.href = href; if (ext) { a.target = "_blank"; a.rel = "noopener noreferrer"; } return a; }
+  function render(d) {
+    var pill = $("pill"), cards = $("cards"), actions = $("actions");
+    cards.textContent = ""; actions.textContent = "";
+    var st = d.state || "invalid";
+    pill.className = "pill " + st;
+    var name = d.name || "Your friend";
+    if (st === "invalid") { pill.textContent = "Link not valid"; $("title").textContent = "This link isn't valid"; $("sub").textContent = "Ask your friend to send a new one from Raveheart."; return; }
+    if (st === "ended") { pill.textContent = "Night over"; $("title").textContent = "Safety Buddy has ended"; $("sub").textContent = d.message || ""; return; }
+    var show = d.eventLabel ? " at " + d.eventLabel : "";
+    if (st === "ok") { pill.textContent = "All good"; $("title").textContent = name + " is checking in"; $("sub").textContent = d.lastCheckinAt ? "Last check-in " + ago(d.lastCheckinAt) + show + "." : "Their night just started" + show + "."; }
+    if (st === "due") { pill.textContent = "Check-in due"; $("title").textContent = name + " is due to check in"; $("sub").textContent = "Give them a few minutes. If you don't hear from them, try calling or texting."; }
+    if (st === "missed") { pill.textContent = "Missed check-in"; $("title").textContent = name + " missed a check-in"; $("sub").textContent = "Try calling or texting them" + show + ". If you can't reach them and you're worried, call 911."; }
+    if (st === "help") { pill.textContent = "Needs help"; $("title").textContent = name + " says they need help"; $("sub").textContent = "Try to reach them now" + show + ". If it's an emergency, call 911."; }
+    var urgent = st === "help" || st === "missed";
+    if (urgent && (d.locationNote || d.mapsUrl)) cards.appendChild(card("Last location", d.locationNote || "GPS location shared", "Shared only because " + (st === "help" ? "they asked for help." : "they missed a check-in."), "alert"));
+    if (d.venue) cards.appendChild(card("Venue", d.venue.name || "Venue", [d.venue.address, d.venue.city].filter(Boolean).join(", ")));
+    if (d.lastCheckinAt) cards.appendChild(card("Last check-in", ago(d.lastCheckinAt), when(d.lastCheckinAt, d.timezone)));
+    cards.appendChild(card("Night ends", when(d.endsAt, d.timezone), "This link stops working then, or sooner if they tap Made it home."));
+    if (urgent) actions.appendChild(btn("Call 911", "tel:911", "danger"));
+    if (urgent && d.mapsUrl) actions.appendChild(btn("Open last GPS", d.mapsUrl, "", true));
+    if (d.venue && d.venue.mapsUrl) actions.appendChild(btn("Open venue in Maps", d.venue.mapsUrl, "ghost", true));
+    if (!urgent) actions.appendChild(btn("Call 911 (emergency)", "tel:911", "ghost"));
+  }
+  var timer = null;
+  function load() {
+    fetch("/api/safety-link/" + encodeURIComponent(token), { cache: "no-store", credentials: "omit" })
+      .then(function (r) { return r.json().catch(function () { return { state: "invalid" }; }).then(function (d) { if (r.status === 429) return null; return d; }); })
+      .then(function (d) { if (!d) return; render(d); if (d.state === "ended" || d.state === "invalid") { clearInterval(timer); } })
+      .catch(function () { /* keep the last view; try again next tick */ });
+  }
+  load();
+  timer = setInterval(load, 20000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
+})();
+</script>
+</body>
+</html>

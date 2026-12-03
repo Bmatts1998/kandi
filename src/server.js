@@ -2059,7 +2059,7 @@ function broadcastToUser(userId, payload) {
       }
     }
   }
-  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like")) {
+  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like" || payload.type === "safety")) {
     push.notify(userId, payload, { online }).catch(() => {});
   }
 }
