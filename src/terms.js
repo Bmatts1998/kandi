@@ -1,6 +1,6 @@
 "use strict";
 
-const TERMS_VERSION = "2026-12-01";
+const TERMS_VERSION = "2026-12-03";
 
 function acceptedTerms(body) {
   const v = body && body.acceptedTerms;
