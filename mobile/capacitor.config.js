@@ -61,6 +61,8 @@ const config = {
     // resize: "none" stops WKWebView from resizing the whole app when the
     // keyboard opens (that resize fights the chat log). The web chat screen
     // already insets the composer with visualViewport + --kb.
+    // Find My Crew Phase 1 (next native build, not submitted): the web app uses
+    // Capacitor.Plugins.BackgroundGeolocation when present. Needs `npm ci && npx cap sync`.
     Keyboard: {
       resize: "none",
       resizeOnFullScreen: false,
@@ -78,6 +80,10 @@ const config = {
     // targetSdk 35+ forces edge-to-edge; this keeps the web app below the status bar
     // and above the gesture bar like the old behavior.
     adjustMarginsForEdgeToEdge: "auto",
+    // Find My Crew background sharing (@capacitor-community/background-geolocation):
+    // without the legacy bridge, Android halts location callbacks after ~5 min in
+    // the background. Test chat, push and uploads on a device before shipping.
+    useLegacyBridge: true,
   },
 };
 

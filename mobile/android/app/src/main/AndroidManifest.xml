@@ -37,7 +37,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Camera: profile/story photos and videos, selfie verification. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Find My Crew and Safety Buddy (opt-in, only while the app is open; never background). -->
+    <!-- Find My Crew and Safety Buddy (opt-in). Background sharing for Find My Crew uses the
+         @capacitor-community/background-geolocation foreground service (it merges FOREGROUND_SERVICE,
+         FOREGROUND_SERVICE_LOCATION and its service into this manifest) with a visible notification,
+         only after the member turns on "Keep sharing when Raveheart is closed". No ACCESS_BACKGROUND_LOCATION. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Photos and videos are picked with the system picker, so no storage permission is needed. -->

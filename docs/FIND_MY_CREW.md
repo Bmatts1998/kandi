@@ -1,0 +1,57 @@
+# Find My Crew Phase 1
+
+Everything new sits behind `FIND_MY_CREW_V2` (default **off**). With it off, the new routes return 404,
+no new columns or tables are created, and the existing Find My Crew screens run as before.
+
+## What Phase 1 adds (flag on)
+
+- Pre-permission explainer before the first share, then a setup sheet:
+  - **Who:** friends & matches (default) / only matches / only friends / pick people (up to 50).
+  - **How long:** until the show ends (6:00 AM MT) / 1 h / 2 h / 4 h.
+  - **How exact:** exact spot / venue area only (~100 m).
+  - **Keep sharing when Raveheart is closed:** native builds with the plugin only; the web shows "coming in the next app update".
+- "Sharing location" pill over every screen with one-tap **Stop** (spot deleted immediately).
+- Venue map (no map tiles, no third-party calls) for Utah festival venues: The Great Saltair, Utah State Fairpark,
+  America First Field, The Complex (`src/venue-presets.js`). Other venues fall back to the radar view.
+- Location updates: foreground `watchPosition` (or the native plugin), at most every 15 s and only after moving 20 m
+  (3 min heartbeat). Server rate-limits at 15 s and skips same-spot writes; it answers with a small ack and fans the
+  point out over websockets to the chosen audience only (others get `null`).
+- "I'm lost": alert in the app + push (`push:true`) to the whole crew. The push says only "<First> is lost at <show>".
+  Coordinates on the ping go only to the chosen audience.
+- Blocks: blocked either way are never in your crew, so they never see you (unchanged rule, now tested in v2).
+- Retention: share ends at the timer, 6:00 AM at the latest. Expired points are hidden on read and wiped by the
+  existing 10-minute sweep; audience rows are deleted on stop/leave/expiry/account delete.
+
+## Background (closed app) path
+
+`@capacitor-community/background-geolocation` 1.3.2 is added to `mobile/` and registered (Podfile, Gradle) by `npx cap sync`.
+`public/show-crew.js` uses `Capacitor.Plugins.BackgroundGeolocation` when the native build has it. While hidden, it posts
+with a per-share token (`X-Crew-Token`, stored as sha256) using plain `fetch` (iOS) or CapacitorHttp (Android), never
+`ctx.api` (a 401 there signs the member out).
+
+Native config (ships only with the next build, **not submitted**):
+- iOS `Info.plist`: new When In Use text, new `NSLocationAlwaysAndWhenInUseUsageDescription`, `UIBackgroundModes` = `location`.
+- Android: plugin merges `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS` and its foreground
+  service (visible notification). No `ACCESS_BACKGROUND_LOCATION`. `android.useLegacyBridge: true` in `capacitor.config.js`
+  (the plugin needs it so updates continue past ~5 min in the background).
+
+## Turning it on (later, with Boston's OK)
+
+1. Test on a **Neon dev branch** (never the production branch): point a preview/local server at the dev branch
+   `DATABASE_URL`, set `FIND_MY_CREW_V2=1`, boot once (the additive migration `migrateShowCrewV2` runs on boot), run through
+   the screens with two accounts.
+2. Merge `feature/find-my-crew-phase1` to `main` (flag still off in production; behavior unchanged).
+3. Publish the privacy update from `docs/find-my-crew-privacy-draft.md` into `public/privacy.html`.
+4. On Render, set `FIND_MY_CREW_V2=1` and redeploy. The boot runs the additive migration (adds 5 nullable columns to
+   `crew_show_status`, creates `crew_show_audience`). To turn off: remove the env var and redeploy; old screens come back,
+   the extra columns are ignored.
+5. Push: "I'm lost" pushes need `PUSH_ENABLED` and the APNs/FCM keys already used by chat pushes.
+6. Native (closed-app sharing): in `mobile/`, `npm ci && npx cap sync`, `pod install`, build, TestFlight / internal testing.
+   Do not submit to App Review or Play without Boston. App Review will ask about `UIBackgroundModes: location`; Google Play
+   needs the foreground-service-location declaration and a demo video.
+
+## Local preview
+
+```
+env -u DATABASE_URL KANDI_SQLITE_PATH=/tmp/fmc.sqlite FIND_MY_CREW_V2=1 PORT=8799 node src/server.js
+```
