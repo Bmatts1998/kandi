@@ -192,7 +192,7 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
         lng: it.lng == null ? null : it.lng,
         eventLabel: it.eventLabel || "",
       };
-    }).filter((n) => n.user || n.kind === "like" || String(n.kind || "").startsWith("safety_") || n.kind === "crew_lost");
+    }).filter((n) => n.user || n.kind === "like" || String(n.kind || "").startsWith("safety_") || n.kind === "crew_lost" || n.kind === "lineup_times");
     res.json({ notifications: out, unreadCount: out.filter((n) => n.unread).length, unreadMessages: unread.total, unreadByUser: unread.byUser });
   });
 

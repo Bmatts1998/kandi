@@ -968,3 +968,44 @@ body.safety-dock-on .toast { bottom: calc(var(--tabbar-h) + 92px + env(safe-area
 .suggest-set { margin: 4px 0 16px; padding: 12px; border-radius: 16px; border: 1px dashed rgba(255,92,0,.35); background: #0d0d0d; }
 .suggest-set .row { margin-top: 8px; gap: 8px; }
 .admin-lineup-card { margin-bottom: 10px; padding: 12px; border-radius: 16px; background: #111; border: 1px solid var(--line); }
+
+/* ---- Show lineup box (DAT-92) ---- */
+.lu-box { margin: 8px 0 4px; border-radius: 14px; background: #0b0b0b; border: 1px solid rgba(255,92,0,.28); overflow: hidden; }
+.lu-head { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; }
+.lu-head .grow { min-width: 0; flex: 1; display: block; }
+.lu-ico { width: 32px; height: 32px; border-radius: 10px; background: rgba(255,92,0,.14); display: grid; place-items: center; font-size: 16px; flex: 0 0 auto; }
+.lu-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 700; font-size: 14px; }
+.lu-sub { display: block; font-size: 12px; color: var(--muted, #a1a1a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.lu-chev { margin-left: auto; color: var(--muted, #a1a1a6); font-size: 18px; transition: transform .2s; }
+.lu-chev.up { transform: rotate(180deg); }
+.lu-st { font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.12)); color: var(--muted, #a1a1a6); background: rgba(255,255,255,.05); white-space: nowrap; }
+.lu-st.ok { color: #ffb070; background: rgba(255,92,0,.14); border-color: rgba(255,92,0,.4); }
+.lu-body { border-top: 1px solid var(--line, rgba(255,255,255,.12)); }
+.lu-detail { margin-top: 6px; }
+.lu-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid rgba(255,255,255,.05); }
+.lu-row .grow { flex: 1; min-width: 0; }
+.lu-time { width: 62px; flex: 0 0 auto; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.lu-time.tba { color: rgba(255,255,255,.4); font-weight: 600; }
+.lu-time small { display: block; font-weight: 500; font-size: 10px; color: var(--muted, #a1a1a6); }
+.lu-name { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.lu-meta { font-size: 11px; color: var(--muted, #a1a1a6); margin-top: 2px; }
+.lu-going { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted, #a1a1a6); margin-top: 4px; }
+.lu-row .lineup-star { width: 38px; height: 38px; font-size: 17px; }
+.lu-tabs { display: flex; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line, rgba(255,255,255,.12)); align-items: center; flex-wrap: wrap; }
+.lu-tabs .chip { padding: 0 10px; min-height: 30px; font-size: 12px; white-space: nowrap; }
+.lu-seg { display: inline-flex; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 999px; overflow: hidden; margin-left: auto; white-space: nowrap; }
+.lu-seg button { padding: 6px 9px; font-size: 11px; font-weight: 700; color: var(--muted, #a1a1a6); background: transparent; border: 0; }
+.lu-seg button.on { background: rgba(255,92,0,.18); color: #ffb070; }
+.lu-note { padding: 12px 14px; font-size: 12.5px; color: var(--muted, #a1a1a6); line-height: 1.45; }
+.lu-note b { color: var(--text, #fff); }
+.lu-tl { display: grid; gap: 0; padding: 6px 8px 12px; overflow-x: auto; }
+.lu-tl-hrs { position: relative; margin-top: 22px; }
+.lu-tl-h { position: absolute; right: 6px; font-size: 10px; color: rgba(255,255,255,.4); }
+.lu-tl-col { position: relative; margin-top: 22px; border-left: 1px solid rgba(255,255,255,.07); }
+.lu-tl-hd { position: absolute; top: -22px; left: 0; right: 0; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #ffb070; text-align: center; padding: 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lu-blk { position: absolute; left: 3px; right: 3px; border-radius: 8px; background: rgba(255,92,0,.2); border: 1px solid rgba(255,92,0,.5); font-size: 10px; font-weight: 700; padding: 3px 5px; overflow: hidden; line-height: 1.15; color: inherit; text-align: left; }
+.lu-blk small { display: block; font-weight: 500; color: #ffc9a0; font-size: 9px; }
+.lu-blk.me { background: linear-gradient(160deg,#ff8a1a,#ff5c00); color: #000; border-color: transparent; }
+.lu-blk.me small { color: #2b1200; }
+.lu-row + div, .lu-tl + div, .lu-tl + .lu-note { margin-top: 12px; }
+.lu-tl { padding-bottom: 18px; }

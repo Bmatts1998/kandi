@@ -5,6 +5,7 @@ const { isAdminUser } = require("./verification");
 const { isAdult, resolveEvent, truthy } = require("./meetup");
 const { eventKey } = require("./event-key");
 const { eventIsListed } = require("./event-end");
+const lineup = require("./lineup");
 
 const TZ = "America/Denver";
 const MAX_ARTIST = 80;
@@ -163,9 +164,15 @@ function compactSet(row, extra) {
     endLabel: formatSetTime(row.ends_at),
     status: row.status || "approved",
     source: row.source || "",
+    role: row.role || "",
     sortOrder: Number(row.sort_order) || 0,
     ...(extra || {}),
   };
+}
+
+function withCleanTimes(row, eventStartsAt) {
+  const t = lineup.cleanSetTimes(row, eventStartsAt);
+  return { ...row, starts_at: t.starts_at, ends_at: t.ends_at };
 }
 
 function sortSets(a, b) {
@@ -197,16 +204,45 @@ function validateSetFields({ artist, stage, startsAt, endsAt, eventStartsAt }) {
 }
 
 /**
- * Turn source payload (artists list, timetable, or text) into a simple or timed lineup.
- * Club nights with only artist names become a simple lineup (no stage, often no times).
+ * Turn source payload into a lineup. One entry per artist (billing order, headliners
+ * first). Times only come from a real timetable or curated lineup; a show's own start
+ * time is never used as a set time.
  */
 function lineupFromSource(ev, raw) {
   const fromRaw = extractTimedLineup(raw, ev);
-  if (fromRaw.length) return fromRaw;
-  if (Array.isArray(ev && ev.lineup) && ev.lineup.length) {
-    return ev.lineup.map((s, i) => normalizeIncomingSet(s, ev, i)).filter(Boolean);
+  const timedCurated = Array.isArray(ev && ev.lineup)
+    ? ev.lineup.map((s, i) => normalizeIncomingSet(s, ev, i)).filter(Boolean)
+    : [];
+  const base = fromRaw.length ? fromRaw : timedCurated;
+  const realTimed = base.filter((s) => s.startsAt && !lineup.isPlaceholderTime(s.startsAt, ev && ev.startsAt));
+  const seeds = realTimed.length ? realTimed : [];
+  const out = seeds.slice();
+  const have = new Set(out.map((s) => lineup.normName(s.artist)));
+  const roles = (ev && ev.roles) || {};
+  const names = lineup.mergeArtistLists(
+    (ev && ev.headliners) || [],
+    (ev && ev.artists) || [],
+    base.map((s) => s.artist)
+  );
+  for (const artist of names) {
+    const key = lineup.normName(artist);
+    if (have.has(key)) continue;
+    have.add(key);
+    out.push({
+      artist: clip(artist, MAX_ARTIST),
+      stage: "",
+      startsAt: "",
+      endsAt: "",
+      importKey: importKey(artist, "", ""),
+      sortOrder: out.length,
+    });
   }
-  return lineupFromArtists(ev);
+  const headSet = new Set(((ev && ev.headliners) || []).map(lineup.normName));
+  return out.map((item, i) => ({
+    ...item,
+    role: item.role || roles[lineup.normName(item.artist)] || (headSet.has(lineup.normName(item.artist)) ? "headliner" : (headSet.size ? "support" : "")),
+    sortOrder: i,
+  }));
 }
 
 function normalizeIncomingSet(s, ev, i) {
@@ -226,23 +262,9 @@ function normalizeIncomingSet(s, ev, i) {
   };
 }
 
+// Untimed, one entry per artist. (Used by tests and as the base for lineupFromSource.)
 function lineupFromArtists(ev) {
-  const artists = uniqueArtists(ev && ev.artists);
-  if (!artists.length) return [];
-  const single = artists.length === 1;
-  const timed = single && ev.startsAt && !ev.timeTba && !ev.dateOnly;
-  return artists.map((artist, i) => {
-    const startsAt = timed ? ev.startsAt : "";
-    const endsAt = timed ? (ev.endsAt || "") : "";
-    return {
-      artist,
-      stage: "",
-      startsAt,
-      endsAt,
-      importKey: importKey(artist, "", startsAt),
-      sortOrder: i,
-    };
-  });
+  return lineupFromSource({ ...(ev || {}), lineup: [] }, null);
 }
 
 function uniqueArtists(list) {
@@ -255,13 +277,20 @@ function uniqueArtists(list) {
     seen.add(key);
     out.push(name);
   }
-  return out;
+  // "Suicide Silence: REMINDERS OF HELL TOUR" is the tour name, not a second artist.
+  return out.filter((n) => {
+    if (!lineup.looksLikeTourTitle(n)) return true;
+    const head = normalizeArtist(String(n).split(":")[0]);
+    return !(head && out.some((o) => o !== n && normalizeArtist(o) === head)) && !/\btour\b/i.test(n);
+  });
 }
 
+// Only a real timetable (stage + time per set) counts. We no longer scrape times out of
+// free-text descriptions: that is how ticket-tier text and doors times became "set times".
 function extractTimedLineup(raw, ev) {
   const out = [];
   if (!raw) return out;
-  const timetable = raw.timetable || raw.lineup || raw.sets || raw.schedule;
+  const timetable = raw.timetable || raw.sets || raw.schedule;
   const rows = Array.isArray(timetable)
     ? timetable
     : (timetable && (timetable.data || timetable.edges || timetable.nodes)) || [];
@@ -270,6 +299,7 @@ function extractTimedLineup(raw, ev) {
     let node = list[i];
     if (node && node.node) node = node.node;
     if (node && node.event) node = node.event;
+    if (!node) continue;
     const artists = uniqueArtists(node.artists || node.performers || [node.artist || node.title || node.name]);
     const stage = clip(node.stage || (node.area && node.area.name) || (node.venue && node.venue.name) || "", MAX_STAGE);
     const startsAt = parseSetDateTime(node.startTime || node.startsAt || node.start || node.starts_at, ev && ev.startsAt);
@@ -285,9 +315,7 @@ function extractTimedLineup(raw, ev) {
       });
     }
   }
-  if (out.length) return out;
-  const text = raw.lineupText || raw.description || raw.bio || "";
-  return parseLineupText(text, ev);
+  return out;
 }
 
 function parseLineupText(text, ev) {
@@ -332,49 +360,94 @@ async function clearCatchingForEvent(db, userId, ev) {
   `).run(userId, ev.id, key, key);
 }
 
+// One sets_lineup row per artist, synced from the merged artist list (billing order).
+// - Rows typed by people (admin/suggest/demo) are never changed or duplicated.
+// - Imported rows that are no longer listed are removed; stars move to the matching artist
+//   when the old row was a combined name ("A & B").
+// - A set time that equals the show start is cleared (it was never a real set time).
 async function syncImportedSets(db, events) {
-  if (!events || !events.length) return { upserted: 0 };
+  if (!events || !events.length) return { upserted: 0, removed: 0, cleared: 0 };
   let upserted = 0;
+  let removed = 0;
+  let cleared = 0;
   for (const ev of events) {
     if (!ev || !ev.id) continue;
-    const lineup = lineupFromSource(ev, ev.raw || ev.sourcePayload);
-    if (!lineup.length) continue;
+    const desired = lineupFromSource(ev, ev.raw || ev.sourcePayload);
+    if (!desired.length) continue;
     const existing = await db.prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id);
-    const byKey = new Map();
     const byArtist = new Map();
     for (const row of existing) {
-      if (row.import_key) byKey.set(String(row.import_key), row);
-      const nk = normalizeArtist(row.artist);
+      const nk = lineup.normName(row.artist);
       if (!byArtist.has(nk)) byArtist.set(nk, []);
       byArtist.get(nk).push(row);
     }
-    let order = existing.length;
-    for (const item of lineup) {
-      const key = item.importKey || importKey(item.artist, item.stage, item.startsAt);
-      let row = byKey.get(key);
-      if (!row) {
-        const cands = byArtist.get(normalizeArtist(item.artist)) || [];
-        row = cands.find((r) => !r.import_key || r.source === "import") || null;
-      }
+    const keep = new Set();
+    const idByArtist = new Map();
+    for (const item of desired) {
+      const nk = lineup.normName(item.artist);
+      const cands = byArtist.get(nk) || [];
+      const human = cands.find((r) => r.source !== "import" && r.status !== "rejected");
+      const imp = cands.find((r) => r.source === "import");
+      const row = human || imp || null;
+      const realStart = item.startsAt && !lineup.isPlaceholderTime(item.startsAt, ev.startsAt) ? item.startsAt : "";
+      const realEnd = realStart ? (item.endsAt || "") : "";
       if (row) {
-        if (row.source === "import" && row.status === "approved") {
+        keep.add(Number(row.id));
+        idByArtist.set(nk, Number(row.id));
+        if (row.source === "import") {
+          const nextStart = realStart || (lineup.isPlaceholderTime(row.starts_at, ev.startsAt) ? "" : (row.starts_at || ""));
+          const nextEnd = realStart ? realEnd : (nextStart ? (row.ends_at || "") : "");
+          if (row.starts_at && !nextStart) cleared += 1;
           await db.prepare(`
-            UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, import_key=?, updated_at=datetime('now')
+            UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, import_key=?, sort_order=?, role=?, status='approved', updated_at=datetime('now')
             WHERE id=?
-          `).run(item.artist, item.stage || "", item.startsAt || "", item.endsAt || "", key, row.id);
+          `).run(item.artist, item.stage || row.stage || "", nextStart, nextEnd, importKey(item.artist, item.stage || row.stage || "", nextStart), item.sortOrder, item.role || "", row.id);
           upserted += 1;
+        } else if (Number(row.sort_order) !== item.sortOrder || (item.role && !row.role)) {
+          await db.prepare(`UPDATE sets_lineup SET role=COALESCE(NULLIF(role,''), ?), updated_at=datetime('now') WHERE id=?`).run(item.role || "", row.id);
         }
         continue;
       }
-      await db.prepare(`
-        INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, import_key, sort_order)
-        VALUES (?,?,?,?,?,'approved','import',?,?)
-      `).run(ev.id, item.artist, item.stage || "", item.startsAt || "", item.endsAt || "", key, item.sortOrder != null ? item.sortOrder : order);
-      order += 1;
+      const info = await db.prepare(`
+        INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, import_key, sort_order, role)
+        VALUES (?,?,?,?,?,'approved','import',?,?,?)
+      `).run(ev.id, item.artist, item.stage || "", realStart, realEnd, importKey(item.artist, item.stage || "", realStart), item.sortOrder, item.role || "");
+      const newId = Number(info && info.lastInsertRowid) || 0;
+      if (newId) { keep.add(newId); idByArtist.set(nk, newId); }
       upserted += 1;
     }
+    // Stale imported rows (combined names, artists dropped from the lineup).
+    for (const row of existing) {
+      if (row.source !== "import" || keep.has(Number(row.id))) continue;
+      const stale = lineup.normName(row.artist);
+      for (const [nk, setId] of idByArtist) {
+        if (!nk || nk === stale) continue;
+        if (stale.includes(nk)) {
+          await db.prepare(`INSERT OR IGNORE INTO sets_catching (user_id, set_id) SELECT user_id, ? FROM sets_catching WHERE set_id=?`).run(setId, row.id);
+        }
+      }
+      await db.prepare(`DELETE FROM sets_catching WHERE set_id=?`).run(row.id);
+      await db.prepare(`DELETE FROM sets_lineup WHERE id=?`).run(row.id);
+      removed += 1;
+    }
   }
-  return { upserted };
+  return { upserted, removed, cleared };
+}
+
+// Re-derive imported lineups from events.artists for every listed show (admin button / ship step).
+async function resyncAllLineups(db) {
+  const rows = await db.prepare(`SELECT * FROM events`).all();
+  const now = Date.now();
+  const events = [];
+  for (const e of rows) {
+    if (e.is_example || String(e.status || "active") === "removed") continue;
+    if (!eventIsListed(e, now)) continue;
+    let artists = [];
+    try { artists = JSON.parse(e.artists || "[]"); } catch (_) { artists = []; }
+    events.push({ id: e.id, artists: Array.isArray(artists) ? artists : [], startsAt: e.starts_at || "" });
+  }
+  const r = await syncImportedSets(db, events);
+  return { events: events.length, ...r };
 }
 
 function firstAvatarUrl(user) {
@@ -439,11 +512,16 @@ function relationForViewer(uid, maps) {
 async function loadEventSets(db, ev, viewer, extras) {
   const { blocked, publicUser, visibleInMode, mode, liked, passed } = extras || {};
   const blockedSet = blocked || new Set();
-  const rows = await db.prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id);
+  const rows = (await db.prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id))
+    .map((r) => withCleanTimes(r, ev.starts_at || ev.startsAt));
   const approved = rows.filter((r) => r.status === "approved").sort(sortSets);
   const pending = rows.filter((r) => r.status === "pending").sort(sortSets);
+  let evArtists = [];
+  try { evArtists = JSON.parse(ev.artists || "[]"); } catch (_) { evArtists = []; }
+  const notifyMap = await loadNotifyMap(db, viewer && viewer.id, [ev.id]);
+  const summaryFor = (setList) => buildLineupSummary({ id: ev.id, artists: Array.isArray(evArtists) ? evArtists : [] }, setList, notifyMap);
   if (!approved.length && !(extras && extras.includePending)) {
-    return { sets: [], pending: isAdminUser(viewer) ? pending.map((r) => compactSet(r)) : [] };
+    return { sets: [], pending: isAdminUser(viewer) ? pending.map((r) => compactSet(r)) : [], lineup: summaryFor([]) };
   }
   const ids = approved.map((r) => r.id);
   let catchingRows = [];
@@ -497,6 +575,7 @@ async function loadEventSets(db, ev, viewer, extras) {
   });
   return {
     sets,
+    lineup: summaryFor(sets),
     pending: isAdminUser(viewer) ? pending.map((r) => compactSet(r, {
       suggestedBy: r.suggested_by,
     })) : [],
@@ -509,9 +588,16 @@ async function attachSetsToEvents(db, events, viewer, extras) {
   if (!events || !events.length) return events;
   const ids = events.map((e) => e.id);
   const placeholders = ids.map(() => "?").join(",");
-  const rows = await db.prepare(`SELECT * FROM sets_lineup WHERE event_id IN (${placeholders}) AND status='approved'`).all(...ids);
+  const startById = new Map(events.map((e) => [e.id, e.startsAt]));
+  const rows = (await db.prepare(`SELECT * FROM sets_lineup WHERE event_id IN (${placeholders}) AND status='approved'`).all(...ids))
+    .map((r) => withCleanTimes(r, startById.get(r.event_id)));
+  const notifyMap = await loadNotifyMap(db, viewer && viewer.id, ids);
   if (!rows.length) {
-    for (const ev of events) ev.sets = ev.sets || [];
+    for (const ev of events) {
+      ev.sets = ev.sets || [];
+      ev.setsCount = 0;
+      ev.lineup = buildLineupSummary(ev, [], notifyMap);
+    }
     return events;
   }
   const byEvent = new Map();
@@ -559,19 +645,55 @@ async function attachSetsToEvents(db, events, viewer, extras) {
       });
     });
     ev.setsCount = ev.sets.length;
+    ev.lineup = buildLineupSummary(ev, ev.sets, notifyMap);
   }
   return events;
 }
 
+async function loadNotifyMap(db, viewerId, eventIds) {
+  const map = new Map();
+  if (!viewerId || !eventIds || !eventIds.length) return map;
+  try {
+    const rows = await db.prepare(`SELECT event_id, notified_at FROM lineup_notify WHERE user_id=?`).all(Number(viewerId));
+    for (const r of rows) map.set(String(r.event_id), r.notified_at ? "sent" : "on");
+  } catch (_) { /* table not migrated yet */ }
+  return map;
+}
+
+// Everything the Lineup box needs to draw its collapsed state; the expanded rows come from ev.sets.
+function buildLineupSummary(ev, setList, notifyMap) {
+  const sets = setList || [];
+  const listed = new Set(sets.map((s) => lineup.normName(s.artist)));
+  const unlisted = uniqueArtists(ev.artists || []).filter((a) => !listed.has(lineup.normName(a)));
+  const timed = sets.filter((s) => s.startsAt);
+  const stages = Array.from(new Set(timed.map((s) => s.stage).filter(Boolean)));
+  const names = sets.map((s) => s.artist).concat(unlisted);
+  const artistCount = names.length;
+  const shown = names.slice(0, 3).join(" · ");
+  const more = artistCount > 3 ? " +" + (artistCount - 3) : "";
+  const state = notifyMap && notifyMap.get(String(ev.id));
+  return {
+    status: timed.length ? "posted" : (artistCount ? "tba" : "none"),
+    artistCount,
+    timedCount: timed.length,
+    summary: shown ? shown + more : "",
+    stages,
+    multiStage: stages.length >= 2,
+    unlisted,
+    notifyMe: state === "on",
+    notified: state === "sent",
+  };
+}
+
 async function catchingSetIdsForUser(db, userId, { approvedOnly = true } = {}) {
-  const sql = approvedOnly
-    ? `SELECT c.set_id AS id, s.event_id, s.artist, s.stage, s.starts_at, s.ends_at, s.status
-       FROM sets_catching c JOIN sets_lineup s ON s.id=c.set_id
-       WHERE c.user_id=? AND s.status='approved'`
-    : `SELECT c.set_id AS id, s.event_id, s.artist, s.stage, s.starts_at, s.ends_at, s.status
-       FROM sets_catching c JOIN sets_lineup s ON s.id=c.set_id
-       WHERE c.user_id=?`;
-  return db.prepare(sql).all(userId);
+  const sql = `SELECT c.set_id AS id, s.event_id, s.artist, s.stage, s.starts_at, s.ends_at, s.status, s.source, e.starts_at AS event_starts_at
+       FROM sets_catching c JOIN sets_lineup s ON s.id=c.set_id JOIN events e ON e.id=s.event_id
+       WHERE c.user_id=?${approvedOnly ? " AND s.status='approved'" : ""}`;
+  const rows = await db.prepare(sql).all(userId);
+  return rows.map((r) => {
+    const t = lineup.cleanSetTimes(r, r.event_starts_at);
+    return { ...r, starts_at: t.starts_at, ends_at: t.ends_at };
+  });
 }
 
 function pickSharedSet(mine, theirs) {
@@ -785,9 +907,14 @@ function requireAdmin(req, res) {
 
 function installSets({
   app, getDb, auth, publicUser, blockedSet,
-  visibleInMode, resolveMode,
+  visibleInMode, resolveMode, notifier,
 }) {
   const db = () => getDb();
+  const kick = () => { try { notifier && notifier.kick && notifier.kick(); } catch (_) { /* best effort */ } };
+  const pick = (body, ...keys) => {
+    for (const k of keys) if (body && body[k] !== undefined && body[k] !== null) return body[k];
+    return undefined;
+  };
 
   app.get("/api/events/:id/sets", auth, async (req, res) => {
     const ev = await resolveEvent(db(), req.params.id);
@@ -832,6 +959,7 @@ function installSets({
       Number(req.body && req.body.sortOrder) || 0
     );
     const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(info.lastInsertRowid));
+    if (status === "approved") kick();
     res.json({ ok: true, set: compactSet(row), pending: status === "pending" });
   });
 
@@ -900,7 +1028,7 @@ function installSets({
       `).all(status);
     }
     res.json({
-      sets: rows.map((r) => compactSet(r, {
+      sets: rows.map((r) => compactSet(withCleanTimes(r, r.event_starts_at), {
         eventName: r.event_name,
         eventVenue: r.venue,
         eventDate: r.date_label,
@@ -926,6 +1054,7 @@ function installSets({
       VALUES (?,?,?,?,?,'approved','admin',?,?,?)
     `).run(ev.id, fields.artist, fields.stage, fields.startsAt, fields.endsAt, req.user.id, importKey(fields.artist, fields.stage, fields.startsAt), Number(req.body && req.body.sortOrder) || 0);
     const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(info.lastInsertRowid));
+    kick();
     res.json({ ok: true, set: compactSet(row) });
   });
 
@@ -934,24 +1063,27 @@ function installSets({
     const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(req.params.id));
     if (!row) return res.status(404).json({ error: "Set not found." });
     const ev = await resolveEvent(db(), row.event_id);
+    const body = req.body || {};
+    const startRaw = pick(body, "startsAt", "starts_at", "start");
+    const endRaw = pick(body, "endsAt", "ends_at", "end");
     const fields = validateSetFields({
-      artist: req.body && req.body.artist != null ? req.body.artist : row.artist,
-      stage: req.body && req.body.stage != null ? req.body.stage : row.stage,
-      startsAt: req.body && (req.body.startsAt || req.body.starts_at || req.body.start) != null
-        ? (req.body.startsAt || req.body.starts_at || req.body.start)
-        : row.starts_at,
-      endsAt: req.body && (req.body.endsAt || req.body.ends_at || req.body.end) != null
-        ? (req.body.endsAt || req.body.ends_at || req.body.end)
-        : row.ends_at,
+      artist: body.artist != null ? body.artist : row.artist,
+      stage: body.stage != null ? body.stage : row.stage,
+      startsAt: startRaw !== undefined ? startRaw : row.starts_at,
+      endsAt: endRaw !== undefined ? endRaw : row.ends_at,
       eventStartsAt: ev && (ev.starts_at || ev.startsAt),
     });
     if (fields.error) return res.status(400).json({ error: fields.error });
-    const sortOrder = req.body && req.body.sortOrder != null ? Number(req.body.sortOrder) : row.sort_order;
+    // An empty value clears the time (back to "Set times TBA").
+    const startsAt = startRaw !== undefined && String(startRaw).trim() === "" ? "" : fields.startsAt;
+    const endsAt = endRaw !== undefined && String(endRaw).trim() === "" ? "" : fields.endsAt;
+    const sortOrder = body.sortOrder != null ? Number(body.sortOrder) : row.sort_order;
     await db().prepare(`
-      UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, sort_order=?, source=CASE WHEN source='import' THEN 'admin' ELSE source END, import_key=?, updated_at=datetime('now')
+      UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, sort_order=?, role=?, source=CASE WHEN source='import' THEN 'admin' ELSE source END, import_key=?, updated_at=datetime('now')
       WHERE id=?
-    `).run(fields.artist, fields.stage, fields.startsAt, fields.endsAt, sortOrder, importKey(fields.artist, fields.stage, fields.startsAt), row.id);
+    `).run(fields.artist, fields.stage, startsAt, endsAt, sortOrder, body.role != null ? String(body.role).slice(0, 20) : (row.role || ""), importKey(fields.artist, fields.stage, startsAt), row.id);
     const next = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(row.id);
+    if (startsAt) kick();
     res.json({ ok: true, set: compactSet(next) });
   });
 
@@ -969,7 +1101,72 @@ function installSets({
       await db().prepare(`DELETE FROM sets_catching WHERE set_id=?`).run(row.id);
     }
     const next = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(row.id);
+    if (status === "approved") kick();
     res.json({ ok: true, set: compactSet(next) });
+  });
+
+  // Quick entry: paste lines like "Peekaboo | Energi Field | 10:05 PM | 11:20 PM".
+  app.post("/api/admin/events/:eventId/sets/bulk", auth, async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const ev = await resolveEvent(db(), req.params.eventId);
+    if (!ev) return res.status(404).json({ error: "Event not found." });
+    const parsed = lineup.parseBulkSets(req.body && req.body.text);
+    if (!parsed.rows.length) return res.status(400).json({ error: "Nothing to add. Try: Artist | Stage | 10:05 PM | 11:20 PM", skipped: parsed.errors });
+    const existing = await db().prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id);
+    let added = 0;
+    let updated = 0;
+    const skipped = parsed.errors.slice();
+    for (const r of parsed.rows) {
+      let baseStart = ev.starts_at || ev.startsAt || "";
+      if (r.isoDay) baseStart = r.isoDay + "T12:00:00-06:00";
+      else if (r.dayOffset) {
+        const t = Date.parse(baseStart);
+        if (Number.isFinite(t)) baseStart = new Date(t + r.dayOffset * 86400000).toISOString();
+      }
+      const fields = validateSetFields({ artist: r.artist, stage: r.stage, startsAt: r.start, endsAt: r.end, eventStartsAt: baseStart });
+      if (fields.error) { skipped.push({ line: r.artist, reason: fields.error }); continue; }
+      if (r.start && !fields.startsAt) { skipped.push({ line: r.artist, reason: "Couldn't read the start time." }); continue; }
+      const key = lineup.normName(fields.artist);
+      const match = existing.find((x) => lineup.normName(x.artist) === key && x.status !== "rejected");
+      if (match) {
+        await db().prepare(`
+          UPDATE sets_lineup SET stage=?, starts_at=?, ends_at=?, status='approved', source=CASE WHEN source='import' THEN 'admin' ELSE source END, import_key=?, updated_at=datetime('now') WHERE id=?
+        `).run(fields.stage || match.stage || "", fields.startsAt || match.starts_at || "", fields.startsAt ? fields.endsAt : (match.ends_at || ""), importKey(fields.artist, fields.stage || match.stage || "", fields.startsAt), match.id);
+        updated += 1;
+      } else {
+        await db().prepare(`
+          INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, suggested_by, import_key, sort_order)
+          VALUES (?,?,?,?,?,'approved','admin',?,?,?)
+        `).run(ev.id, fields.artist, fields.stage, fields.startsAt, fields.endsAt, req.user.id, importKey(fields.artist, fields.stage, fields.startsAt), existing.length + added);
+        added += 1;
+      }
+    }
+    if (added || updated) kick();
+    res.json({ ok: true, added, updated, skipped });
+  });
+
+  // Re-derive imported lineups from the stored artist lists (also clears placeholder times).
+  app.post("/api/admin/lineups/resync", auth, async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const result = await resyncAllLineups(db());
+    res.json({ ok: true, ...result });
+  });
+
+  // "Tell me when set times post".
+  app.post("/api/events/:id/lineup-notify", auth, async (req, res) => {
+    if (!isAdult(req.user)) return res.status(403).json({ error: "Raveheart is 18+ only." });
+    const ev = await resolveEvent(db(), req.params.id);
+    if (!ev || ev.is_example || String(ev.status || "active") === "removed") return res.status(404).json({ error: "Event not found." });
+    if (!eventIsListed(ev, Date.now())) return res.status(400).json({ error: "This show is over." });
+    const on = !(req.body && (req.body.on === false || req.body.on === 0 || req.body.on === "0" || req.body.on === "false"));
+    if (on) {
+      await db().prepare(`INSERT OR IGNORE INTO lineup_notify (user_id, event_id, created_at, notified_at) VALUES (?,?,?,'')`).run(req.user.id, ev.id, new Date().toISOString());
+      kick();
+    } else {
+      await db().prepare(`DELETE FROM lineup_notify WHERE user_id=? AND event_id=?`).run(req.user.id, ev.id);
+    }
+    const row = await db().prepare(`SELECT notified_at FROM lineup_notify WHERE user_id=? AND event_id=?`).get(req.user.id, ev.id);
+    res.json({ ok: true, notifyMe: Boolean(row) && !row.notified_at, notified: Boolean(row && row.notified_at) });
   });
 
   app.delete("/api/admin/sets/:id", auth, async (req, res) => {
@@ -987,6 +1184,8 @@ module.exports = {
   allowDemoShowSeed,
   seedDemoSets,
   syncImportedSets,
+  resyncAllLineups,
+  buildLineupSummary,
   lineupFromSource,
   lineupFromArtists,
   parseLineupText,

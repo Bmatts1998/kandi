@@ -1675,6 +1675,9 @@
     events: [],
     eventsUpdatedAt: null,
     notifs: [],
+    lineupOpen: {},
+    lineupView: {},
+    lineupDay: {},
     notifUnread: 0,
     unreadMsgs: 0,
     unreadByUser: {},
@@ -2161,6 +2164,7 @@
       if (d.type === "crew-message" && d.crewId) await handle("open-group", fake(d.crewId));
       else if ((d.type === "message" || d.type === "match") && d.userId) { await loadMatches(); await handle("chat", fake(d.userId)); }
       else if (d.type === "like") await handle("tab", fake("likes"));
+      else if (d.type === "lineup" && d.eventId) await handle("event", fake(d.eventId));
     } catch (_) {}
   }
   async function pushInit() {
@@ -3768,6 +3772,7 @@
       if (isFriendKind(n.matchKind)) return `You're friends now! Welcome ${who} to your crew.`;
       return `${matchKindLabel(n.matchKind) || "You matched"} with ${who}. Say hi!`;
     }
+    if (n.kind === "lineup_times") return `Set times are up for <strong>${esc(n.eventName || "a show")}</strong>. See who plays when.`;
     if (n.kind === "post_like") return `${who} liked your post`;
     if (n.kind === "comment") return `${who} commented: “${esc(n.text)}”`;
     if (n.kind === "follow") return `${who} started following you`;
@@ -3783,6 +3788,7 @@
     if (n.kind === "like" && !n.user) return `data-act="tab" data-id="likes"`;
     if (n.kind === "like") return `data-act="tab" data-id="likes"`;
     if (n.kind === "match") return `data-act="chat" data-id="${n.user.id}"`;
+    if (n.kind === "lineup_times") return `data-act="event" data-id="${esc(n.eventId || "")}"`;
     if (n.kind === "post_like" || n.kind === "comment") return `data-act="open-comments" data-id="${n.postId}"`;
     if (String(n.kind || "").startsWith("safety_")) return n.checkId ? `data-act="open-safety-alert" data-id="${n.checkId}"` : `data-act="open-safety"`;
     return `data-act="open-profile" data-id="${n.user.id}"`;
@@ -3839,6 +3845,7 @@
     ev.sets = data.sets || [];
     ev.pendingSets = data.pending || [];
     ev.setsCount = (ev.sets || []).length;
+    if (data.lineup) ev.lineup = data.lineup;
   }
   async function loadEventSets(id) {
     try {
@@ -4273,78 +4280,189 @@
     if (s.startLabel && s.endLabel) return s.startLabel + " – " + s.endLabel;
     return s.startLabel || s.endLabel || "";
   }
-  function lineupRow(e, s) {
-    const stages = new Set(((e && e.sets) || []).map((x) => x.stage).filter(Boolean));
-    const meta = [setTimeLabel(s), stages.size && s.stage ? s.stage : ""].filter(Boolean).join(" · ");
+  // ---- Show lineup box (cards + show detail) ----
+  const LU_TZ = "America/Denver";
+  function luNorm(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+  function lineupEntries(e) {
+    const sets = e.sets || [];
+    const listed = new Set(sets.map((s) => luNorm(s.artist)));
+    const extra = (e.lineup && e.lineup.unlisted) || (e.lineup ? [] : (e.artists || []).filter((a) => !listed.has(luNorm(a))));
+    return sets.concat(extra.map((a) => ({ id: null, artist: a, stage: "", startLabel: "", endLabel: "", startsAt: "", role: "" })));
+  }
+  function lineupInfo(e) {
+    const entries = lineupEntries(e);
+    const timed = entries.filter((s) => s.startsAt);
+    const L = e.lineup || {};
+    const stages = Array.from(new Set(timed.map((s) => s.stage).filter(Boolean)));
+    const names = entries.map((s) => s.artist);
+    return {
+      entries, names,
+      timedCount: timed.length,
+      status: timed.length ? "posted" : (names.length ? "tba" : "none"),
+      multiStage: stages.length >= 2,
+      summary: names.length ? names.slice(0, 3).join(" · ") + (names.length > 3 ? " +" + (names.length - 3) : "") : "",
+      notifyMe: Boolean(L.notifyMe),
+      notified: Boolean(L.notified),
+    };
+  }
+  function luStatusChip(info) {
+    if (info.status === "posted") return `<span class="lu-st ok">${info.timedCount} set time${info.timedCount === 1 ? "" : "s"}</span>`;
+    if (info.status === "tba") return `<span class="lu-st">Set times TBA</span>`;
+    return `<span class="lu-st soon">Soon</span>`;
+  }
+  function luDayKey(iso) {
+    const t = Date.parse(iso || "");
+    if (!Number.isFinite(t)) return "";
+    // Sets after midnight belong to the night they started on.
+    return new Intl.DateTimeFormat("en-CA", { timeZone: LU_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t - 6 * 3600000));
+  }
+  function luDayLabel(iso) {
+    const t = Date.parse(iso || "") - 6 * 3600000;
+    return new Intl.DateTimeFormat("en-US", { timeZone: LU_TZ, weekday: "short", month: "short", day: "numeric" }).format(new Date(t));
+  }
+  function lineupDays(entries) {
+    const days = [];
+    const byKey = new Map();
+    for (const s of entries) {
+      if (!s.startsAt) continue;
+      const k = luDayKey(s.startsAt);
+      if (!byKey.has(k)) { const d = { key: k, label: luDayLabel(s.startsAt), sets: [] }; byKey.set(k, d); days.push(d); }
+      byKey.get(k).sets.push(s);
+    }
+    days.sort((a, b) => a.key.localeCompare(b.key));
+    return days;
+  }
+  function luRow(e, s, noTimes) {
     const people = s.catchers || [];
     const count = s.catchingCount != null ? s.catchingCount : people.length;
-    const canStar = e && e.imGoing;
-    const star = canStar
+    const star = e.imGoing && s.id
       ? `<button type="button" class="lineup-star${s.imCatching ? " on" : ""}" data-act="toggle-catch" data-id="${s.id}" aria-pressed="${s.imCatching ? "true" : "false"}" aria-label="${s.imCatching ? "Stop catching" : "I'm catching"} ${esc(s.artist)}">★</button>`
       : "";
-    return `<div class="lineup-card">
-      <div class="grow">
-        <div class="lineup-artist">${esc(s.artist)}</div>
-        ${meta ? `<div class="lineup-meta">${esc(meta)}</div>` : ""}
-        ${count ? `<div class="tiny going-line" style="margin-top:6px">${avatarStack(people)}<span>${count} catching</span></div>` : `<div class="tiny" style="margin-top:6px">No one starred this set yet</div>`}
-        ${s.imCatching ? `<div class="tiny">You're catching this</div>` : ""}
-      </div>
-      ${star}
-    </div>`;
+    const metaBits = [s.role === "headliner" ? "Headliner" : (s.role === "support" ? "Support" : ""), s.stage || ""].filter(Boolean);
+    const when = noTimes ? ""
+      : s.startLabel
+      ? `<div class="lu-time">${esc(s.startLabel)}${s.endLabel ? `<small>to ${esc(s.endLabel)}</small>` : ""}</div>`
+      : `<div class="lu-time tba">—<small>TBA</small></div>`;
+    return `<div class="lu-row">${when}<div class="grow"><div class="lu-name">${esc(s.artist)}</div>
+      ${metaBits.length ? `<div class="lu-meta">${esc(metaBits.join(" · "))}</div>` : ""}
+      ${s.id && count ? `<div class="lu-going">${avatarStack(people, 3)}<span>${count} going to see this</span></div>` : ""}</div>${star}</div>`;
   }
-  function lineupBlock(e) {
-    const sets = e.sets || [];
-    const pending = (state.me && state.me.isAdmin && e.pendingSets) ? e.pendingSets : [];
-    let html = `<div class="label" style="margin-top:18px">Lineup</div>`;
-    if (!sets.length) {
-      html += `<p class="tiny">${e.imGoing ? "No set times yet. If you know who's playing, suggest a set and we'll review it." : "No set times posted yet."}</p>`;
-    } else {
-      html += `<div class="lineup-list">${sets.map((s) => lineupRow(e, s)).join("")}</div>`;
-    }
-    if (!e.imGoing && sets.length) {
-      html += `<p class="tiny">Mark yourself as going to star the sets you're catching.</p>`;
-    }
-    if (e.imGoing) {
-      const open = state.drafts.suggestSetFor === String(e.id);
-      html += `<button type="button" class="btn sm ghost" data-act="toggle-suggest-set" data-id="${esc(e.id)}">${open ? "Close suggestion" : "Suggest a set"}</button>`;
-      if (open) {
-        html += `<div class="suggest-set">
-          <p class="tiny">Artist, optional stage, and times. Boston will approve it before it shows on the lineup.</p>
-          <input data-field="suggestArtist" placeholder="Artist" value="${esc(state.drafts.suggestArtist || "")}" style="margin-top:8px" />
-          <input data-field="suggestStage" placeholder="Stage (optional)" value="${esc(state.drafts.suggestStage || "")}" style="margin-top:8px" />
-          <div class="row"><input data-field="suggestStart" placeholder="Start (e.g. 11:30 PM)" value="${esc(state.drafts.suggestStart || "")}" />
-            <input data-field="suggestEnd" placeholder="End (optional)" value="${esc(state.drafts.suggestEnd || "")}" /></div>
-          <button type="button" class="btn sm primary" style="margin-top:8px" data-act="suggest-set" data-id="${esc(e.id)}">Send suggestion</button>
-        </div>`;
-      }
-    }
-    if (sets.length) {
-      html += `<button type="button" class="btn ghost" style="margin-top:10px" data-act="discover-same-sets" data-id="${esc(e.id)}">Catching the same sets</button>`;
-    }
-    if (state.me && state.me.isAdmin) {
-      if (pending.length) {
-        html += `<div class="label" style="margin-top:16px">Pending suggestions</div>` + pending.map((s) =>
-          `<div class="admin-lineup-card"><div style="font-weight:700">${esc(s.artist)}</div>
-            <div class="tiny">${esc([setTimeLabel(s), s.stage].filter(Boolean).join(" · ") || "No time yet")}</div>
-            <div class="row" style="margin-top:8px;gap:8px">
-              <button type="button" class="btn sm primary" data-act="admin-set-review" data-id="${s.id}" data-decision="approve">Approve</button>
-              <button type="button" class="btn sm ghost" data-act="admin-set-review" data-id="${s.id}" data-decision="reject">Reject</button>
-            </div></div>`
-        ).join("");
-      }
-      const addOpen = state.drafts.adminSetFor === String(e.id);
-      html += `<button type="button" class="btn sm ghost" style="margin-top:8px" data-act="toggle-admin-set" data-id="${esc(e.id)}">${addOpen ? "Close" : "Add a set"}</button>`;
-      if (addOpen) {
-        html += `<div class="suggest-set">
-          <input data-field="adminSetArtist" placeholder="Artist" value="${esc(state.drafts.adminSetArtist || "")}" />
-          <input data-field="adminSetStage" placeholder="Stage (optional)" value="${esc(state.drafts.adminSetStage || "")}" style="margin-top:8px" />
-          <div class="row"><input data-field="adminSetStart" placeholder="Start (e.g. 11:30 PM)" value="${esc(state.drafts.adminSetStart || "")}" />
-            <input data-field="adminSetEnd" placeholder="End (optional)" value="${esc(state.drafts.adminSetEnd || "")}" /></div>
-          <button type="button" class="btn sm primary" style="margin-top:8px" data-act="admin-add-set" data-id="${esc(e.id)}">Add to lineup</button>
-        </div>`;
-      }
+  function luTimeline(e, daySets) {
+    const PX = 38;
+    const stageNames = [];
+    for (const s of daySets) { const n = s.stage || "Main"; if (!stageNames.includes(n)) stageNames.push(n); }
+    const starts = daySets.map((s) => Date.parse(s.startsAt));
+    const ends = daySets.map((s, i) => { const t = Date.parse(s.endsAt || ""); return Number.isFinite(t) ? t : starts[i] + 3600000; });
+    const base = Math.floor(Math.min(...starts) / 3600000) * 3600000;
+    const hours = Math.max(2, Math.ceil((Math.max(...ends) - base) / 3600000));
+    const fmtH = new Intl.DateTimeFormat("en-US", { timeZone: LU_TZ, hour: "numeric" });
+    const hourLabels = Array.from({ length: hours + 1 }, (_, i) => {
+      const lab = fmtH.format(new Date(base + i * 3600000)).replace(/\s*(AM|PM)/i, (m, ap) => ap.toLowerCase()[0]);
+      return `<div class="lu-tl-h" style="top:${i * PX - 7}px">${esc(lab)}</div>`;
+    }).join("");
+    const cols = stageNames.map((name) => {
+      const blocks = daySets.map((s, i) => ({ s, i })).filter((x) => (x.s.stage || "Main") === name).map(({ s, i }) => {
+        const top = (starts[i] - base) / 3600000 * PX;
+        const h = Math.max(24, (ends[i] - starts[i]) / 3600000 * PX - 2);
+        const inner = `${esc(s.artist)}<small>${esc(s.startLabel || "")}${s.endLabel ? "–" + esc(s.endLabel) : ""}</small>`;
+        const cls = `lu-blk${s.imCatching ? " me" : ""}`;
+        const style = `top:${top.toFixed(1)}px;height:${h.toFixed(1)}px`;
+        return e.imGoing && s.id
+          ? `<button type="button" class="${cls}" style="${style}" data-act="toggle-catch" data-id="${s.id}" aria-label="${esc(s.artist)} ${esc(s.startLabel || "")}">${inner}</button>`
+          : `<div class="${cls}" style="${style}">${inner}</div>`;
+      }).join("");
+      return `<div class="lu-tl-col" style="height:${hours * PX}px"><div class="lu-tl-hd">${esc(name)}</div>${blocks}</div>`;
+    }).join("");
+    return `<div class="lu-tl" style="grid-template-columns:34px repeat(${stageNames.length},minmax(84px,1fr))"><div class="lu-tl-hrs" style="height:${hours * PX}px">${hourLabels}</div>${cols}</div>`;
+  }
+  function luSuggest(e) {
+    if (eventIsOver(e)) return "";
+    if (!e.imGoing) return `<p class="lu-note tiny">Mark yourself as going to star sets and suggest set times.</p>`;
+    const open = state.drafts.suggestSetFor === String(e.id);
+    let html = `<button type="button" class="btn sm ghost" style="margin:0 14px 12px" data-act="toggle-suggest-set" data-id="${esc(e.id)}">${open ? "Close suggestion" : "Suggest a set time"}</button>`;
+    if (open) {
+      html += `<div class="suggest-set" style="margin:0 14px 12px">
+        <p class="tiny">Know who plays when? Add the artist, stage, and times. Boston approves it before it shows.</p>
+        <input data-field="suggestArtist" placeholder="Artist" value="${esc(state.drafts.suggestArtist || "")}" style="margin-top:8px" />
+        <input data-field="suggestStage" placeholder="Stage (optional)" value="${esc(state.drafts.suggestStage || "")}" style="margin-top:8px" />
+        <div class="row"><input data-field="suggestStart" placeholder="Start (e.g. 11:30 PM)" value="${esc(state.drafts.suggestStart || "")}" />
+          <input data-field="suggestEnd" placeholder="End (optional)" value="${esc(state.drafts.suggestEnd || "")}" /></div>
+        <button type="button" class="btn sm primary" style="margin-top:8px" data-act="suggest-set" data-id="${esc(e.id)}">Send suggestion</button>
+      </div>`;
     }
     return html;
+  }
+  function luAdminTools(e) {
+    if (!(state.me && state.me.isAdmin)) return "";
+    const pending = e.pendingSets || [];
+    let html = "";
+    if (pending.length) {
+      html += `<div class="label" style="margin:6px 14px 6px">Pending suggestions</div>` + pending.map((s) =>
+        `<div class="admin-lineup-card" style="margin:0 14px 8px"><div style="font-weight:700">${esc(s.artist)}</div>
+          <div class="tiny">${esc([setTimeLabel(s), s.stage].filter(Boolean).join(" · ") || "No time yet")}</div>
+          <div class="row" style="margin-top:8px;gap:8px">
+            <button type="button" class="btn sm primary" data-act="admin-set-review" data-id="${s.id}" data-decision="approve">Approve</button>
+            <button type="button" class="btn sm ghost" data-act="admin-set-review" data-id="${s.id}" data-decision="reject">Reject</button>
+          </div></div>`).join("");
+    }
+    html += `<button type="button" class="btn sm ghost" style="margin:0 14px 12px" data-act="open-admin-lineups" data-id="${esc(e.id)}">Edit set times (admin)</button>`;
+    return html;
+  }
+  // The expanded body: day tabs, list/timeline, rows, notify + suggest.
+  function lineupBody(e, info) {
+    const id = String(e.id);
+    let html = "";
+    const days = lineupDays(info.entries);
+    const dayIdx = Math.min(Number((state.lineupDay || {})[id] || 0), Math.max(0, days.length - 1));
+    const view = info.multiStage && (state.lineupView || {})[id] === "timeline" ? "timeline" : "list";
+    if (days.length > 1 || info.multiStage) {
+      html += `<div class="lu-tabs">${days.length > 1 ? days.map((d, i) => `<button type="button" class="chip${i === dayIdx ? " on" : ""}" data-act="lineup-day" data-id="${esc(id)}" data-n="${i}">${esc(d.label)}</button>`).join("") : ""}
+        ${info.multiStage ? `<div class="lu-seg"><button type="button" class="${view === "list" ? "on" : ""}" data-act="lineup-view" data-id="${esc(id)}" data-v="list">By time</button><button type="button" class="${view === "timeline" ? "on" : ""}" data-act="lineup-view" data-id="${esc(id)}" data-v="timeline">Timeline</button></div>` : ""}</div>`;
+    }
+    if (view === "timeline" && days.length) {
+      html += luTimeline(e, days[dayIdx].sets);
+      const untimed = info.entries.filter((s) => !s.startsAt);
+      if (untimed.length) html += `<div class="lu-note tiny">No time yet: ${untimed.map((s) => esc(s.artist)).join(" · ")}</div>`;
+    } else {
+      let list = info.entries;
+      if (days.length > 1) {
+        const keep = new Set(days[dayIdx].sets.map((s) => s.id));
+        list = info.entries.filter((s) => !s.startsAt || keep.has(s.id));
+      }
+      html += list.length ? list.map((s) => luRow(e, s, info.status !== "posted")).join("") : `<div class="lu-note">The lineup hasn't been announced yet. We check the promoter listings every hour.</div>`;
+    }
+    if (info.status !== "posted" && !eventIsOver(e)) {
+      html += `<div class="lu-note"><b>${e.timeTba ? "Show time TBA." : "Doors &amp; show start are on the card above."}</b> Set times usually post a few days before the show. We check every day and will update this box.</div>`;
+    }
+    if (!eventIsOver(e) && info.status !== "posted") {
+      html += info.notifyMe
+        ? `<div style="padding:0 14px 12px"><button type="button" class="btn sm ghost" style="width:100%" data-act="lineup-notify" data-id="${esc(id)}" data-on="0">✓ We'll tell you when set times post · Turn off</button></div>`
+        : `<div style="padding:0 14px 12px"><button type="button" class="btn sm primary" style="width:100%" data-act="lineup-notify" data-id="${esc(id)}" data-on="1">🔔 Tell me when set times post</button></div>`;
+    }
+    if (info.entries.some((s) => s.id && (s.catchingCount || 0) > 0)) {
+      html += `<div style="padding:0 14px 12px"><button type="button" class="btn sm ghost" style="width:100%" data-act="discover-same-sets" data-id="${esc(id)}">Catching the same sets</button></div>`;
+    }
+    html += luSuggest(e) + luAdminTools(e);
+    return html;
+  }
+  function lineupBox(e) {
+    const info = lineupInfo(e);
+    const open = Boolean((state.lineupOpen || {})[String(e.id)]);
+    const sub = info.status === "none" ? "Lineup not announced yet" : esc(info.summary);
+    return `<div class="lu-box${open ? " open" : ""}">
+      <button type="button" class="lu-head" data-act="toggle-lineup" data-id="${esc(e.id)}" aria-expanded="${open ? "true" : "false"}">
+        <span class="lu-ico" aria-hidden="true">🎶</span>
+        <span class="grow"><span class="lu-title">Artist lineup${info.names.length ? ` <span class="tiny" style="font-weight:600">${info.names.length}</span>` : ""} ${luStatusChip(info)}</span>
+          <span class="lu-sub">${sub}</span></span>
+        <span class="lu-chev${open ? " up" : ""}" aria-hidden="true">⌄</span>
+      </button>
+      ${open ? `<div class="lu-body">${lineupBody(e, info)}</div>` : ""}
+    </div>`;
+  }
+  // Show detail keeps its Lineup section; same rows, plus timeline for multi-stage shows.
+  function lineupBlock(e) {
+    const info = lineupInfo(e);
+    return `<div class="label" style="margin-top:18px">Lineup ${luStatusChip(info)}</div><div class="lu-box open lu-detail"><div class="lu-body" style="border-top:0">${lineupBody(e, info)}</div></div>`;
   }
   function viewAdminLineups(sectionBar) {
     const r = state.adminLineups || { loading: true, pending: [], sets: [], eventId: "" };
@@ -4375,13 +4493,28 @@
     let editor = "";
     if (evId && ev) {
       const sets = (r.sets || []).filter((s) => s.status === "approved" || !s.status);
-      editor = `<div class="label">Lineup for ${esc(ev.name)}</div>` + (sets.length
+      const dr = (f, id, orig) => (state.drafts["adminRow" + f + id] != null ? state.drafts["adminRow" + f + id] : (orig || ""));
+      editor = `<div class="label">Lineup for ${esc(ev.name)}</div>
+        <p class="tiny" style="margin:-4px 0 10px">Show starts ${esc(ev.date || ev.startsAt || "")}. Type set times like 11:30 PM (or 12:15 AM for after midnight). Leave a time blank for TBA. Saving times notifies fans who tapped "Tell me when set times post".</p>` + (sets.length
         ? sets.map((s) => `<div class="admin-lineup-card">
-            <div style="font-weight:700">${esc(s.artist)}</div>
-            <div class="tiny">${esc([setTimeLabel(s), s.stage].filter(Boolean).join(" · ") || "No time yet")}</div>
-            <button type="button" class="btn sm ghost" style="margin-top:8px" data-act="admin-set-delete" data-id="${s.id}">Remove</button>
+            <div style="font-weight:700">${esc(s.artist)}${s.role === "headliner" ? ` <span class="tiny">Headliner</span>` : ""}</div>
+            <div class="row" style="margin-top:8px;gap:8px">
+              <input data-field="adminRowStart${s.id}" placeholder="Start" value="${esc(dr("Start", s.id, s.startLabel))}" />
+              <input data-field="adminRowEnd${s.id}" placeholder="End" value="${esc(dr("End", s.id, s.endLabel))}" />
+              <input data-field="adminRowStage${s.id}" placeholder="Stage" value="${esc(dr("Stage", s.id, s.stage))}" />
+            </div>
+            <div class="row" style="margin-top:8px;gap:8px">
+              <button type="button" class="btn sm primary" data-act="admin-set-save" data-id="${s.id}">Save</button>
+              <button type="button" class="btn sm ghost" data-act="admin-set-delete" data-id="${s.id}">Remove</button>
+            </div>
           </div>`).join("")
         : `<p class="tiny">No approved sets yet.</p>`);
+      editor += `<div class="suggest-set">
+        <div class="tiny" style="margin-bottom:6px">Paste a lineup (one per line: <code>Artist, Stage, 11:30 PM-12:30 AM</code>)</div>
+        <textarea data-field="adminBulk" rows="5" placeholder="Virtual Riot, Main, 10:00 PM-11:30 PM&#10;Blanke, Main, 11:30 PM-1:00 AM&#10;Aydo8" style="width:100%;padding:12px;border-radius:12px;background:#111;color:inherit;border:1px solid var(--line)">${esc(state.drafts.adminBulk || "")}</textarea>
+        <button type="button" class="btn sm primary" style="margin-top:8px" data-act="admin-bulk-add" data-id="${esc(ev.id)}">Add / update from text</button>
+      </div>
+      <button type="button" class="btn sm ghost" style="margin:12px 0" data-act="admin-resync">Re-sync every show's artists from the listings</button>`;
       editor += `<div class="suggest-set">
         <div class="tiny" style="margin-bottom:8px">Show end time (America/Denver)</div>
         <p class="tiny">When this time passes, the show comes off every list. Leave blank to use the default (start + 8 hours, or 6 AM the next morning for time-TBA shows).</p>
@@ -4919,8 +5052,9 @@
           <div class="muted">${esc(eventWhen(e))}</div>
           <div class="muted">${esc(e.venue || "Venue TBA")}${e.city ? " · " + esc(e.city) : ""}</div>
           <div class="tiny going-line" style="margin-top:6px">${avatarStack(e.going)}<span>${bits.join(" · ")}</span></div>
-          ${(e.sets || []).length ? `<div class="tiny" style="margin-top:4px">${(e.sets || []).length === 1 ? "1 set posted" : (e.sets.length + " sets posted")}${(e.sets || []).some((s) => s.imCatching) ? " · You're catching some" : ""}</div>` : ""}</div>
+          ${(e.sets || []).some((s) => s.imCatching) ? `<div class="tiny" style="margin-top:4px">You're catching some sets</div>` : ""}</div>
         </button>
+        ${lineupBox(e)}
         ${rsvpToggles(e)}
         <div class="event-facts">
           ${eventAddressLine(e)}
@@ -6447,7 +6581,7 @@
       const list = state.notifs || [];
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Notifications</span></div></div>
         <div class="scroll pad">${list.length ? list.map((n) => `<button class="notif row${n.unread ? " unread" : ""}" ${notifAct(n)}>
-            ${n.user ? personAvatar(n.user, "av sm") : `<span class="av sm" style="background:linear-gradient(160deg,#111,#ff5c00)">♡</span>`}
+            ${n.user ? personAvatar(n.user, "av sm") : `<span class="av sm" style="background:linear-gradient(160deg,#111,#ff5c00)">${n.kind === "lineup_times" ? "🎶" : "♡"}</span>`}
             <div class="grow"><div>${notifText(n)}</div><div class="tiny">${esc(timeAgo(n.at))}</div></div>${n.unread ? `<span class="dot-new" aria-label="New"></span>` : ""}</button>`).join("")
           : `<div class="empty"><div style="font-size:40px;margin-bottom:8px">🔔</div><h2 class="h2" style="font-size:22px">Nothing yet</h2><p class="sub">${esc((meetCopy().notifsEmptyBody && meetCopy().notifsEmptyBody()) || "Likes, friends, dates, comments, follows, and safety alerts show up here.")}</p>
             <button class="btn primary" style="margin-top:16px" data-act="open-composer">Share your first post</button></div>`}</div></div>`;
@@ -7814,6 +7948,7 @@
       }
       if (act === "open-admin-lineups") {
         if (!state.me || !state.me.isAdmin) { toast("Not found.", "err"); return; }
+        if (id) state.adminLineups = Object.assign({}, state.adminLineups || {}, { eventId: String(id) });
         await openAdminSection("lineups");
         return;
       }
@@ -8465,6 +8600,60 @@
         if (ev) applyEventSets(ev.id, data);
         else if (data && data.sets && state.overlay && state.overlay.type === "event") applyEventSets(state.overlay.id, data);
         render(); return;
+      }
+      if (act === "toggle-lineup") {
+        state.lineupOpen = Object.assign({}, state.lineupOpen);
+        state.lineupOpen[String(id)] = !state.lineupOpen[String(id)];
+        render(); return;
+      }
+      if (act === "lineup-day") {
+        state.lineupDay = Object.assign({}, state.lineupDay, { [String(id)]: Number(el.getAttribute("data-n") || 0) });
+        render(); return;
+      }
+      if (act === "lineup-view") {
+        state.lineupView = Object.assign({}, state.lineupView, { [String(id)]: el.getAttribute("data-v") || "list" });
+        render(); return;
+      }
+      if (act === "lineup-notify") {
+        const ev = findEvent(id);
+        const on = el.getAttribute("data-on") !== "0";
+        const data = await api("/api/events/" + encodeURIComponent(id) + "/lineup-notify", { method: "POST", body: { on } });
+        if (ev) ev.lineup = Object.assign({}, ev.lineup || {}, { notifyMe: Boolean(data.notifyMe), notified: Boolean(data.notified) });
+        toast(on ? "Got it. We'll tell you when set times post." : "Okay, we won't notify you.");
+        render(); return;
+      }
+      if (act === "admin-set-save") {
+        const key = (f) => "adminRow" + f + id;
+        const cur = ((state.adminLineups && state.adminLineups.sets) || []).find((x) => String(x.id) === String(id)) || {};
+        const pick = (f, orig) => (state.drafts[key(f)] != null ? state.drafts[key(f)] : orig);
+        await api("/api/admin/sets/" + encodeURIComponent(id), { method: "PUT", body: {
+          stage: pick("Stage", cur.stage || ""),
+          startsAt: pick("Start", cur.startLabel || ""),
+          endsAt: pick("End", cur.endLabel || ""),
+        } });
+        ["Stage", "Start", "End"].forEach((f) => { delete state.drafts[key(f)]; });
+        toast("Saved.");
+        await loadAdminLineups();
+        loadEvents().catch(() => {});
+        return;
+      }
+      if (act === "admin-bulk-add") {
+        const text = String(state.drafts.adminBulk || "").trim();
+        if (!text) { toast("Paste some lines first.", "err"); return; }
+        const data = await api("/api/admin/events/" + encodeURIComponent(id) + "/sets/bulk", { method: "POST", body: { text } });
+        state.drafts.adminBulk = "";
+        const bad = (data.skipped || []).length;
+        toast(`Added ${data.added || 0}, updated ${data.updated || 0}${bad ? `, skipped ${bad}` : ""}.`, bad ? "err" : undefined);
+        await loadAdminLineups();
+        loadEvents().catch(() => {});
+        return;
+      }
+      if (act === "admin-resync") {
+        const data = await api("/api/admin/lineups/resync", { method: "POST", body: {} });
+        toast(`Re-synced ${data.events || 0} shows (${data.removed || 0} old rows removed, ${data.cleared || 0} placeholder times cleared).`);
+        await loadAdminLineups();
+        loadEvents().catch(() => {});
+        return;
       }
       if (act === "toggle-suggest-set") {
         state.drafts.suggestSetFor = state.drafts.suggestSetFor === String(id) ? "" : String(id);

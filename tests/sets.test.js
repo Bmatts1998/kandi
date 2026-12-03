@@ -28,10 +28,10 @@ describe("set-time helpers", () => {
     assert.equal(lineup[0].startsAt, "");
   });
 
-  test("a single-artist show can inherit the show start time", () => {
+  test("a single-artist show never inherits the show start time as a set time", () => {
     const lineup = sets.lineupFromArtists({ artists: ["Yheti"], startsAt: "2027-03-20T22:00:00-06:00" });
     assert.equal(lineup.length, 1);
-    assert.equal(lineup[0].startsAt, "2027-03-20T22:00:00-06:00");
+    assert.equal(lineup[0].startsAt, "");
   });
 
   test("badge names the artist and time", () => {

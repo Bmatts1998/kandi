@@ -106,6 +106,17 @@ function describeEvent(payload, opts) {
       data: { type: "fraud-notice" },
     };
   }
+  if (type === "lineup-times" && payload.eventId) {
+    const name = String(payload.eventName || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    return {
+      kind: "lineup",
+      title: "Raveheart",
+      body: name ? "Set times are up for " + name : "Set times are up for a show you're watching",
+      actorId: 0,
+      collapse: "lineup-" + payload.eventId,
+      data: { type: "lineup", eventId: String(payload.eventId) },
+    };
+  }
   if (type === "like" && payload.from) {
     const who = firstName(payload.from.name);
     return {

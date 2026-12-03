@@ -23,10 +23,10 @@ test.describe("Set-time matching (iPhone WebKit)", () => {
     const show = page.locator("button.event-main").filter({ hasText: "The Complex" });
     await expect(show).toBeVisible({ timeout: 20_000 });
     await show.click();
-    await expect(page.locator(".overlay .lineup-artist").filter({ hasText: "Yheti" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".overlay .lu-name").filter({ hasText: "Yheti" })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(/catching/i).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Catching the same sets" })).toBeVisible();
-    await page.locator(".overlay .lineup-list").scrollIntoViewIfNeeded();
+    await page.locator(".overlay .lu-box").scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(SHOTS, "show-lineup.png") });
 
     await page.getByRole("button", { name: "Catching the same sets" }).click();
