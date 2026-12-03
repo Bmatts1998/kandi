@@ -48,3 +48,13 @@ body.sc-pill-on .cm-host .maplibregl-ctrl-bottom-left { bottom: 66px; }
 .cm-host .maplibregl-ctrl-attrib-button { filter: invert(1); }
 /* 7 tabs when the map is on: keep labels on one line */
 .tabbar .tab { min-width: 0; }
+
+/* known venues */
+.cm-place { gap: 3px; z-index: 0; }
+.cm-place-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff8a3d; opacity: .75; box-shadow: 0 0 0 2px #07050a, 0 0 10px rgba(255,138,61,.7); }
+.cm-place-dot.today { width: 14px; height: 14px; opacity: 1; background: #ff5c00; }
+.cm-place { position: relative; }
+.cm-place-name { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 700; color: #e9c9b2; padding: 1px 6px; border-radius: 6px; background: rgba(7,5,10,.78); white-space: nowrap; }
+.maplibregl-marker.cm-place { z-index: 0; }
+.maplibregl-marker.cm-person, .maplibregl-marker.cm-cluster { z-index: 2; }
+.maplibregl-marker.cm-venue-mk { z-index: 1; }

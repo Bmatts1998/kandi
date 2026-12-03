@@ -308,7 +308,15 @@ describe("venue presets", () => {
     assert.strictEqual(venueFor({ venue: "Utah State Fairpark", address: "155 N 1000 W" }).id, "fairpark");
     assert.strictEqual(venueFor({ venue: "America First Field", address: "9256 S State St, Sandy" }).id, "america-first-field");
     assert.strictEqual(venueFor({ venue: "Rockwell at The Complex", address: "536 W 100 S, Salt Lake City" }).id, "the-complex");
-    assert.strictEqual(venueFor({ venue: "Soundwell", address: "149 W 200 S" }), null);
+    assert.strictEqual(venueFor({ venue: "Soundwell", address: "149 W 200 S", city: "Salt Lake City" }).id, "soundwell");
+    assert.strictEqual(venueFor({ venue: "BarDoof", address: "145 Pierpont Ave, Salt Lake City", city: "Salt Lake City" }).id, "bardoof", "shared building: the name decides");
+    assert.strictEqual(venueFor({ venue: "Dixie Center", address: "1835 Convention Center Dr, St. George, UT", city: "St. George" }).id, "dixie-center");
+    assert.strictEqual(venueFor({ venue: "Velour Live Music Gallery", city: "Provo" }).id, "velour");
+    assert.strictEqual(venueFor({ venue: "The Depot", address: "2501 Wall Ave, Ogden", city: "Ogden" }), null, "a name in another town doesn't match");
+    assert.strictEqual(venueFor({ venue: "Plumhouse", address: "569 W 600 S", city: "Salt Lake City" }), null, "unverified venues have no preset");
+    const all = require("../src/venue-presets").listVenues();
+    assert.ok(all.length >= 36 && new Set(all.map((v) => v.id)).size === all.length);
+    for (const v of all) assert.ok(v.lat > 36.9 && v.lat < 42.1 && v.lng > -114.1 && v.lng < -109, v.id + " is in Utah");
   });
 });
 
@@ -320,7 +328,7 @@ describe("map tab", () => {
     await db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key) VALUES (?,?,?,?,?,?,?,?,?)`)
       .run(E2, "Get Freaky", "Magna", "Tonight", "Saltair", "12408 W Saltair Dr, Magna, UT 84044", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + E2);
     await db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key) VALUES (?,?,?,?,?,?,?,?,?)`)
-      .run(E3, "Ogden Night", "Ogden", "Tonight", "Ogden Amphitheater", "343 E 25th St, Ogden, UT", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + E3);
+      .run(E3, "Moab Night", "Moab", "Tonight", "Backyard Barn", "1 Test Rd, Moab, UT", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + E3);
     for (const n of ["gia", "hal", "ivy", "jon", "kim"]) await going(n, E2);
     for (const n of ["gia", "lee"]) await going(n, E3);
     await friends("gia", "hal"); await match("gia", "ivy"); await friends("gia", "jon"); await match("gia", "kim"); await friends("gia", "lee");
@@ -360,5 +368,6 @@ describe("map tab", () => {
     const lee = by("lee");
     assert.ok(lee && lee.area === true && lee.lat === 41.22 && lee.lng === -111.969, "no preset: the ~110 m rounded point only");
     assert.strictEqual(r.data.me, null, "viewer isn't sharing");
+    assert.ok(r.data.places.length >= 36 && r.data.places.some((v) => v.id === "dixie-center"), "known Utah venues for the statewide view");
   });
 });

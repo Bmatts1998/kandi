@@ -53,6 +53,18 @@ Map stack and cost:
 - Utah venue coordinates come from `src/venue-presets.js`; state frames from OSM Nominatim bounding boxes, baked into
   `public/crew-map.js` at build time (no runtime geocoding calls).
 
+### Utah venue presets
+
+`src/venue-presets.js` lists 36 Utah venues (Salt Lake, Park City, Ogden, Provo/Orem,
+St. George, and festival grounds). Each one was checked against OpenStreetMap/Nominatim
+by name and by street address. The map shows them all as small dots statewide (names from
+zoom 9). Friends sharing "venue area only" snap to their show's preset pin. A show is
+matched by its venue name when its city is in the venue's area, otherwise by street address.
+Festival grounds can also match on the event name. That covers 26 of the 31 venue names in
+the show data (148 of 156 shows). Left out until the address can be confirmed: Plumhouse,
+International Bar, VIP Event Center, Red Lotus Entertainment, The DLC at Quarters. Shows
+there fall back to a rounded (~100 m) point.
+
 ## Background (closed app) path
 
 `@capacitor-community/background-geolocation` 1.3.2 is added to `mobile/` and registered (Podfile, Gradle) by `npx cap sync`.

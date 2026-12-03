@@ -105,7 +105,7 @@ const PRECISIONS = new Set(["precise", "venue"]);
 const SHARE_MINUTES = new Set([60, 120, 240]);
 const MAX_PICKED = 50;
 function v2FromEnv(env) { return String((env || process.env)[V2_FLAG] || "").trim() === "1"; }
-const { venueFor } = require("./venue-presets");
+const { venueFor, listVenues } = require("./venue-presets");
 
 // ---------- time helpers (America/Denver) ----------
 const fmt = new Intl.DateTimeFormat("en-US", {
@@ -765,7 +765,9 @@ function installShowCrew(ctx) {
     }
     const home = String(req.user.home_location || "");
     const st = home.match(/,\s*([A-Z]{2})\s*$/);
-    res.json({ v2: true, shows, people: [...people.values()], me, homeState: st ? st[1] : "" });
+    // Every known Utah venue, so the statewide map shows where shows happen (static, ~3 KB).
+    const places = listVenues().map((v) => ({ id: v.id, name: v.name, address: v.address, lat: v.lat, lng: v.lng }));
+    res.json({ v2: true, shows, people: [...people.values()], me, homeState: st ? st[1] : "", places });
   });
 
   app.get("/api/show-crew/:eventId", auth, async (req, res) => {

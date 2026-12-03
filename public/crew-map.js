@@ -105,6 +105,7 @@
     drawOverlay(); drawMarkers();
   }
   function people() { return (m.data && m.data.people) || []; }
+  function places() { return (m.data && m.data.places) || []; }
   function venues() {
     const out = new Map();
     for (const s of (m.data && m.data.shows) || []) if (s.venue && !out.has(s.venue.id || s.venue.name)) out.set(s.venue.id || s.venue.name, { ...s.venue, eventId: s.event.id, eventName: s.event.name });
@@ -139,10 +140,28 @@
     const faces = list.slice(0, 3).map((p, i) => `<span class="cm-face f${i}">${avatar(p.user, "av cm-av")}</span>`).join("");
     return `<span class="cm-stack n${Math.min(list.length, 3)}">${faces}<span class="cm-count">${list.length}</span></span>${label ? `<span class="cm-name">${esc(label)}</span>` : ""}`;
   }
+  function drawPlaces(z) {
+    // Known venues as small dots (names from z 9); today's show venues get the big pin at venue zoom instead.
+    const today = new Set(venues().map((v) => v.id));
+    const boxes = []; // drawn label boxes in screen px; skip a name that would overlap one
+    const roomFor = (v) => {
+      const pt = m.map.project([v.lng, v.lat]), w = v.name.length * 6 + 14;
+      const r = { x0: pt.x - w / 2, x1: pt.x + w / 2, y0: pt.y + 8, y1: pt.y + 26 };
+      if (boxes.some((o) => r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0)) return false;
+      boxes.push(r); return true;
+    };
+    for (const v of places()) {
+      if (z >= VENUE_ZOOM && today.has(v.id)) continue;
+      const label = z >= 9 && roomFor(v) ? `<span class="cm-place-name">${esc(v.name)}</span>` : "";
+      const mk = addMarker([v.lng, v.lat], `<span class="cm-place-dot${today.has(v.id) ? " today" : ""}" aria-hidden="true"></span>${label}`, "cm-place", () => openPlace(v));
+      mk.getElement().setAttribute("aria-label", v.name);
+    }
+  }
   function drawMarkers() {
     if (!m.map || !m.lib) return;
     clear();
     const z = m.map.getZoom();
+    drawPlaces(z);
     const list = people();
     if (z < VENUE_ZOOM) {
       for (const g of group(list, CLUSTER_PX)) {
@@ -185,6 +204,11 @@
 
   // ---------- cards ----------
   function openCard(p) { m.card = { type: "person", p }; drawOverlay(); }
+  function openPlace(v) {
+    const show = venues().find((x) => x.id === v.id);
+    if (show) return openVenue(show, people().filter((p) => p.eventId === show.eventId));
+    m.card = { type: "place", v }; drawOverlay();
+  }
   function openVenue(v, here) { m.card = { type: "venue", v, here }; drawOverlay(); if (m.map.getZoom() < VENUE_ZOOM + 2) m.map.flyTo({ center: [v.lng, v.lat], zoom: VENUE_ZOOM + 2.5 }); }
   function closeCard() { m.card = null; drawOverlay(); }
   function mapsHref(lat, lng, label) { return "https://maps.apple.com/?ll=" + lat + "," + lng + "&q=" + enc(label || "Crew"); }
@@ -205,6 +229,14 @@
           <a class="btn sm ghost" href="${esc(mapsHref(p.lat, p.lng, p.venueName || firstName(p.user)))}" target="_blank" rel="noopener">Directions</a>
           <button type="button" class="btn sm ghost" data-act="open-profile" data-id="${esc(p.user.id)}">Profile</button>
         </div></div>`;
+    }
+    if (c.type === "place") {
+      const v = c.v;
+      return `<div class="cm-card" role="dialog" aria-label="${esc(v.name)}">
+        <button type="button" class="cm-x" data-cm="close" aria-label="Close">✕</button>
+        <div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.address || "")}</div>
+        <div class="tiny">No show today with your crew here.</div>
+        <div class="cm-actions"><a class="btn sm ghost" href="${esc(mapsHref(v.lat, v.lng, v.name))}" target="_blank" rel="noopener">Directions</a></div></div>`;
     }
     const v = c.v;
     const rows = c.here.map((p, i) => `<button type="button" class="cm-row" data-cm="pick" data-i="${i}">${avatar(p.user, "av sm")}<span class="grow"><strong>${esc(p.user.name || "")}</strong><span class="tiny">${esc(relLabel(p.relation))}${p.area ? " · venue area" : ""} · ${esc(agoText(p.at))}</span></span></button>`).join("");
@@ -296,7 +328,8 @@
 
   window.KandiCrewMap = {
     init(c) { ctx = c; }, viewHtml, afterRender, open, onWs, enabled,
-    _debug: () => ({ zoom: m.map && m.map.getZoom(), people: people().length, markers: m.markers.length }),
+    _debug: () => ({ zoom: m.map && m.map.getZoom(), people: people().length, places: places().length, markers: m.markers.length }),
+    _jump(lng, lat, zoom) { if (m.map) m.map.jumpTo({ center: [lng, lat], zoom }); },
     _zoomToVenue(eventId) { const v = venues().find((x) => x.eventId === eventId); if (v && m.map) m.map.jumpTo({ center: [v.lng, v.lat], zoom: VENUE_ZOOM + 3 }); },
   };
 })();
