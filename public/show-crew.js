@@ -351,7 +351,8 @@
     const bgRow = canBg
       ? `<div class="sc-card row sc-share"><div class="grow"><div class="sc-name">Keep sharing when Raveheart is closed</div><div class="tiny">Uses more battery. Your phone will ask to allow location Always. Still stops at your time limit.</div></div>
           <button class="toggle${sh.background ? " on" : ""}" data-act="screw-bg" aria-label="Keep sharing when Raveheart is closed" aria-pressed="${sh.background}"><i></i></button></div>`
-      : `<div class="sc-card sc-muted"><div class="sc-name">Keep sharing when Raveheart is closed</div><div class="tiny">Coming in the next Raveheart app update. For now, sharing works while Raveheart is open.</div></div>`;
+      : (nativeCap() ? "" : `<div class="sc-card sc-muted"><div class="sc-name">Keep sharing when Raveheart is closed</div><div class="tiny">Coming in the next Raveheart app update. For now, sharing works while Raveheart is open.</div></div>`);
+    // (Inside an installed app build without the background plugin the row is left out: no "coming soon" placeholders in the store apps.)
     return wrap(`<div class="sc-kicker">Find My Crew</div>
       <h2 class="sc-sheet-title">Who can see your spot?</h2>
       <div class="chips sc-wrap-chips">

@@ -32,6 +32,40 @@ function isNativeAndroidClient(req) {
   return /Capacitor/i.test(ua) && /Android/i.test(ua);
 }
 
+// Page navigations inside the WebView carry no X-Kandi-Client header, so the web app
+// (and the first API call) leaves a small "rh_native" cookie. Policy pages use it to
+// drop website-purchase wording (Stripe, web prices) for the store apps.
+const NATIVE_COOKIE = "rh_native";
+
+function nativeCookie(req) {
+  const raw = (req && req.headers && req.headers.cookie) || "";
+  const m = /(?:^|;\s*)rh_native=(ios|android)(?:;|$)/.exec(raw);
+  return m ? m[1] : "";
+}
+
+function nativePlatform(req) {
+  if (isNativeIosClient(req)) return "ios";
+  if (isNativeAndroidClient(req)) return "android";
+  return nativeCookie(req);
+}
+
+function isNativeRequest(req) {
+  return Boolean(nativePlatform(req));
+}
+
+// Set the cookie when the request itself proves it is the native shell.
+function markNative(req, res) {
+  let plat = "";
+  if (isNativeIosClient(req)) plat = "ios";
+  else if (isNativeAndroidClient(req)) plat = "android";
+  if (!plat || nativeCookie(req) === plat) return;
+  const proto = String((req.headers && req.headers["x-forwarded-proto"]) || "").split(",")[0].trim();
+  const secure = process.env.KANDI_SECURE_COOKIE === "1" || proto === "https";
+  const prev = res.getHeader("Set-Cookie");
+  const cookie = NATIVE_COOKIE + "=" + plat + "; Path=/; Max-Age=31536000; SameSite=Lax" + (secure ? "; Secure" : "");
+  res.setHeader("Set-Cookie", prev ? [].concat(prev, cookie) : cookie);
+}
+
 function hidePurchasesClient(req) {
   return isNativeIosClient(req) || isNativeAndroidClient(req);
 }
@@ -51,4 +85,7 @@ module.exports = {
   isNativeAndroidClient,
   hidePurchasesClient,
   purchaseBlockedMessage,
+  isNativeRequest,
+  nativePlatform,
+  markNative,
 };

@@ -3086,6 +3086,14 @@
   function isNativeApp() {
     return isNativeIos() || isNativeAndroid();
   }
+  // Plain page loads inside the store apps (Terms, Support, Refund policy) carry no custom header,
+  // so leave a cookie the server uses to leave website-payment wording out of those pages.
+  try {
+    if (isNativeApp()) {
+      const plat = isNativeIos() ? "ios" : "android";
+      if (document.cookie.indexOf("rh_native=" + plat) < 0) document.cookie = "rh_native=" + plat + "; Path=/; Max-Age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+    }
+  } catch (_) { /* ignore */ }
   function isIosSafari() {
     const ua = navigator.userAgent || "";
     const iOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -5827,7 +5835,7 @@
     const LEGAL_LINKS = `<a class="set-row" href="/privacy"><div class="grow">Privacy policy</div><span aria-hidden="true">›</span></a>
         <a class="set-row" href="/terms"><div class="grow">Terms of service</div><span aria-hidden="true">›</span></a>
         <a class="set-row" href="/acceptable-use"><div class="grow">Acceptable use</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/pricing"><div class="grow">Pricing</div><span aria-hidden="true">›</span></a>
+        ${hidePurchases() ? "" : `<a class="set-row" href="/pricing"><div class="grow">Pricing</div><span aria-hidden="true">›</span></a>`}
         <a class="set-row" href="/refund-policy"><div class="grow">Refund policy</div><span aria-hidden="true">›</span></a>
         <a class="set-row" href="/law-enforcement"><div class="grow">Law enforcement protocols</div><span aria-hidden="true">›</span></a>
         <a class="set-row" href="/contact"><div class="grow">Contact</div><span aria-hidden="true">›</span></a>

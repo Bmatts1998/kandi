@@ -45,6 +45,7 @@ const { catalog: genreCatalog, normalizeGenreIds, publicGenres, sharedGenreIds, 
 const billing = require("./stripe-billing");
 const nativeClient = require("./native-client");
 const { isNativeIosClient, hidePurchasesClient, purchaseBlockedMessage } = nativeClient;
+const policyPages = require("./policy-pages");
 const founding = require("./founding");
 const iap = require("./iap");
 const mailer = require("./email");
@@ -269,6 +270,10 @@ app.get("/api/genres/:id", auth, async (req, res) => {
   }
   res.json({ genre: { id: genre.id, name: genre.name, short: genre.short, color: genre.color, icon: genre.icon }, people, events });
 });
+// Remember the iOS/Android shell so policy pages (plain navigations, no custom header) can hide web-payment wording.
+app.use((req, res, next) => { try { nativeClient.markNative(req, res); } catch (_) {} next(); });
+// Policy pages are rendered per audience (website vs store app); registered before express.static so /terms.html is covered too.
+policyPages.install(app, nativeClient.isNativeRequest);
 app.use(express.static(path.join(root, "public"), {
   index: false,
   setHeaders(res, filePath) {
@@ -2272,33 +2277,6 @@ app.get("/healthz", (_req, res) => {
   res.type("text").send("ok");
 });
 
-app.get(["/privacy", "/privacy.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "privacy.html"));
-});
-app.get(["/terms", "/terms.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "terms.html"));
-});
-app.get(["/safety", "/safety.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "safety.html"));
-});
-app.get(["/support", "/support.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "support.html"));
-});
-app.get(["/acceptable-use", "/acceptable-use.html", "/aup"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "acceptable-use.html"));
-});
-app.get(["/contact", "/contact.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "contact.html"));
-});
-app.get(["/pricing", "/pricing.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "pricing.html"));
-});
-app.get(["/refund-policy", "/refund-policy.html", "/refund", "/refunds"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "refund-policy.html"));
-});
-app.get(["/law-enforcement", "/law-enforcement.html"], (_req, res) => {
-  res.sendFile(path.join(root, "public", "law-enforcement.html"));
-});
 app.get(["/verify-email", "/verify-email.html"], (_req, res) => {
   noStore(res);
   res.sendFile(path.join(root, "public", "verify-email.html"));
