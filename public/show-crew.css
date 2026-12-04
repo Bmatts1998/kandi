@@ -137,6 +137,7 @@ body.sc-pill-on.safety-dock-on .screen.has-tabs { padding-bottom: calc(var(--tab
 .sp-stage rect { fill: rgba(255,92,0,.22); stroke: rgba(255,120,40,.8); }
 .sp-stage2 rect { fill: rgba(196,80,255,.16); stroke: rgba(196,110,255,.6); }
 .sp-rail rect { fill: rgba(255,92,140,.16); stroke: rgba(255,92,140,.65); }
+.sp-z.low rect { stroke-dasharray: 4 3; }
 .sp-floor rect { fill: rgba(255,92,140,.08); }
 .sp-bar rect { fill: rgba(60,200,255,.12); stroke: rgba(80,200,255,.5); }
 .sp-out rect { fill: none; stroke: rgba(255,255,255,.25); }

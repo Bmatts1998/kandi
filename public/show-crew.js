@@ -492,6 +492,8 @@
   }
   const planZones = (plan) => plan.zones.concat(plan.outsides || []);
   function zoneFromNote(plan, note) {
+    const Z = zonesLib();
+    if (Z && typeof Z.zoneFromNote === "function") return Z.zoneFromNote(plan, note);
     const m = String(note || "").match(/^\u{1F4CD}\s*(.+)$/u);
     if (!m) return null;
     const t = m[1].trim().toLowerCase();
@@ -500,11 +502,11 @@
   // -> { plan, real, loading }. A venue with a drawn map uses it; any other show gets the generic layout.
   function spotPlan(d) {
     const vid = d && d.venue && d.venue.id;
-    if (!vid) return { plan: GENERIC_PLAN, real: false };
+    if (!vid) return { plan: (zonesLib() && zonesLib().generic && zonesLib().generic()) || GENERIC_PLAN, real: false };
     const Z = zonesLib();
     if (!Z) { ensureZones(); return zones.state === "failed" ? { plan: GENERIC_PLAN, real: false } : { plan: null, loading: true }; }
     const plan = Z.get(vid);
-    return plan ? { plan, real: true } : { plan: GENERIC_PLAN, real: false };
+    return plan ? { plan, real: true } : { plan: Z.generic ? Z.generic() : GENERIC_PLAN, real: false };
   }
   function spotPicker(d, ev, me) {
     const sp = spotPlan(d);
@@ -532,7 +534,7 @@
       const ty = vertical ? sy((r[1] + r[3]) / 2) : sy((r[1] + r[3]) / 2);
       const text = `<text x="${tx}" y="${ty}" font-size="${fs.toFixed(2)}" dominant-baseline="middle"${vertical ? ` transform="rotate(-90 ${tx} ${ty})"` : ""}>${esc(label)}</text>`;
       const on = mine && mine.id === z.id;
-      return `<g class="sp-z sp-${esc(z.kind || "out")}${on ? " mine" : ""}${room && room.id === z.id ? " here" : ""}" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="${esc(z.id)}" aria-label="${esc(label)}">
+      return `<g class="sp-z sp-${esc(z.kind || "out")}${on ? " mine" : ""}${room && room.id === z.id ? " here" : ""}${z.low ? " low" : ""}" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="${esc(z.id)}" aria-label="${esc(label)}">
         <rect x="${sx(r[0])}" y="${sy(r[3])}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${px(7).toFixed(2)}"${z.kind === "out" ? ` stroke-dasharray="${px(5).toFixed(2)} ${px(4).toFixed(2)}"` : ""}></rect>${text}${on ? `<circle cx="${sx(r[2])}" cy="${sy(r[3])}" r="${px(9).toFixed(2)}"></circle>` : ""}</g>`;
     }).join("");
     const chips = all.map((z) => `<button type="button" class="sp-chip${mine && mine.id === z.id ? " on" : ""}" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="${esc(z.id)}" aria-pressed="${mine && mine.id === z.id ? "true" : "false"}">${esc(z.label)}</button>`).join("");
@@ -541,9 +543,10 @@
       : me.note
         ? `<div class="sp-status"><span>Old note: “${esc(me.note)}”. Pick a spot to replace it.</span><button type="button" class="btn sm ghost" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="">Clear</button></div>`
         : `<p class="tiny" style="margin:0 0 8px">Tap your spot so your crew knows where to find you.</p>`;
-    const foot = sp.real
+    const lowNote = all.some((z) => z.low) ? " Rail is approximate — we're not sure exactly where the stage barrier sits." : "";
+    const foot = (sp.real
       ? `Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.`
-      : `Generic layout. We don't have ${esc(ev.venue || "this venue")}'s map yet.`;
+      : `Generic layout. We don't have ${esc(ev.venue || "this venue")}'s map yet.`) + lowNote;
     return `<div class="sc-card sp-card">${head}${status}
       <div class="sp-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(${boxH}px * ${(W / H).toFixed(3)}))">
         <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" role="group" aria-label="Venue map. Tap your spot."><path class="sp-bldg" d="${outline}"></path>${rects}</svg></div>

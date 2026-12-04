@@ -72,6 +72,8 @@ body.sc-pill-on .cm-host .maplibregl-ctrl-bottom-left { bottom: 66px; }
 .vz-stage rect { fill: rgba(255,92,0,.22); stroke: rgba(255,120,40,.8); }
 .vz-stage2 rect { fill: rgba(196,80,255,.16); stroke: rgba(196,110,255,.6); }
 .vz-floor rect { fill: rgba(255,92,140,.08); }
+.vz-rail rect { fill: rgba(255,92,140,.16); stroke: rgba(255,92,140,.65); }
+.vz-z.low rect { stroke-dasharray: 4 3; }
 .vz-bar rect { fill: rgba(60,200,255,.12); stroke: rgba(80,200,255,.5); }
 .vz-out rect { fill: none; stroke: rgba(255,255,255,.22); }
 .vz-z.busy rect { stroke-width: 1.5px; }

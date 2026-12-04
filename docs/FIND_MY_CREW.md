@@ -72,14 +72,17 @@ floor map: friends appear on the zone they tapped. Their crew note becomes "📍
 new data and is visible to the same crew at that show. A friend who shares an exact spot also appears
 when their GPS point falls inside a zone (blue ring); otherwise they're under "Near the venue". A
 friend sharing "venue area only" who hasn't tapped a zone is listed under "Somewhere inside", and we
-never guess a zone for them. Venues without a map keep the plain venue card.
+never guess a zone for them. Venues without a drawn map use a generic stage layout (Stage, Rail, Bar, Dance floor, Restrooms, Exit, Outside) so a tapped spot still shows on the map, instead of under "Somewhere inside".
 
 - `public/venue-zones.js` is loaded only by the Map tab, so with the flag off it is never requested.
   - Templates: club, narrow, hall, arena, grounds, complex.
   - Per-venue tweaks are in `TWEAKS`.
   - Outlines come from OpenStreetMap (way ids in `osm`, credited in the panel).
   - Zones are boxes we drew. They are not from any venue map.
-  - Every map shows "Rough zones" and "Rough zones we drew, not the venue's official map".
+  - Every plan includes a Rail: a thin strip along the front of the dance floor at the stage barrier. At The Complex there is one in Rockwell and one in The Grand.
+  - Rail is marked low-confidence (dashed, with a footnote) at Saltair, Soundwell, Metro Music Hall and Fairpark, where the stage end or festival layout is uncertain.
+  - A "📍 <spot>" crew note is matched by exact label, then by generic aliases (e.g. "📍 Dance floor" → "Floor (GA)", "📍 Rail" → "Rail (Rockwell)").
+  - Every map shows "Rough zones" (or "Generic layout") and a credit line.
 - The Complex highlights the room of the show ("Rockwell at The Complex" → Rockwell).
 - Each venue sets `up` (compass direction of the plan's top, where the stage is drawn), so stage
   ends, doors and patios face the real way. `back` adds a second outside band above the building
@@ -98,9 +101,11 @@ never guess a zone for them. Venues without a map keep the plain venue card.
 The crew screen's "Where are you?" card no longer has a text box or preset chips (rail left/right etc.).
 You tap your spot on the venue map instead: the rough zone plan for venues in `public/venue-zones.js`
 (loaded on demand), or a generic stage layout (Stage, Rail, Bar, Dance floor, Restrooms, Exit, Outside)
-for venues without a plan. A tap saves "📍 <spot>" as the crew note, so audience, rate limits and
-end-of-show deletion are unchanged and the Map tab shows the same spot. Old free-text notes still show
-read-only ("Old note: ...") until a spot replaces them or Clear is tapped. No server change.
+for venues without a plan. Every drawn plan includes a Rail at the stage barrier. A tap saves
+"📍 <spot>" as the crew note, so audience, rate limits and end-of-show deletion are unchanged and
+the Map tab shows the same spot (including generic-layout picks, which now land on matching labels
+instead of "Somewhere inside"). Old free-text notes still show read-only ("Old note: ...") until a
+spot replaces them or Clear is tapped. No "leaving soon" toggle. No server change.
 
 #### Layout research (Dec 2026), used as reference only
 
@@ -122,8 +127,8 @@ rough boxes. No venue map is copied into the app.
 | Sky SLC | Building confirmed on aerial (glass roof, Pierpont Ave). Door on Pierpont, rooftop on the 3rd floor. | Building high; inside low | skyslc.com, aerial, OSM way 227710676 |
 | Downstairs Park City | Basement under the Main & Heber corner building (OSM bar and Sotheby's points inside it), stairs from Main. | Building med; inside low | downstairspc.com, OSM way 227957991 |
 
-**Ask Boston (or the venue) to sanity-check:** Saltair's stage end, Rockwell vs The Grand inside
-The Complex, Soundwell's and Metro's stage ends, and the Fairpark festival layout for each event.
+**Ask Boston (or the venue) to sanity-check:** Saltair's stage end (Rail is marked approximate there), Rockwell vs The Grand inside
+The Complex, Soundwell's and Metro's stage ends (Rail approximate), and the Fairpark festival layout for each event (Rail approximate).
 
 ## Background (closed app) path
 

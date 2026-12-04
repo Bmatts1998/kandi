@@ -413,6 +413,30 @@ describe("venue zone maps", () => {
     assert.strictEqual(Z.get("kilby-court"), null, "venues without a map keep the plain card");
     assert.strictEqual(Z.zoneFromNote(c, "meet by the rail"), null, "ordinary notes aren't zones");
   });
+  test("every plan has a Rail, and generic-layout notes match the same labels", () => {
+    for (const id of Z.ids()) {
+      const v = Z.get(id);
+      const rails = v.zones.filter((z) => z.kind === "rail");
+      assert.ok(rails.length, id + " has a Rail");
+      assert.ok(Z.zoneFromNote(v, "📍 Rail"), id + " recognizes 📍 Rail");
+    }
+    assert.ok(Z.get("saltair").zones.find((z) => z.kind === "rail").low, "Saltair Rail is low-confidence");
+    assert.ok(Z.get("soundwell").zones.find((z) => z.kind === "rail").low);
+    assert.ok(Z.get("metro-music-hall").zones.find((z) => z.kind === "rail").low);
+    assert.ok(Z.get("fairpark").zones.find((z) => z.kind === "rail").low);
+    assert.ok(!Z.get("sky-slc").zones.find((z) => z.kind === "rail").low, "Sky Rail is not marked low");
+    assert.strictEqual(Z.zoneFromNote(Z.get("delta-center"), "📍 Dance floor").label, "Floor (GA)");
+    assert.strictEqual(Z.zoneFromNote(Z.get("saltair"), "📍 Stage").label, "Main stage");
+    assert.strictEqual(Z.zoneFromNote(Z.get("the-depot"), "📍 Bar").label, "Center bar");
+    assert.strictEqual(Z.zoneFromNote(Z.get("the-complex"), "📍 Rail").label, "Rail (Rockwell)");
+    assert.strictEqual(Z.zoneFromNote(Z.get("the-marquis"), "📍 Dance floor").label, "GA floor");
+    assert.strictEqual(Z.zoneFromNote(Z.get("urban-lounge"), "📍 Outside").label, "Out front");
+    const g = Z.generic();
+    assert.ok(g.generic && Z.zoneFromNote(g, "📍 Rail").id === "rail");
+    assert.strictEqual(Z.zoneAt(g, 40.7, -111.9), null, "generic plans have no GPS zones");
+    assert.strictEqual(Z.get("kilby-court"), null);
+  });
+
   test("plans face the way the real venue does (stage ends, doors, patios)", () => {
     // compass bearing from the building's center to a zone's center
     const bearing = (id, zid) => {

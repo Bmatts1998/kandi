@@ -214,8 +214,13 @@
   // ---------- inside the venue: tap-your-zone maps (public/venue-zones.js) ----------
   // A friend shows on a zone when they tapped it ("📍 Bar" crew note) or, if they share an
   // exact spot, when their GPS point is in it. Venue-area-only friends who didn't tap a zone
-  // stay in "Somewhere inside". Venues without a zone map keep the plain venue card.
-  function zoneMap(id) { const Z = window.KandiVenueZones; return Z && id ? Z.get(id) : null; }
+  // stay in "Somewhere inside". Venues without a drawn map use the generic stage layout, so a
+  // "📍 Rail" / "📍 Bar" pick still lands on that spot instead of "Somewhere inside".
+  function zoneMap(id) {
+    const Z = window.KandiVenueZones;
+    if (!Z) return null;
+    return (id && Z.get(id)) || Z.generic();
+  }
   function openZones(v) { m.zones = { v }; m.card = null; drawOverlay(); }
   function zoneGroups(v, plan, here) {
     const Z = window.KandiVenueZones, by = new Map(), inside = [], near = [];
@@ -260,7 +265,7 @@
       const text = vertical
         ? `<text x="${(r[0] - x0 + fs * 1.1).toFixed(2)}" y="${sy((r[1] + r[3]) / 2)}" font-size="${fs.toFixed(2)}" transform="rotate(-90 ${(r[0] - x0 + fs * 1.1).toFixed(2)} ${sy((r[1] + r[3]) / 2)})">${esc(label)}</text>`
         : `<text x="${sx((r[0] + r[2]) / 2)}" y="${(Number(sy(r[3])) + fs * 1.3).toFixed(2)}" font-size="${fs.toFixed(2)}">${esc(label)}</text>`;
-      return `<g class="vz-z vz-${esc(z.kind || "out")}${mine && mine.id === z.id ? " mine" : ""}${n ? " busy" : ""}${room && room.id === z.id ? " here" : ""}">
+      return `<g class="vz-z vz-${esc(z.kind || "out")}${mine && mine.id === z.id ? " mine" : ""}${n ? " busy" : ""}${room && room.id === z.id ? " here" : ""}${z.low ? " low" : ""}">
         <rect x="${sx(r[0])}" y="${sy(r[3])}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${px(7).toFixed(2)}"${z.kind === "out" ? ` stroke-dasharray="${px(5).toFixed(2)} ${px(4).toFixed(2)}"` : ""}></rect>
         ${text}</g>`;
     }).join("");
@@ -288,7 +293,7 @@
     return `<div class="cm-vz" role="dialog" aria-label="Inside ${esc(v.name)}">
       <div class="vz-head"><button type="button" class="cm-chip cm-btn" data-cm="vz-close" aria-label="Back to map">‹ Map</button>
         <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")}${room ? ` · in ${esc(room.label)}` : ""} · ${here.length} in your crew here</div></div>
-        <span class="vz-proto">Rough zones</span></div>
+        <span class="vz-proto">${plan.generic ? "Generic layout" : "Rough zones"}</span></div>
       <div class="vz-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(54vh * ${(W / H).toFixed(3)}))">
         <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" aria-hidden="true">
           <path class="vz-bldg" d="${outline}" stroke-dasharray="${px(6).toFixed(2)} ${px(4).toFixed(2)}"></path>${rects}
@@ -298,7 +303,9 @@
       ${tray("Near the venue", g.near, "phone GPS, not on a zone")}
       <div class="vz-me"><div class="tiny"><strong>Where are you?</strong> Tap a zone to tell your crew${mine ? ` · you're at ${esc(mine.label)}` : ""}</div>
         <div class="vz-row">${chips}${mine ? `<button type="button" class="vz-chip ghost" data-cm="vz-set" data-z="">Clear</button>` : ""}</div></div>
-      <div class="vz-foot tiny">Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.</div>
+      <div class="vz-foot tiny">${plan.generic
+        ? "Generic layout. We don't have this venue's map yet."
+        : `Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.`}${all.some((z) => z.low) ? " Rail is approximate — we're not sure exactly where the stage barrier sits." : ""}</div>
     </div>`;
   }
   async function setZone(zid) {

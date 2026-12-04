@@ -12,13 +12,17 @@
 //      They come from the venue's `type` template unless the venue lists its own `zones`.
 //   4. `outside` is a band under the building (out front); `back` adds one above it (patio / lot).
 //      `trimmed` means we cut the OSM outline down to the part the venue uses (The Depot).
+// Every plan has a Rail: a thin strip carved from the front of the dance floor at the
+// stage barrier. `low: true` marks it approximate where the stage end is uncertain
+// (Saltair, Soundwell, Metro Music Hall, Fairpark).
 // tests/find-my-crew-v2.test.js checks that every zone sits inside its outline.
 "use strict";
 (function (root) {
   const TEMPLATES = {
     club: [
       { id: "stage", label: "Stage", kind: "stage", box: [0.1, 0.8, 0.9, 0.96] },
-      { id: "floor", label: "Dance floor", kind: "floor", box: [0.1, 0.4, 0.66, 0.77] },
+      { id: "rail", label: "Rail", kind: "rail", box: [0.1, 0.7, 0.66, 0.77] },
+      { id: "floor", label: "Dance floor", kind: "floor", box: [0.1, 0.4, 0.66, 0.7] },
       { id: "bar", label: "Bar", kind: "bar", box: [0.69, 0.4, 0.9, 0.77] },
       { id: "restrooms", label: "Restrooms", kind: "wc", box: [0.1, 0.06, 0.4, 0.36] },
       { id: "entry", label: "Entry", kind: "door", box: [0.6, 0.04, 0.9, 0.36] },
@@ -26,14 +30,16 @@
     // narrow rooms (about 15 m wide or less): everything stacked
     narrow: [
       { id: "stage", label: "Stage", kind: "stage", box: [0.1, 0.82, 0.9, 0.95] },
-      { id: "floor", label: "Dance floor", kind: "floor", box: [0.1, 0.55, 0.9, 0.79] },
+      { id: "rail", label: "Rail", kind: "rail", box: [0.1, 0.72, 0.9, 0.79] },
+      { id: "floor", label: "Dance floor", kind: "floor", box: [0.1, 0.55, 0.9, 0.72] },
       { id: "bar", label: "Bar", kind: "bar", box: [0.1, 0.37, 0.9, 0.52] },
       { id: "restrooms", label: "Restrooms", kind: "wc", box: [0.1, 0.05, 0.47, 0.33] },
       { id: "entry", label: "Entry", kind: "door", box: [0.53, 0.05, 0.9, 0.33] },
     ],
     hall: [
       { id: "main-stage", label: "Main stage", kind: "stage", box: [0.08, 0.84, 0.92, 0.97] },
-      { id: "floor", label: "Dance floor", kind: "floor", box: [0.3, 0.45, 0.92, 0.81] },
+      { id: "rail", label: "Rail", kind: "rail", box: [0.3, 0.74, 0.92, 0.81] },
+      { id: "floor", label: "Dance floor", kind: "floor", box: [0.3, 0.45, 0.92, 0.74] },
       { id: "bar", label: "Bar", kind: "bar", box: [0.08, 0.45, 0.27, 0.81] },
       { id: "side-stage", label: "Side stage", kind: "stage2", box: [0.08, 0.06, 0.45, 0.41] },
       { id: "merch", label: "Merch", kind: "merch", box: [0.5, 0.29, 0.92, 0.41] },
@@ -41,7 +47,8 @@
     ],
     arena: [
       { id: "stage", label: "Stage", kind: "stage", box: [0.3, 0.8, 0.7, 0.9] },
-      { id: "floor", label: "Floor (GA)", kind: "floor", box: [0.3, 0.42, 0.7, 0.77] },
+      { id: "rail", label: "Rail", kind: "rail", box: [0.3, 0.7, 0.7, 0.77] },
+      { id: "floor", label: "Floor (GA)", kind: "floor", box: [0.3, 0.42, 0.7, 0.7] },
       { id: "seats-left", label: "Seats left", kind: "seats", box: [0.1, 0.3, 0.27, 0.8] },
       { id: "seats-right", label: "Seats right", kind: "seats", box: [0.73, 0.3, 0.9, 0.8] },
       { id: "seats-back", label: "Seats back", kind: "seats", box: [0.3, 0.2, 0.7, 0.39] },
@@ -49,15 +56,18 @@
     ],
     grounds: [
       { id: "main-stage", label: "Main stage", kind: "stage", box: [0.12, 0.72, 0.6, 0.9] },
+      { id: "rail", label: "Rail", kind: "rail", box: [0.12, 0.62, 0.6, 0.69] },
       { id: "second-stage", label: "Second stage", kind: "stage2", box: [0.62, 0.62, 0.88, 0.85] },
-      { id: "floor", label: "Main stage crowd", kind: "floor", box: [0.12, 0.45, 0.6, 0.69] },
+      { id: "floor", label: "Main stage crowd", kind: "floor", box: [0.12, 0.45, 0.6, 0.62] },
       { id: "food", label: "Food & bars", kind: "bar", box: [0.62, 0.36, 0.88, 0.58] },
       { id: "chill", label: "Chill / water", kind: "merch", box: [0.12, 0.2, 0.45, 0.42] },
       { id: "entry", label: "Entry", kind: "door", box: [0.5, 0.06, 0.88, 0.3] },
     ],
     complex: [
-      { id: "rockwell", label: "Rockwell", kind: "stage", box: [0.08, 0.55, 0.48, 0.95], room: /rockwell/i },
-      { id: "the-grand", label: "The Grand", kind: "stage2", box: [0.52, 0.55, 0.92, 0.95], room: /\bgrand\b/i },
+      { id: "rail-rockwell", label: "Rail (Rockwell)", kind: "rail", box: [0.08, 0.86, 0.48, 0.95] },
+      { id: "rockwell", label: "Rockwell", kind: "stage", box: [0.08, 0.55, 0.48, 0.86], room: /rockwell/i },
+      { id: "rail-grand", label: "Rail (The Grand)", kind: "rail", box: [0.52, 0.86, 0.92, 0.95] },
+      { id: "the-grand", label: "The Grand", kind: "stage2", box: [0.52, 0.55, 0.92, 0.86], room: /\bgrand\b/i },
       { id: "bar", label: "Bar / lobby", kind: "bar", box: [0.08, 0.3, 0.92, 0.51] },
       { id: "restrooms", label: "Restrooms", kind: "wc", box: [0.08, 0.06, 0.45, 0.26] },
       { id: "entry", label: "Entry", kind: "door", box: [0.55, 0.06, 0.92, 0.26] },
@@ -93,14 +103,15 @@
 
   // Per-venue zones. Each is our own rough drawing from public descriptions, photos and aerials
   // (sources and confidence: docs/FIND_MY_CREW.md). `up` is the compass direction of the top of the plan.
-  const z = (id, label, kind, box) => ({ id, label, kind, box });
+  const z = (id, label, kind, box, extra) => Object.assign({ id, label, kind, box }, extra || {});
   const room = (zone, re) => Object.assign(zone, { room: re });
   const TWEAKS = {
     // one big hall; stage at the SW end, 21+ mezzanine with the Saltair Sky bar at the back (upstairs),
     // entry wing on the SE (parking lot) side, lake terrace and amphitheater outside
     saltair: { outsideLabel: "Outside / lake terrace", zones: [
       z("main-stage", "Main stage", "stage", [0.24, 0.86, 0.96, 0.97]),
-      z("floor", "Dance floor", "floor", [0.42, 0.45, 0.96, 0.83]),
+      z("rail", "Rail", "rail", [0.42, 0.76, 0.96, 0.83], { low: true }),
+      z("floor", "Dance floor", "floor", [0.42, 0.45, 0.96, 0.76]),
       z("bar", "Bar", "bar", [0.24, 0.45, 0.39, 0.83]),
       z("merch", "Merch", "merch", [0.2, 0.3, 0.56, 0.41]),
       z("restrooms", "Restrooms", "wc", [0.6, 0.3, 0.96, 0.41]),
@@ -110,8 +121,10 @@
     // lobby and main entry on 100 S, Rockwell (the big room) behind it, The Grand off the lobby,
     // The Lot outside at the north end
     "the-complex": { outsideLabel: "Out front (100 S)", back: "The Lot (outside)", zones: [
-      room(z("rockwell", "Rockwell", "stage", [0.05, 0.4, 0.55, 0.93]), /rockwell/i),
-      room(z("the-grand", "The Grand", "stage2", [0.6, 0.3, 0.95, 0.6]), /\bgrand\b/i),
+      z("rail-rockwell", "Rail (Rockwell)", "rail", [0.05, 0.85, 0.55, 0.93]),
+      room(z("rockwell", "Rockwell", "stage", [0.05, 0.4, 0.55, 0.85]), /rockwell/i),
+      z("rail-grand", "Rail (The Grand)", "rail", [0.6, 0.53, 0.95, 0.6]),
+      room(z("the-grand", "The Grand", "stage2", [0.6, 0.3, 0.95, 0.53]), /\bgrand\b/i),
       z("bar", "Lobby / bar", "bar", [0.05, 0.2, 0.55, 0.36]),
       z("restrooms", "Restrooms", "wc", [0.05, 0.04, 0.55, 0.16]),
       z("entry", "Entry", "door", [0.6, 0.04, 0.95, 0.26]),
@@ -119,7 +132,8 @@
     // long room; entry on 200 S, bar near the door, stage at the north end
     soundwell: { outsideLabel: "Out front (200 S)", zones: [
       z("stage", "Stage", "stage", [0.16, 0.82, 0.9, 0.95]),
-      z("floor", "Dance floor", "floor", [0.16, 0.5, 0.9, 0.79]),
+      z("rail", "Rail", "rail", [0.16, 0.72, 0.9, 0.79], { low: true }),
+      z("floor", "Dance floor", "floor", [0.16, 0.5, 0.9, 0.72]),
       z("bar", "Bar", "bar", [0.1, 0.36, 0.9, 0.47]),
       z("restrooms", "Restrooms", "wc", [0.1, 0.05, 0.47, 0.32]),
       z("entry", "Entry", "door", [0.53, 0.05, 0.9, 0.32]),
@@ -128,7 +142,8 @@
     // Stage there, GA floor in front, seats on three sides
     "delta-center": { zones: [
       z("stage", "Stage", "stage", [0.33, 0.78, 0.67, 0.87]),
-      z("floor", "Floor (GA)", "floor", [0.36, 0.47, 0.64, 0.75]),
+      z("rail", "Rail", "rail", [0.36, 0.68, 0.64, 0.75]),
+      z("floor", "Floor (GA)", "floor", [0.36, 0.47, 0.64, 0.68]),
       z("seats-left", "Seats left", "seats", [0.1, 0.34, 0.31, 0.75]),
       z("seats-right", "Seats right", "seats", [0.69, 0.34, 0.9, 0.75]),
       z("seats-back", "Seats back", "seats", [0.34, 0.23, 0.66, 0.44]),
@@ -139,7 +154,8 @@
     "eve-slc": { outsideLabel: "Out front (State St)", zones: [
       z("rooftop", "Rooftop (upstairs)", "merch", [0.08, 0.84, 0.92, 0.96]),
       z("stage", "Stage tables", "stage", [0.08, 0.66, 0.62, 0.81]),
-      z("floor", "Dance floor / DJ", "floor", [0.08, 0.36, 0.62, 0.63]),
+      z("rail", "Rail", "rail", [0.08, 0.57, 0.62, 0.63]),
+      z("floor", "Dance floor / DJ", "floor", [0.08, 0.36, 0.62, 0.57]),
       z("vip", "VIP tables", "seats", [0.66, 0.36, 0.92, 0.81]),
       z("bar", "Bar", "bar", [0.08, 0.2, 0.92, 0.33]),
       z("restrooms", "Restrooms", "wc", [0.08, 0.04, 0.46, 0.17]),
@@ -149,7 +165,8 @@
     // center bar, back bar and lobby at the south end by the Grand Hall, balcony upstairs on the sides
     "the-depot": { outsideLabel: "Out front (400 W)", zones: [
       z("main-stage", "Main stage", "stage", [0.06, 0.62, 0.94, 0.78]),
-      z("floor", "Dance floor", "floor", [0.28, 0.3, 0.72, 0.59]),
+      z("rail", "Rail", "rail", [0.28, 0.52, 0.72, 0.59]),
+      z("floor", "Dance floor", "floor", [0.28, 0.3, 0.72, 0.52]),
       z("bar", "Center bar", "bar", [0.06, 0.3, 0.24, 0.59]),
       z("balcony", "Balcony (upstairs)", "seats", [0.76, 0.3, 0.94, 0.59]),
       z("back-bar", "Back bar", "bar", [0.06, 0.04, 0.6, 0.26]),
@@ -160,19 +177,21 @@
     // above ChefDance: GA floor at the stage, VIP Sky Deck upstairs, box office at the door on Main St
     "the-marquis": { outsideLabel: "Out front (Main St)", zones: [
       z("stage", "Stage", "stage", [0.1, 0.8, 0.68, 0.95]),
-      z("floor", "GA floor", "floor", [0.1, 0.4, 0.68, 0.77]),
+      z("rail", "Rail", "rail", [0.1, 0.7, 0.68, 0.77]),
+      z("floor", "GA floor", "floor", [0.1, 0.4, 0.68, 0.7]),
       z("sky-deck", "Sky Deck (VIP)", "seats", [0.72, 0.4, 0.92, 0.95]),
       z("bar", "Bar", "bar", [0.1, 0.24, 0.92, 0.36]),
       z("restrooms", "Restrooms", "wc", [0.1, 0.05, 0.4, 0.2]),
       z("entry", "Entry / box office", "door", [0.6, 0.05, 0.92, 0.2]),
     ] },
     // front door on 100 S, stage at the back (south), patio behind; the cut corner is the patio side
-    "metro-music-hall": { back: "Back patio", zones: TEMPLATES.narrow.map((x) => (x.id === "stage" ? Object.assign({}, x, { box: [0.4, 0.79, 0.92, 0.96] }) : x.id === "floor" ? Object.assign({}, x, { box: [0.08, 0.55, 0.92, 0.73] }) : x)) },
+    "metro-music-hall": { back: "Back patio", zones: TEMPLATES.narrow.map((x) => (x.id === "stage" ? Object.assign({}, x, { box: [0.4, 0.79, 0.92, 0.96] }) : x.id === "floor" ? Object.assign({}, x, { box: [0.08, 0.55, 0.92, 0.67] }) : x.id === "rail" ? Object.assign({}, x, { box: [0.08, 0.67, 0.92, 0.73], low: true }) : x)) },
     // festival layouts change every event; loosely after Get Freaky 2025 (several stages incl. a
     // silent disco), main gate on 1000 W (bottom)
     fairpark: { outsideLabel: "Parking / 1000 W", zones: [
       z("main-stage", "Main stage", "stage", [0.1, 0.55, 0.48, 0.72]),
-      z("floor", "Main stage crowd", "floor", [0.1, 0.3, 0.48, 0.52]),
+      z("rail", "Rail", "rail", [0.1, 0.47, 0.48, 0.52], { low: true }),
+      z("floor", "Main stage crowd", "floor", [0.1, 0.3, 0.48, 0.47]),
       z("second-stage", "Second stage", "stage2", [0.55, 0.6, 0.92, 0.8]),
       z("silent-disco", "Silent disco", "merch", [0.29, 0.05, 0.47, 0.25]),
       z("food", "Food & bars", "bar", [0.55, 0.32, 0.92, 0.55]),
@@ -183,7 +202,8 @@
     "sky-slc": { outsideLabel: "Out front (Pierpont)", zones: [
       z("rooftop", "Rooftop (3rd floor)", "merch", [0.08, 0.84, 0.92, 0.96]),
       z("stage", "DJ / stage", "stage", [0.08, 0.7, 0.92, 0.81]),
-      z("floor", "Dance floor", "floor", [0.08, 0.42, 0.62, 0.67]),
+      z("rail", "Rail", "rail", [0.08, 0.61, 0.62, 0.67]),
+      z("floor", "Dance floor", "floor", [0.08, 0.42, 0.62, 0.61]),
       z("vip", "VIP suites", "seats", [0.66, 0.42, 0.92, 0.67]),
       z("bar", "Bar", "bar", [0.08, 0.26, 0.92, 0.39]),
       z("restrooms", "Restrooms", "wc", [0.08, 0.05, 0.46, 0.22]),
@@ -192,7 +212,8 @@
     // basement under the Main & Heber corner, stairs down from Main St
     "downstairs-park-city": { outsideLabel: "Out front (Main St)", zones: [
       z("stage", "Stage / DJ", "stage", [0.2, 0.72, 0.78, 0.84]),
-      z("floor", "Dance floor", "floor", [0.18, 0.45, 0.66, 0.69]),
+      z("rail", "Rail", "rail", [0.18, 0.63, 0.66, 0.69]),
+      z("floor", "Dance floor", "floor", [0.18, 0.45, 0.66, 0.63]),
       z("vip", "VIP tables", "seats", [0.69, 0.45, 0.92, 0.69]),
       z("bar", "Bar / lounge", "bar", [0.12, 0.3, 0.86, 0.42]),
       z("entry", "Stairs from Main", "door", [0.2, 0.12, 0.66, 0.27]),
@@ -235,21 +256,66 @@
   }
   function get(id) { if (!cache.has(id)) cache.set(id, build(id)); return cache.get(id); }
   function toPlan(v, lat, lng) { return rot([(lng - v.center[1]) * v.k[0], (lat - v.center[0]) * v.k[1]], v.rotate); }
-  function all(v) { return v.zones.concat(v.outsides); }
+  function all(v) { return v.zones.concat(v.outsides || []); }
   function zoneAt(v, lat, lng) {
+    if (!v || v.generic || v.center == null) return null;
     const [x, y] = toPlan(v, lat, lng);
     return all(v).find((z) => x >= z.rect[0] && x <= z.rect[2] && y >= z.rect[1] && y <= z.rect[3]) || null;
   }
-  // "📍 Bar" as a crew note means the person tapped that zone.
+  // Generic labels used by the fallback stage layout, mapped to a zone kind (and name tokens).
+  const ALIASES = {
+    rail: { kinds: ["rail"] },
+    stage: { kinds: ["stage"], tokens: ["stage", "dj"] },
+    "dance floor": { kinds: ["floor"], tokens: ["floor", "crowd"] },
+    bar: { kinds: ["bar"] },
+    restrooms: { kinds: ["wc"] },
+    exit: { kinds: ["door"] },
+    outside: { kinds: ["out"] },
+  };
+  // "📍 Bar" as a crew note means the person tapped that zone. Also accepts generic-layout
+  // labels ("📍 Dance floor", "📍 Rail") so they land on the matching zone of a real plan
+  // (or the generic plan) instead of "Somewhere inside".
   function zoneFromNote(v, note) {
+    if (!v) return null;
     const m = String(note || "").match(/^\u{1F4CD}\s*(.+)$/u);
     if (!m) return null;
     const t = m[1].trim().toLowerCase();
-    return all(v).find((z) => z.label.toLowerCase() === t) || null;
+    const zones = all(v);
+    const exact = zones.find((z) => z.label.toLowerCase() === t);
+    if (exact) return exact;
+    // "📍 Rail" matches "Rail (Rockwell)" when a venue has more than one rail.
+    const prefixed = zones.filter((z) => z.label.toLowerCase().startsWith(t + " (") || z.label.toLowerCase().startsWith(t + " /"));
+    if (prefixed.length) return prefixed[0];
+    const alias = ALIASES[t];
+    if (!alias) return null;
+    const byKind = zones.filter((z) => alias.kinds.indexOf(z.kind) !== -1);
+    if (byKind.length === 1) return byKind[0];
+    if (byKind.length > 1) return byKind.find((z) => z.id === t || z.id === "outside") || byKind[0];
+    if (alias.tokens) {
+      const tok = zones.filter((z) => alias.tokens.some((k) => z.label.toLowerCase().indexOf(k) !== -1));
+      if (tok.length === 1) return tok[0];
+      if (tok.length > 1) return tok.find((z) => z.kind === "stage") || tok[0];
+    }
+    return null;
   }
   // Which room the show is in (The Complex has several), from the show's venue name.
   function roomFor(v, venueName) { return v.zones.find((z) => z.room && z.room.test(String(venueName || ""))) || null; }
-  const api = { get, ids: () => Object.keys(VENUES), toPlan, zoneAt, zoneFromNote, roomFor, all, noteFor: (z) => "\u{1F4CD} " + z.label, TEMPLATES };
+  // Fallback plan for venues we have not drawn yet. Same labels as the crew-screen picker.
+  const GENERIC = {
+    id: "generic", generic: true, name: "This venue",
+    outline: [[0, 0], [100, 0], [100, 130], [0, 130]],
+    zones: [
+      { id: "stage", label: "Stage", kind: "stage", rect: [8, 112, 92, 126] },
+      { id: "rail", label: "Rail", kind: "rail", rect: [8, 98, 92, 110] },
+      { id: "bar", label: "Bar", kind: "bar", rect: [8, 52, 23, 95] },
+      { id: "floor", label: "Dance floor", kind: "floor", rect: [26, 52, 92, 95] },
+      { id: "restrooms", label: "Restrooms", kind: "wc", rect: [8, 16, 46, 46] },
+      { id: "exit", label: "Exit", kind: "door", rect: [54, 16, 92, 46] },
+    ],
+    outsides: [{ id: "outside", label: "Outside", kind: "out", rect: [0, -20, 100, -4] }],
+  };
+  function generic() { return GENERIC; }
+  const api = { get, ids: () => Object.keys(VENUES), toPlan, zoneAt, zoneFromNote, roomFor, all, noteFor: (z) => "\u{1F4CD} " + z.label, generic, TEMPLATES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.KandiVenueZones = api;
 })(typeof window !== "undefined" ? window : globalThis);
