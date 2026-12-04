@@ -123,3 +123,29 @@ body.sc-pill-on.safety-dock-on .screen.has-tabs { padding-bottom: calc(var(--tab
 .sc-map-legend .lg-pin { background: var(--accent, #ff5c00); border-radius: 2px; transform: rotate(45deg); width: 8px; height: 8px; }
 .sc-map-legend .lg-stale { border: 2px dashed var(--text-3, #8e8e93); }
 .sc-map-foot { align-items: center; gap: 10px; margin-top: 8px; }
+
+/* ---- "Where are you?" spot picker: tap your spot on the venue map ---- */
+.sp-status { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 10px; font-size: var(--fs-sub, 14px); line-height: 1.35; }
+.sp-status .btn { flex: 0 0 auto; min-height: 36px; }
+.sp-plan { position: relative; margin: 0 auto; }
+.sp-plan svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; -webkit-tap-highlight-color: transparent; }
+.sp-bldg { fill: rgba(255,255,255,.03); stroke: rgba(255,170,120,.55); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.sp-z { cursor: pointer; }
+.sp-z rect { fill: rgba(255,255,255,.05); stroke: rgba(255,255,255,.2); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.sp-z text { fill: #ecd2bf; font-weight: 700; text-anchor: middle; pointer-events: none; letter-spacing: .02em; }
+.sp-z:active rect { fill: rgba(255,92,0,.3); }
+.sp-stage rect { fill: rgba(255,92,0,.22); stroke: rgba(255,120,40,.8); }
+.sp-stage2 rect { fill: rgba(196,80,255,.16); stroke: rgba(196,110,255,.6); }
+.sp-rail rect { fill: rgba(255,92,140,.16); stroke: rgba(255,92,140,.65); }
+.sp-floor rect { fill: rgba(255,92,140,.08); }
+.sp-bar rect { fill: rgba(60,200,255,.12); stroke: rgba(80,200,255,.5); }
+.sp-out rect { fill: none; stroke: rgba(255,255,255,.25); }
+.sp-z.here rect { stroke: #ffb27a; stroke-width: 2px; }
+.sp-z.mine rect { fill: rgba(255,92,0,.45); stroke: #fff; stroke-width: 2.5px; }
+.sp-z.mine text { fill: #fff; }
+.sp-z circle { fill: #fff; stroke: #ff5c00; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.sp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sp-chip { min-height: 44px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 700; color: var(--text, #f5f5f7); background: var(--surface-2, #17171a); border: 1px solid var(--line, rgba(255,255,255,.14)); }
+.sp-chip.on { background: var(--accent, #ff5c00); border-color: var(--accent, #ff5c00); color: #000; }
+.sp-foot { margin-top: 10px; opacity: .65; }
+.sp-foot a { color: inherit; }

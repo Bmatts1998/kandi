@@ -10,7 +10,6 @@
   let gpsTimer = null;
   let gpsEvent = null;
   const GPS_EVERY_MS = 3 * 60 * 1000;
-  const NOTE_CHIPS = ["rail left side", "rail right side", "by the Ferris wheel", "near the sound booth", "back by the bar", "at the merch tent", "water station", "leaving soon"];
   const PIN_CHIPS = ["Ferris wheel", "Sound booth", "Merch tent", "Main entrance", "Water station", "Left speaker stack"];
 
   const S = () => ctx.state;
@@ -459,6 +458,99 @@
       <button type="button" class="btn sm sc-stop" data-act="screw-stop" data-id="${esc(c.event.id)}">Stop</button></div>`;
   }
 
+  // ---------- "Where are you?": tap your spot on the venue map ----------
+  // Real venues use the rough zone plans in /venue-zones.js (loaded on demand). Everything else gets a
+  // generic stage layout. A tap saves "📍 <spot>" as the crew note, so the note rules, audience and
+  // clearing at show end are unchanged. Older free-text notes still show, read-only, until replaced.
+  const GENERIC_PLAN = (() => {
+    const z = (id, label, kind, rect) => ({ id, label, kind, rect });
+    return {
+      id: "generic", generic: true, outline: [[0, 0], [100, 0], [100, 130], [0, 130]],
+      zones: [
+        z("stage", "Stage", "stage", [8, 112, 92, 126]),
+        z("rail", "Rail", "rail", [8, 98, 92, 110]),
+        z("bar", "Bar", "bar", [8, 52, 23, 95]),
+        z("floor", "Dance floor", "floor", [26, 52, 92, 95]),
+        z("restrooms", "Restrooms", "wc", [8, 16, 46, 46]),
+        z("exit", "Exit", "door", [54, 16, 92, 46]),
+      ],
+      outsides: [{ id: "outside", label: "Outside", kind: "out", rect: [0, -20, 100, -4] }],
+    };
+  })();
+  const zones = { state: "idle" };
+  function zonesLib() { return window.KandiVenueZones || null; }
+  function ensureZones() {
+    if (zonesLib() || zones.state === "loading" || zones.state === "failed") return;
+    zones.state = "loading";
+    const sc = document.querySelector('script[src*="show-crew.js"]');
+    const v = ((sc && sc.getAttribute("src")) || "").match(/[?&]v=([\w.-]+)/);
+    const el = document.createElement("script");
+    el.src = "/venue-zones.js" + (v ? "?v=" + v[1] : ""); el.async = true;
+    el.onload = () => { zones.state = "ready"; const o = S().overlay; if (o && o.type === "showCrew") ctx.render(); };
+    el.onerror = () => { zones.state = "failed"; const o = S().overlay; if (o && o.type === "showCrew") ctx.render(); };
+    document.head.appendChild(el);
+  }
+  const planZones = (plan) => plan.zones.concat(plan.outsides || []);
+  function zoneFromNote(plan, note) {
+    const m = String(note || "").match(/^\u{1F4CD}\s*(.+)$/u);
+    if (!m) return null;
+    const t = m[1].trim().toLowerCase();
+    return planZones(plan).find((z) => z.label.toLowerCase() === t) || null;
+  }
+  // -> { plan, real, loading }. A venue with a drawn map uses it; any other show gets the generic layout.
+  function spotPlan(d) {
+    const vid = d && d.venue && d.venue.id;
+    if (!vid) return { plan: GENERIC_PLAN, real: false };
+    const Z = zonesLib();
+    if (!Z) { ensureZones(); return zones.state === "failed" ? { plan: GENERIC_PLAN, real: false } : { plan: null, loading: true }; }
+    const plan = Z.get(vid);
+    return plan ? { plan, real: true } : { plan: GENERIC_PLAN, real: false };
+  }
+  function spotPicker(d, ev, me) {
+    const sp = spotPlan(d);
+    const head = `<div class="label" style="margin:0 0 8px">Where are you?</div>`;
+    if (sp.loading) return `<div class="sc-card sp-card">${head}<p class="tiny"><span class="spin"></span> Loading the venue map…</p></div>`;
+    const plan = sp.plan, all = planZones(plan);
+    const mine = zoneFromNote(plan, me.note);
+    const room = sp.real && zonesLib() ? zonesLib().roomFor(plan, ev.venue) : null;
+    const outs = all.filter((z) => z.kind === "out");
+    const xs = plan.outline.map((q) => q[0]).concat(...outs.map((z) => [z.rect[0], z.rect[2]]));
+    const ys = plan.outline.map((q) => q[1]).concat(...outs.map((z) => [z.rect[1], z.rect[3]]));
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const pad = span * 0.03, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+    const W = x1 - x0, H = y1 - y0;
+    const boxW = Math.max(200, Math.min(420, (window.innerWidth || 390) - 60)), boxH = Math.max(240, Math.min(460, (window.innerHeight || 800) * 0.5));
+    const ppm = Math.min(boxW / W, boxH / H), px = (n) => n / ppm;
+    const sx = (x) => (x - x0).toFixed(1), sy = (y) => (y1 - y).toFixed(1); // plan y is up; SVG y is down
+    const outline = plan.outline.map((q, i) => (i ? "L" : "M") + sx(q[0]) + " " + sy(q[1])).join(" ") + " Z";
+    const rects = all.map((z) => {
+      const r = z.rect, w = r[2] - r[0], h = r[3] - r[1], label = z.label;
+      const across = Math.min(px(14), (w * 0.92) / (label.length * 0.58));
+      const up = Math.min(px(14), (h * 0.8) / (label.length * 0.58), w * 0.3);
+      const vertical = up > across * 1.25, fs = vertical ? up : across;
+      const tx = vertical ? (r[0] - x0 + fs * 1.1).toFixed(2) : sx((r[0] + r[2]) / 2);
+      const ty = vertical ? sy((r[1] + r[3]) / 2) : sy((r[1] + r[3]) / 2);
+      const text = `<text x="${tx}" y="${ty}" font-size="${fs.toFixed(2)}" dominant-baseline="middle"${vertical ? ` transform="rotate(-90 ${tx} ${ty})"` : ""}>${esc(label)}</text>`;
+      const on = mine && mine.id === z.id;
+      return `<g class="sp-z sp-${esc(z.kind || "out")}${on ? " mine" : ""}${room && room.id === z.id ? " here" : ""}" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="${esc(z.id)}" aria-label="${esc(label)}">
+        <rect x="${sx(r[0])}" y="${sy(r[3])}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${px(7).toFixed(2)}"${z.kind === "out" ? ` stroke-dasharray="${px(5).toFixed(2)} ${px(4).toFixed(2)}"` : ""}></rect>${text}${on ? `<circle cx="${sx(r[2])}" cy="${sy(r[3])}" r="${px(9).toFixed(2)}"></circle>` : ""}</g>`;
+    }).join("");
+    const chips = all.map((z) => `<button type="button" class="sp-chip${mine && mine.id === z.id ? " on" : ""}" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="${esc(z.id)}" aria-pressed="${mine && mine.id === z.id ? "true" : "false"}">${esc(z.label)}</button>`).join("");
+    const status = mine
+      ? `<div class="sp-status"><span>📍 You're at <strong>${esc(mine.label)}</strong>${me.noteAt ? " · " + esc(ago(me.noteAt)) : ""}. Your crew can see it.</span><button type="button" class="btn sm ghost" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="">Clear</button></div>`
+      : me.note
+        ? `<div class="sp-status"><span>Old note: “${esc(me.note)}”. Pick a spot to replace it.</span><button type="button" class="btn sm ghost" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="">Clear</button></div>`
+        : `<p class="tiny" style="margin:0 0 8px">Tap your spot so your crew knows where to find you.</p>`;
+    const foot = sp.real
+      ? `Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.`
+      : `Generic layout. We don't have ${esc(ev.venue || "this venue")}'s map yet.`;
+    return `<div class="sc-card sp-card">${head}${status}
+      <div class="sp-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(${boxH}px * ${(W / H).toFixed(3)}))">
+        <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" role="group" aria-label="Venue map. Tap your spot."><path class="sp-bldg" d="${outline}"></path>${rects}</svg></div>
+      <div class="sp-row">${chips}</div>
+      <div class="tiny sp-foot">${foot}</div></div>`;
+  }
+
   // ---------- views ----------
   function radar(d) {
     const meLoc = d.me && d.me.location;
@@ -534,16 +626,9 @@
           ${avatar(p.by, "av sm")}<div class="grow"><strong>${esc(firstName(p.by))} is lost</strong>
           <div class="tiny">${p.note ? "Last at: " + esc(p.note) + " · " : ""}${esc(ago(p.at))}${p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : ""}</div></div>
           ${p.lat != null ? `<a class="btn sm primary" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, firstName(p.by)))}" target="_blank" rel="noopener">Find</a>` : ""}</div>`).join("");
-      const noteVal = drafts.crewNote != null ? drafts.crewNote : (me.note || "");
       body = `${alerts}
         ${isV2() ? shareCardV2(d, ev) : ""}
-        <div class="sc-card">
-          <div class="label" style="margin:0 0 8px">Where are you?</div>
-          <div class="row" style="gap:8px"><input data-field="crewNote" maxlength="60" aria-label="Location note" placeholder="e.g. rail, left side" value="${esc(noteVal)}" />
-            <button type="button" class="btn sm primary" data-act="screw-note-save" data-id="${esc(ev.id)}">Share</button></div>
-          <div class="chips sc-chips">${NOTE_CHIPS.map((n) => `<button type="button" class="chip${me.note === n ? " on" : ""}" data-act="screw-note-chip" data-id="${esc(ev.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
-          ${me.note ? `<div class="tiny" style="margin-top:6px">Your crew sees: “${esc(me.note)}” · ${esc(ago(me.noteAt))}</div>` : ""}
-        </div>
+        ${spotPicker(d, ev, me)}
         ${isV2() ? "" : `<div class="sc-card row sc-share">
           <div class="grow"><div class="sc-name">Share my location</div><div class="tiny">${sharing ? `On · updates every few minutes while this screen is open${meLoc ? " · sent " + esc(ago(meLoc.at)) : ""}` : "Off · approximate GPS, only your crew sees it, deleted after the show"}</div></div>
           <button class="toggle${sharing ? " on" : ""}" data-act="screw-share-toggle" data-id="${esc(ev.id)}" aria-label="Share my location" aria-pressed="${sharing}"><i></i></button>
@@ -674,11 +759,14 @@
       ctx.render(); return true;
     }
     if (act === "screw-refresh") { await load(id); ctx.render(); return true; }
-    if (act === "screw-note-chip" || act === "screw-note-save") {
-      const note = act === "screw-note-chip" ? el.getAttribute("data-t") : String(st.drafts.crewNote != null ? st.drafts.crewNote : "").trim();
+    if (act === "screw-spot") {
+      const d = crew() && crew().data;
+      const plan = spotPlan(d).plan;
+      const zid = el.getAttribute("data-z") || "";
+      const z = plan ? planZones(plan).find((x) => x.id === zid) : null;
+      const note = z ? "\u{1F4CD} " + z.label : "";
       await post(id, "/note", { note });
-      st.drafts.crewNote = null;
-      ctx.toast(note ? "Your crew can see that you're " + note + "." : "Location note cleared.");
+      ctx.toast(z ? "Your crew can see you at " + z.label + "." : "Your spot was cleared.");
       ctx.render(); return true;
     }
     if (act === "screw-share-toggle") {

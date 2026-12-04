@@ -93,6 +93,15 @@ never guess a zone for them. Venues without a map keep the plain venue card.
 - **Not drawn yet:** Yamila, Four Sound Bar, BarDoof (unnamed or too-small outlines). Maverik Center
   and America First Field have good outlines but no shows in our data.
 
+### "Where are you?" spot picker (Dec 2026)
+
+The crew screen's "Where are you?" card no longer has a text box or preset chips (rail left/right etc.).
+You tap your spot on the venue map instead: the rough zone plan for venues in `public/venue-zones.js`
+(loaded on demand), or a generic stage layout (Stage, Rail, Bar, Dance floor, Restrooms, Exit, Outside)
+for venues without a plan. A tap saves "📍 <spot>" as the crew note, so audience, rate limits and
+end-of-show deletion are unchanged and the Map tab shows the same spot. Old free-text notes still show
+read-only ("Old note: ...") until a spot replaces them or Clear is tapped. No server change.
+
 #### Layout research (Dec 2026), used as reference only
 
 We read venue sites, FAQs, rental pages, news, event listings and aerial imagery, and drew our own
