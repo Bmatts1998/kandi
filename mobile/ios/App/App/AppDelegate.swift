@@ -9,7 +9,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // WKWebView treats media as ambient audio, so the ringer/silent switch
-        // mutes videos and song previews. Playback category keeps them audible.
+        // mutes videos and song previews. Playback keeps them audible; mixWithOthers
+        // lets Spotify or Apple Music keep playing while the member is just scrolling.
         // This only takes effect in the next native iOS build.
         activatePlaybackAudio()
         return true
@@ -17,7 +18,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func activatePlaybackAudio() {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             // Leave the system default (ambient) if this fails.

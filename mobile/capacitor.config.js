@@ -55,7 +55,7 @@ const config = {
     //   Declared Age Range, regenerate the provisioning profile, archive
     //   with Xcode 26+. iOS 26+ is required for the system age sheet;
     //   older iOS is allowed through and marked unverified.
-    // - AVAudioSession .playback is already in AppDelegate.
+    // - AVAudioSession .playback with mixWithOthers is already in AppDelegate.
     // - contentInset "never" is already set below.
     // - Still open: branded cold-start page, StoreKit in-app purchases.
     // resize: "none" stops WKWebView from resizing the whole app when the
