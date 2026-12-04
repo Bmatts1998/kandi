@@ -27,8 +27,7 @@
 
 /* Wordmark: SpaceX-style tracked logotype, no beads, no gradient */
 .nav-v2 .header .beads { display: none; }
-.nav-v2 .header .wordmark { font-size: 15px !important; font-weight: 700; letter-spacing: .38em; color: var(--text);
-  background: none; -webkit-background-clip: initial; background-clip: initial; -webkit-text-fill-color: currentColor; }
+.nav-v2 .header .wordmark { font-size: 15px !important; font-weight: 700; letter-spacing: .38em; }
 
 /* ---------- Header ---------- */
 .nav-v2 .header { padding-left: var(--np-g); padding-right: calc(var(--np-g) - 10px); }
