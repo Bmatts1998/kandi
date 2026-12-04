@@ -573,13 +573,20 @@ describe("Safety Buddy upgrade: venue, Made it home, wipe, reminders, share link
     assert.doesNotMatch(terms, /not GPS or live location/);
   });
 
-  test("the iOS location usage string names both features and says it is never background", () => {
+  test("the iOS location strings name both features; background is opt-in Find My Crew only", () => {
     const plist = fs.readFileSync(path.join(__dirname, "..", "mobile", "ios", "App", "App", "Info.plist"), "utf8");
     const m = plist.match(/NSLocationWhenInUseUsageDescription<\/key>\s*<string>([^<]+)<\/string>/);
     assert.ok(m, "usage string present");
     assert.match(m[1], /Find My Crew/);
     assert.match(m[1], /Safety Buddy/);
-    assert.match(m[1], /never tracked in the background/);
-    assert.doesNotMatch(plist, /UIBackgroundModes/, "no background location mode is declared");
+    assert.match(m[1], /never a history/);
+    // Find My Crew Phase 1: "Keep sharing when Raveheart is closed" is optional and ends with the share.
+    const always = plist.match(/NSLocationAlwaysAndWhenInUseUsageDescription<\/key>\s*<string>([^<]+)<\/string>/);
+    assert.ok(always, "Always string present");
+    assert.match(always[1], /^Only if you choose Keep sharing when Raveheart is closed/);
+    assert.match(always[1], /6 AM after the show/);
+    const modes = plist.match(/UIBackgroundModes<\/key>\s*<array>([\s\S]*?)<\/array>/);
+    assert.ok(modes, "background modes declared");
+    assert.deepEqual([...modes[1].matchAll(/<string>([^<]+)<\/string>/g)].map((x) => x[1]), ["location"]);
   });
 });

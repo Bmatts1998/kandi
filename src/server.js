@@ -2134,7 +2134,9 @@ function broadcastToUser(userId, payload) {
       }
     }
   }
-  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like" || payload.type === "safety")) {
+  // Find My Crew "I'm lost" only carries push:true when FIND_MY_CREW_V2 is on.
+  const crewLost = payload && payload.type === "show-crew" && payload.kind === "lost" && payload.push === true;
+  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like" || payload.type === "safety" || crewLost)) {
     push.notify(userId, payload, { online }).catch(() => {});
   }
 }
