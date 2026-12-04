@@ -124,3 +124,6 @@
   font-size: var(--fs-headline, 1.0625rem); font-weight: var(--fw-semi, 600); letter-spacing: -.01em;
   border-radius: var(--r-md, 14px); box-shadow: none;
 }
+
+/* Same-day shows wrapped in one orange outline (Shows tab). */
+.nav-v2 .show-day-group { border: 1.5px solid #ff5c00; border-radius: 16px; padding: 0 10px; margin: 6px -6px; }

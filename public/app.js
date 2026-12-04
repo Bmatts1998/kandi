@@ -5368,8 +5368,14 @@
     if (!list.length) {
       html += `<div class="empty"><p>No ${cat === "rave" ? "raves" : cat === "concert" ? "concerts" : "shows"} yet. Check back soon.</p></div>`;
     }
-    list.forEach((e) => {
+    // Consecutive shows on the same displayed day get one orange outline together.
+    const dayOf = (e) => String(eventWhen(e)).split(" · ")[0].trim();
+    list.forEach((e, i) => {
       const goingN = e.goingCount != null ? e.goingCount : (e.going || []).length;
+      const d = dayOf(e);
+      const samePrev = i > 0 && dayOf(list[i - 1]) === d;
+      const sameNext = i < list.length - 1 && dayOf(list[i + 1]) === d;
+      if (!samePrev && sameNext) html += `<div class="show-day-group">`;
       html += `<div class="event event-v2">
         <button type="button" class="event-main" data-act="event" data-id="${esc(e.id)}">
           <div class="thumb" style="background:${esc(e.color || "#1a0a00")}">${eventThumb(e)}</div>
@@ -5379,6 +5385,7 @@
         </button>
         ${eventIsOver(e) && !e.imGoing ? "" : `<button type="button" class="go-btn${e.imGoing ? " on" : ""}" data-act="toggle-going" data-id="${esc(e.id)}" aria-pressed="${e.imGoing ? "true" : "false"}" aria-label="I'm going">${e.imGoing ? "Going" : "Go"}</button>`}
       </div>`;
+      if (samePrev && !sameNext) html += `</div>`;
     });
     return html + "</div>";
   }
