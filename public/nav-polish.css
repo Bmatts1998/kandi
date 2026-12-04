@@ -194,3 +194,91 @@
   .nav-v2 .np-enter, .nav-v2 .np-rise, .nav-v2 .np-track, .nav-v2 .np-live-dot, .nav-v2 .np-pin::after, .nav-v2 .np-night-glow, .nav-v2 .np-sk { animation: none !important; }
   .np-burst { display: none; }
 }
+
+/* ======================================================================
+   Profile: full-bleed cover, huge name, sections without boxes
+   ====================================================================== */
+.nav-v2 .pf-page { gap: 0; padding-top: 0; }
+.nav-v2 .scroll.pad .pf-hero { margin: -16px calc(-1 * var(--np-g)) 0; }
+.nav-v2 .pf-hero { background: transparent; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+.nav-v2 .pf-cover { height: 380px; border-radius: 0; background-color: #050505; }
+.nav-v2 .pf-cover.no-photo { height: 300px; background: radial-gradient(120% 90% at 70% 0%, rgba(255,92,0,.30), transparent 60%), #050505; }
+.nav-v2 .pf-cover-shade { background: linear-gradient(180deg, rgba(0,0,0,.25) 0%, rgba(0,0,0,0) 28%, rgba(0,0,0,.55) 66%, #000 100%); }
+.nav-v2 .pf-cover-emoji { opacity: .16; font-size: 120px; filter: none; }
+.nav-v2 .pf-cover-meta { flex-direction: column; align-items: flex-start; gap: 14px; padding: 0 var(--np-g) 18px; }
+.nav-v2 .pf-hero .pf-cover .avatar-ring-lg { width: 72px; height: 72px; padding: 2px; filter: none; }
+.nav-v2 .pf-hero .pf-cover .avatar-ring-lg .av, .nav-v2 .pf-hero .pf-cover .avatar-ring-lg .prof-av { width: 66px; height: 66px; border: 2px solid #000; }
+.nav-v2 .pf-id .nm, .nav-v2 .pf-cover-meta .nm { font-size: 40px; font-weight: 750; letter-spacing: -.04em; line-height: 1; text-shadow: none; }
+.nav-v2 .pf-handle { font-size: var(--np-fs-body); color: rgba(255,255,255,.72); margin-top: 8px; }
+.nav-v2 .pf-hero-body { padding: 6px var(--np-g) 0; }
+.nav-v2 .pf-hero-body .genre-row { margin: 0 0 18px; }
+.nav-v2 .pf-stats { border: 0 !important; background: none; padding: 0; margin: 0 0 20px; display: flex; justify-content: flex-start; gap: 32px; }
+.nav-v2 .pf-stats span, .nav-v2 .pf-stats > span { text-align: left; }
+.nav-v2 .pf-stats strong { font-size: 24px; font-weight: 700; letter-spacing: -.03em; display: block; line-height: 1.1; }
+.nav-v2 .pf-stats .tiny { font-size: 12px; letter-spacing: .1em; color: var(--text-3); margin-top: 2px; }
+.nav-v2 .pf-actions { margin-top: 0; gap: 10px; }
+.nav-v2 .pf-actions .pf-edit, .nav-v2 .pf-actions .btn.primary { height: 52px; border-radius: var(--np-r); font-size: 16px; }
+.nav-v2 .pf-actions-row .btn, .nav-v2 .pf-actions-row .btn.sm { height: 44px; min-height: 44px; border-radius: 12px; background: var(--surface-2); border: 0; font-weight: 600; }
+
+/* Sections: no cards, no neon ticks or icons — big quiet headings, hairline between */
+.nav-v2 .pf-sec { background: transparent; border: 0; border-radius: 0; padding: var(--np-gap) 0 0; margin: var(--np-gap) 0 0; border-top: 1px solid var(--line); }
+.nav-v2 .pf-head { margin-bottom: 16px; }
+.nav-v2 .pf-title, .nav-v2 .pf-sec .kandi-col-head .label, .nav-v2 .pf-sec .prof-crew .row .label, .nav-v2 .pf-sec .posts-heading .label { font-size: var(--np-fs-title); font-weight: 700; letter-spacing: -.025em; text-transform: none; color: var(--text); }
+.nav-v2 .pf-title::before, .nav-v2 .pf-sec .kandi-col-head .label::before, .nav-v2 .pf-sec .prof-crew .row .label::before, .nav-v2 .pf-sec .posts-heading .label::before, .nav-v2 .ef-title::before { display: none; }
+.nav-v2 .pf-ico, .nav-v2 .pf-title .kic, .nav-v2 .pf-sec .kandi-col-head .label .kic, .nav-v2 .pf-sec .prof-crew .row .label .kic, .nav-v2 .pf-sec .posts-heading .label .kic { display: none; }
+.nav-v2 .pf-sec .pf-prompt { background: var(--surface); border-radius: var(--np-r-card); padding: 18px; }
+.nav-v2 .pf-sec .pf-prompt .a { font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.3; }
+.nav-v2 .pf-sec .photo-strip .vid-tile, .nav-v2 .pf-sec .photo-strip-item { border-radius: var(--np-r); }
+.nav-v2 .pf-sec .set-group.pf-links { background: var(--surface); }
+.nav-v2 .pf-empty { text-align: left; }
+.nav-v2 .pf-foot { margin-top: var(--np-gap); }
+.nav-v2 .post-grid { gap: 2px; }
+.nav-v2 .post-grid > * { border-radius: 4px; }
+
+/* ======================================================================
+   Map (Find My Crew): glass chips and cards, neutral lines, one accent
+   ====================================================================== */
+.nav-v2 .cm-top { top: 12px; left: var(--np-g); right: var(--np-g); }
+.nav-v2 .cm-chip { height: 40px; display: inline-flex; align-items: center; padding: 0 16px; font-size: 14px; font-weight: 600; letter-spacing: -.01em;
+  background: rgba(0,0,0,.58); border: 1px solid rgba(255,255,255,.12); color: #fff;
+  -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%); }
+.nav-v2 .cm-chip.cm-btn { color: #fff; }
+.nav-v2 .cm-card { left: 12px; right: 12px; bottom: 18px; padding: 20px; border-radius: 24px; border: 1px solid rgba(255,255,255,.08);
+  background: rgba(8,8,10,.82); -webkit-backdrop-filter: blur(24px) saturate(140%); backdrop-filter: blur(24px) saturate(140%); box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.nav-v2 .cm-card.np-rise, .nav-v2 .cm-card { animation: np-rise .3s var(--np-ease) both; }
+.nav-v2 .cm-card-name { font-size: 24px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
+.nav-v2 .cm-card .tiny { font-size: 14px; color: rgba(255,255,255,.66); margin-top: 4px; }
+.nav-v2 .cm-x { top: 14px; right: 14px; width: 34px; height: 34px; background: rgba(255,255,255,.10); }
+.nav-v2 .cm-actions { margin-top: 18px; gap: 10px; }
+.nav-v2 .cm-actions .btn { height: 48px; min-height: 48px; border-radius: var(--np-r); }
+.nav-v2 .cm-actions .btn.ghost { background: rgba(255,255,255,.10); }
+.nav-v2 .cm-row { border-radius: var(--np-r); padding: 10px 12px; background: rgba(255,255,255,.05); }
+.nav-v2 .cm-venue { border: 0; border-radius: 10px; background: rgba(0,0,0,.72); color: #fff; font-weight: 700; letter-spacing: 0;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.nav-v2 .cm-name { background: rgba(0,0,0,.72); font-weight: 600; }
+.nav-v2 .cm-ring, .nav-v2 .cm-face { background: var(--accent); }
+.nav-v2 .cm-place-dot { opacity: .9; }
+.nav-v2 .vz-head .cm-chip { height: 36px; }
+.nav-v2 .vz-z text { fill: rgba(255,255,255,.82); }
+.nav-v2 .vz-bldg { stroke: rgba(255,255,255,.35); }
+
+/* ======================================================================
+   Everything else that opens over the app: sheets, overlays, edit profile, settings
+   ====================================================================== */
+.nav-v2 .sheet { border-radius: 28px 28px 0 0; background: #0b0b0c; border: 0; padding-left: var(--np-g); padding-right: var(--np-g); }
+.nav-v2 .sheet .grab { width: 40px; height: 5px; background: rgba(255,255,255,.22); }
+.nav-v2 .sheet .h2 { font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
+.nav-v2 .overlay { background: #000; }
+.nav-v2 .overlay > .header .left > span[style*="font-weight:600"] { font-size: var(--np-fs-head); font-weight: 650 !important; letter-spacing: -.01em; }
+.nav-v2 .overlay .label { margin-top: 24px; }
+.nav-v2 input, .nav-v2 textarea, .nav-v2 select { border-radius: var(--np-r); border: 1px solid transparent; background: var(--surface-2); font-size: 16px; }
+.nav-v2 input:focus, .nav-v2 textarea:focus, .nav-v2 select:focus { border-color: rgba(255,255,255,.3); outline: none; }
+.nav-v2 .ef-title, .nav-v2 .ef-sec h3 { font-size: var(--np-fs-title); font-weight: 700; letter-spacing: -.025em; }
+.nav-v2 .toggle.on { background: var(--accent); }
+.nav-v2 .seg, .nav-v2 .feed-tabs { border-radius: var(--np-r); background: var(--surface); border: 0; }
+.nav-v2 .seg button, .nav-v2 .feed-tabs button { border-radius: 11px; font-weight: 600; }
+.nav-v2 .seg button.on, .nav-v2 .feed-tabs button.on { background: var(--surface-3); color: var(--text); }
+.nav-v2 .nudge { background: var(--surface); }
+.nav-v2 .nudge .btn.primary { border-radius: 12px; }
+.nav-v2 .cm-top > .cm-chip { min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 38px; }
+.nav-v2 .cm-top > .cm-chip.cm-btn { flex: none; }

@@ -7,6 +7,8 @@ const baseURL = process.env.KANDI_TEST_URL || `http://127.0.0.1:${PORT}`;
 
 module.exports = defineConfig({
   testDir: "./tests",
+  // Only browser specs. The node:test unit files (*.test.js) set KANDI_SQLITE_PATH to temp DBs at import.
+  testMatch: "**/*.spec.js",
   timeout: 90_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

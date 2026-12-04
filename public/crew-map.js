@@ -372,7 +372,7 @@
     const frame = homeFrame(m.data);
     const status = m.err ? `<div class="cm-chip err">${esc(m.err)}</div>`
       : !m.data ? `<div class="cm-chip">Loading your crew…</div>`
-      : `<div class="cm-chip">${n ? `${n} ${n === 1 ? "friend" : "friends"} sharing` : "Nobody in your crew is sharing right now"}</div>`;
+      : `<div class="cm-chip">${n ? `${n} ${n === 1 ? "friend" : "friends"} sharing` : "No one sharing yet"}</div>`;
     box.innerHTML = `<div class="cm-top">${status}<button type="button" class="cm-chip cm-btn" data-cm="state">${esc(frame.name)}</button></div>${m.zones && m.data ? zonesHtml() : ""}${cardHtml()}`;
   }
   function onUi(e) {
