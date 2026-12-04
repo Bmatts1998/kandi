@@ -1,7 +1,7 @@
 "use strict";
 
-// Five-tab navigation (1.3 build 13+). Classic 7-item bar stays for older
-// native builds and web until NAV_V2 is on, so both are covered here.
+// Six-tab navigation (1.3 build 13+). Classic bar stays for older native
+// builds and web until NAV_V2 is on, so both are covered here.
 const { test, expect } = require("@playwright/test");
 const { clearNotices } = require("./notices");
 
@@ -16,13 +16,12 @@ async function login(page, query = "") {
 }
 
 test.describe("Nav v2 (iPhone WebKit)", () => {
-  test("five tabs: Home, Discover, Likes, Shows, Profile", async ({ page }) => {
+  test("six tabs: Home, Discover, Likes, Shows, Map, Profile", async ({ page }) => {
     await login(page, "?nav=v2");
     await expect(page.locator("body")).toHaveClass(/nav-v2/);
     const tabs = page.locator(".tabbar .tab");
-    await expect(tabs).toHaveCount(5);
-    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Profile/]);
-    await expect(page.locator('.tabbar [data-id="map"]')).toHaveCount(0);
+    await expect(tabs).toHaveCount(6);
+    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Map/, /Profile/]);
     await expect(page.locator('.tabbar [data-id="matches"]')).toHaveCount(0);
   });
 
@@ -39,18 +38,25 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
     await expect(page.getByRole("button", { name: /Share invite/ })).toBeVisible();
   });
 
-  test("Shows tab holds the list, Safety Buddy, and the map entry", async ({ page }) => {
+  test("Map is a proper tab; Shows still has a map entry", async ({ page }) => {
     await login(page, "?nav=v2");
     await page.locator('.tab[data-id="events"]').click();
     await expect(page.locator(".event-v2").first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Start Safety Buddy" })).toBeVisible();
-    const mapBtn = page.locator('.header [data-act="tab"][data-id="map"]');
-    if (await mapBtn.count()) {
-      await mapBtn.first().click();
-      await expect(page.locator('.tab[data-id="events"]')).toHaveClass(/on/);
-      await page.locator(".nav-back").click();
-      await expect(page.locator(".event-v2").first()).toBeVisible();
-    }
+    await expect(page.locator(".crew-cta")).toBeVisible();
+    await expect(page.locator('.header [data-act="tab"][data-id="map"]')).toBeVisible();
+
+    await page.locator('.tabbar [data-id="map"]').click();
+    await expect(page.locator('.tab[data-id="map"]')).toHaveClass(/on/);
+    await expect(page.locator('.tab[data-id="events"]')).not.toHaveClass(/on/);
+    await expect(page.locator(".nav-back")).toHaveCount(0);
+    await expect(page.locator(".page-title")).toHaveText(/Map/i);
+
+    await page.locator('.tab[data-id="events"]').click();
+    await page.locator('.header [data-act="tab"][data-id="map"]').click();
+    await expect(page.locator('.tab[data-id="map"]')).toHaveClass(/on/);
+    await expect(page.locator(".nav-back")).toHaveCount(0);
+    await expect(page.locator(".page-title")).toHaveText(/Map/i);
   });
 
   test("?nav=v1 restores the classic bar", async ({ page }) => {

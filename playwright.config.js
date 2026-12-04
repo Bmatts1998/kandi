@@ -23,8 +23,9 @@ module.exports = defineConfig({
   webServer: process.env.KANDI_TEST_URL
     ? undefined
     : {
-        // NAV_V2=1 runs the whole suite against the 5-tab nav (default: classic nav).
-        command: `PORT=${PORT} DATABASE_URL= SEED_ON_BOOT=1 EMAIL_VERIFICATION=off NAV_V2=${process.env.NAV_V2 === "1" ? "1" : ""} node src/server.js`,
+        // NAV_V2=1 runs the whole suite against the 6-tab nav (default: classic nav).
+        // FIND_MY_CREW_V2=1 matches prod so the Map tab is present in both modes.
+        command: `PORT=${PORT} DATABASE_URL= SEED_ON_BOOT=1 EMAIL_VERIFICATION=off FIND_MY_CREW_V2=1 NAV_V2=${process.env.NAV_V2 === "1" ? "1" : ""} node src/server.js`,
         url: `${baseURL}/api/health`,
         reuseExistingServer: false,
         timeout: 120_000,

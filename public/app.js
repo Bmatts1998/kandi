@@ -4142,9 +4142,9 @@
   function header(title, right) {
     if (navV2()) {
       const extra = navTopBtns() + (right || "");
-      const sub = state.tab === "matches" || state.tab === "map";
+      const sub = state.tab === "matches";
       if (title && title !== "Raveheart") {
-        const back = sub ? `<button type="button" class="icon-btn nav-back" data-act="tab" data-id="${esc(state.navReturn || (state.tab === "map" ? "events" : "home"))}" aria-label="Back">${kIcon("back")}</button>` : "";
+        const back = sub ? `<button type="button" class="icon-btn nav-back" data-act="tab" data-id="${esc(state.navReturn || "home")}" aria-label="Back">${kIcon("back")}</button>` : "";
         return `<div class="header page-header"><div class="left">${back}<h1 class="page-title">${esc(title)}</h1></div><div class="right">${extra}</div></div>`;
       }
       return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${extra}</div></div>`;
@@ -4161,10 +4161,11 @@
         ["discover", kIcon("discover"), "Discover"],
         ["likes", kIcon("heart"), "Likes"],
         ["events", kIcon("events"), "Shows"],
+        ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
         ["you", kIcon("user"), "Profile"],
       ];
       return `<nav class="tabbar tabbar-v2" aria-label="Main">${v2.map((t) => {
-        const on = state.tab === t[0] || (t[0] === "events" && state.tab === "map");
+        const on = state.tab === t[0];
         const badge = t[0] === "likes" && state.inbound.count ? `<span class="badge">${state.inbound.count}</span>` : "";
         return `<button class="tab${on ? " on" : ""}" data-act="tab" data-id="${t[0]}" aria-label="${t[2]}"${on ? ' aria-current="page"' : ""}><span class="ic" aria-hidden="true">${t[1]}</span>${t[2]}${badge}</button>`;
       }).join("")}</nav>`;
