@@ -71,6 +71,12 @@
         l.rel = "stylesheet"; l.href = "/vendor/maplibre-gl/maplibre-gl.css"; l.setAttribute("data-cm", "css");
         document.head.appendChild(l);
       }
+      if (!window.KandiVenueZones && !document.querySelector('script[data-cm-lib="zones"]')) {
+        const zs = document.createElement("script");
+        zs.src = "/venue-zones.js"; zs.async = true; zs.setAttribute("data-cm-lib", "zones");
+        zs.onload = () => drawOverlay();
+        document.head.appendChild(zs);
+      }
       const s = document.createElement("script");
       s.src = "/vendor/maplibre-gl/maplibre-gl.js"; s.async = true;
       s.onload = () => (window.maplibregl ? resolve(window.maplibregl) : reject(new Error("Map didn't load.")));
@@ -205,12 +211,11 @@
   // ---------- cards ----------
   function openCard(p) { m.card = { type: "person", p }; drawOverlay(); }
 
-  // ---------- inside the venue (PROTOTYPE, not shipping) ----------
-  // Only with localStorage "cm-zones" = "1". A friend shows on a zone when they tapped it
-  // ("📍 Bar" crew note) or, if they share an exact spot, when their GPS point is in it.
-  // Venue-area-only friends who didn't tap a zone stay in "Somewhere inside".
-  function zonesOn() { try { return localStorage.getItem("cm-zones") === "1"; } catch (_) { return false; } }
-  function zoneMap(id) { const Z = window.KandiVenueZones; return zonesOn() && Z && id ? Z.get(id) : null; }
+  // ---------- inside the venue: tap-your-zone maps (public/venue-zones.js) ----------
+  // A friend shows on a zone when they tapped it ("📍 Bar" crew note) or, if they share an
+  // exact spot, when their GPS point is in it. Venue-area-only friends who didn't tap a zone
+  // stay in "Somewhere inside". Venues without a zone map keep the plain venue card.
+  function zoneMap(id) { const Z = window.KandiVenueZones; return Z && id ? Z.get(id) : null; }
   function openZones(v) { m.zones = { v }; m.card = null; drawOverlay(); }
   function zoneGroups(v, plan, here) {
     const Z = window.KandiVenueZones, by = new Map(), inside = [], near = [];
@@ -230,24 +235,42 @@
     const all = plan.zones.concat([plan.outside]);
     const xs = plan.outline.map((q) => q[0]).concat([plan.outside.rect[0], plan.outside.rect[2]]);
     const ys = plan.outline.map((q) => q[1]).concat([plan.outside.rect[1], plan.outside.rect[3]]);
-    const pad = 3, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const pad = span * 0.03, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
     const W = x1 - x0, H = y1 - y0;
+    // the plan is drawn in meters; work out meters per screen px so text and avatars keep their size
+    const boxW = Math.max(200, ((m.host && m.host.clientWidth) || 360) - 28), boxH = Math.max(240, window.innerHeight * 0.54);
+    const ppm = Math.min(boxW / W, boxH / H), px = (n) => n / ppm;
+    const room = window.KandiVenueZones.roomFor(plan, (m.data.shows.find((s) => s.event.id === v.eventId) || { event: {} }).event.venue);
     const sx = (x) => (x - x0).toFixed(1), sy = (y) => (y1 - y).toFixed(1); // plan y is up; SVG y is down
     const outline = plan.outline.map((q, i) => (i ? "L" : "M") + sx(q[0]) + " " + sy(q[1])).join(" ") + " Z";
     const show = m.data.shows.find((s) => s.event.id === v.eventId) || {};
     const mine = window.KandiVenueZones.zoneFromNote(plan, show.myNote);
+    const sideLabel = new Map(); // zone id -> width taken by a vertical label
     const rects = all.map((z) => {
       const r = z.rect, n = (g.by.get(z.id) || []).length;
-      return `<g class="vz-z vz-${esc(z.kind || "out")}${mine && mine.id === z.id ? " mine" : ""}${n ? " busy" : ""}">
-        <rect x="${sx(r[0])}" y="${sy(r[3])}" width="${(r[2] - r[0]).toFixed(1)}" height="${(r[3] - r[1]).toFixed(1)}" rx="2.2"></rect>
-        <text x="${sx((r[0] + r[2]) / 2)}" y="${(Number(sy(r[3])) + 3.4).toFixed(1)}">${esc(z.label)}</text></g>`;
+      const label = z.label, w = r[2] - r[0], h = r[3] - r[1];
+      const across = Math.min(px(13), (w * 0.92) / (label.length * 0.58));
+      // tall thin zones: run the name up the left edge when that reads bigger
+      const up = Math.min(px(13), (h * 0.8) / (label.length * 0.58), w * 0.3);
+      const vertical = up > across * 1.25;
+      const fs = vertical ? up : across;
+      if (vertical) sideLabel.set(z.id, fs * 2);
+      const text = vertical
+        ? `<text x="${(r[0] - x0 + fs * 1.1).toFixed(2)}" y="${sy((r[1] + r[3]) / 2)}" font-size="${fs.toFixed(2)}" transform="rotate(-90 ${(r[0] - x0 + fs * 1.1).toFixed(2)} ${sy((r[1] + r[3]) / 2)})">${esc(label)}</text>`
+        : `<text x="${sx((r[0] + r[2]) / 2)}" y="${(Number(sy(r[3])) + fs * 1.3).toFixed(2)}" font-size="${fs.toFixed(2)}">${esc(label)}</text>`;
+      return `<g class="vz-z vz-${esc(z.kind || "out")}${mine && mine.id === z.id ? " mine" : ""}${n ? " busy" : ""}${room && room.id === z.id ? " here" : ""}">
+        <rect x="${sx(r[0])}" y="${sy(r[3])}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${px(7).toFixed(2)}"${z.kind === "out" ? ` stroke-dasharray="${px(5).toFixed(2)} ${px(4).toFixed(2)}"` : ""}></rect>
+        ${text}</g>`;
     }).join("");
     const pins = [];
     for (const z of all) {
       const list = g.by.get(z.id) || [];
       if (!list.length) continue;
-      const r = z.rect, cx = (r[0] + r[2]) / 2, cy = r[1] + (r[3] - r[1]) * (r[3] - r[1] < 14 ? 0.3 : 0.45); // below the label
-      const shown = list.slice(0, 3), extra = list.length - shown.length, step = 8.5;
+      const r = z.rect, cx = (r[0] + (sideLabel.get(z.id) || 0) + r[2]) / 2, hgt = r[3] - r[1];
+      const cy = Math.min(r[1] + hgt * 0.45, r[3] - px(19) - px(18)); // below the label
+      const fit = Math.max(1, Math.floor((r[2] - r[0] - (sideLabel.get(z.id) || 0)) / px(36)));
+      const shown = list.slice(0, Math.min(3, fit)), extra = list.length - shown.length, step = px(36);
       shown.forEach((it, i) => {
         const x = cx + (i - (shown.length - 1) / 2) * step;
         const idx = here.indexOf(it.p);
@@ -257,24 +280,24 @@
     }
     if (mine) {
       const r = mine.rect, busy = (g.by.get(mine.id) || []).length;
-      pins.push(`<span class="vz-you" style="left:${(((r[0] + r[2]) / 2 - x0) / W * 100).toFixed(2)}%;top:${((y1 - (r[1] + (r[3] - r[1]) * (busy ? 0.12 : 0.45))) / H * 100).toFixed(2)}%">You</span>`);
+      pins.push(`<span class="vz-you" style="left:${(((r[0] + (sideLabel.get(mine.id) || 0) + r[2]) / 2 - x0) / W * 100).toFixed(2)}%;top:${((y1 - (r[1] + (r[3] - r[1]) * (busy ? 0.12 : 0.45))) / H * 100).toFixed(2)}%">You</span>`);
     }
     const tray = (title, list, hint) => list.length ? `<div class="vz-tray"><div class="tiny"><strong>${esc(title)}</strong> · ${esc(hint)}</div><div class="vz-row">${list.map((p) => `<button type="button" class="vz-chip-p" data-cm="vz-pick" data-i="${here.indexOf(p)}">${avatar(p.user, "av xs")}${esc(firstName(p.user))}</button>`).join("")}</div></div>` : "";
     const chips = plan.zones.concat([plan.outside]).map((z) => `<button type="button" class="vz-chip${mine && mine.id === z.id ? " on" : ""}" data-cm="vz-set" data-z="${esc(z.id)}">${esc(z.label)}</button>`).join("");
     return `<div class="cm-vz" role="dialog" aria-label="Inside ${esc(v.name)}">
       <div class="vz-head"><button type="button" class="cm-chip cm-btn" data-cm="vz-close" aria-label="Back to map">‹ Map</button>
-        <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")} · ${here.length} in your crew here</div></div>
-        <span class="vz-proto">Prototype</span></div>
+        <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")}${room ? ` · in ${esc(room.label)}` : ""} · ${here.length} in your crew here</div></div>
+        <span class="vz-proto">Rough zones</span></div>
       <div class="vz-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(54vh * ${(W / H).toFixed(3)}))">
         <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" aria-hidden="true">
-          <path class="vz-bldg" d="${outline}"></path>${rects}
+          <path class="vz-bldg" d="${outline}" stroke-dasharray="${px(6).toFixed(2)} ${px(4).toFixed(2)}"></path>${rects}
         </svg>${pins.join("")}
       </div>
       ${tray("Somewhere inside", g.inside, "sharing venue area only")}
       ${tray("Near the venue", g.near, "phone GPS, not on a zone")}
       <div class="vz-me"><div class="tiny"><strong>Where are you?</strong> Tap a zone to tell your crew${mine ? ` · you're at ${esc(mine.label)}` : ""}</div>
         <div class="vz-row">${chips}${mine ? `<button type="button" class="vz-chip ghost" data-cm="vz-set" data-z="">Clear</button>` : ""}</div></div>
-      <div class="vz-foot tiny">Rough zones we drew, not the venue's official map. Building outline © OpenStreetMap contributors.</div>
+      <div class="vz-foot tiny">Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</div>
     </div>`;
   }
   async function setZone(zid) {

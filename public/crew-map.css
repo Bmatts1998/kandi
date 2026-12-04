@@ -66,16 +66,16 @@ body.sc-pill-on .cm-host .maplibregl-ctrl-bottom-left { bottom: 66px; }
 .vz-proto { font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #ffb27a; border: 1px solid rgba(255,138,61,.5); border-radius: 999px; padding: 3px 8px; }
 .vz-plan { position: relative; margin: 0 auto; }
 .vz-plan svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.vz-bldg { fill: rgba(255,255,255,.03); stroke: rgba(255,170,120,.55); stroke-width: .6; stroke-dasharray: 2 1.2; }
-.vz-z rect { fill: rgba(255,255,255,.05); stroke: rgba(255,255,255,.18); stroke-width: .35; }
-.vz-z text { fill: #e9c9b2; font-size: 2.5px; font-weight: 700; text-anchor: middle; letter-spacing: .02em; }
+.vz-bldg { fill: rgba(255,255,255,.03); stroke: rgba(255,170,120,.55); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.vz-z rect { fill: rgba(255,255,255,.05); stroke: rgba(255,255,255,.18); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.vz-z text { fill: #e9c9b2; font-weight: 700; text-anchor: middle; letter-spacing: .02em; }
 .vz-stage rect { fill: rgba(255,92,0,.22); stroke: rgba(255,120,40,.8); }
 .vz-stage2 rect { fill: rgba(196,80,255,.16); stroke: rgba(196,110,255,.6); }
 .vz-floor rect { fill: rgba(255,92,140,.08); }
 .vz-bar rect { fill: rgba(60,200,255,.12); stroke: rgba(80,200,255,.5); }
-.vz-out rect { fill: none; stroke: rgba(255,255,255,.22); stroke-dasharray: 1.4 1; }
-.vz-z.busy rect { stroke-width: .6; }
-.vz-z.mine rect { stroke: #fff; stroke-width: .8; }
+.vz-out rect { fill: none; stroke: rgba(255,255,255,.22); }
+.vz-z.busy rect { stroke-width: 1.5px; }
+.vz-z.mine rect { stroke: #fff; stroke-width: 2.5px; }
 .vz-av { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 2px; background: none; border: 0; padding: 0; color: inherit; }
 .vz-av .av { box-shadow: 0 0 0 2px #ff5c00, 0 0 14px rgba(255,92,0,.55); }
 .vz-av.gps .av { box-shadow: 0 0 0 2px #4cc9ff, 0 0 14px rgba(76,201,255,.5); }
@@ -91,3 +91,6 @@ body.sc-pill-on .cm-host .maplibregl-ctrl-bottom-left { bottom: 66px; }
 .cm-vz ~ .cm-card { z-index: 70; }
 .vz-chip.saving { opacity: .6; }
 .vz-you { position: absolute; transform: translate(-50%, -50%); font-size: 11px; font-weight: 800; color: #000; background: #fff; border-radius: 999px; padding: 3px 9px; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
+.vz-z.here rect { stroke: #ffb27a; stroke-width: 2px; }
+.vz-z.here text { fill: #fff; }
+.vz-foot a { color: inherit; }

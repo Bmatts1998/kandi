@@ -372,3 +372,52 @@ describe("map tab", () => {
     assert.ok(r.data.shows.every((x) => typeof x.myNote === "string"), "own note per show (zone prototype)");
   });
 });
+
+describe("venue zone maps", () => {
+  const Z = require("../public/venue-zones.js");
+  const { listVenues } = require("../src/venue-presets");
+  const inside = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c; } return c; };
+  test("every zone sits inside its OSM outline, zones don't overlap, labels are unique", () => {
+    const ids = new Set(listVenues().map((v) => v.id));
+    assert.ok(Z.ids().length >= 8);
+    for (const id of Z.ids()) {
+      const v = Z.get(id);
+      assert.ok(ids.has(id), id + " is a venue preset");
+      assert.match(v.osm, /^way\/\d+$/, id + " credits an OSM way");
+      for (const z of v.zones) {
+        const r = z.rect;
+        for (const c of [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]]) assert.ok(inside(c, v.outline), `${id}/${z.id} inside the building`);
+      }
+      for (let i = 0; i < v.zones.length; i++) for (let j = i + 1; j < v.zones.length; j++) {
+        const a = v.zones[i].rect, b = v.zones[j].rect;
+        assert.ok(!(a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]), `${id}: ${v.zones[i].id} overlaps ${v.zones[j].id}`);
+      }
+      const labels = Z.all(v).map((z) => z.label.toLowerCase());
+      assert.strictEqual(new Set(labels).size, labels.length, id + " labels unique");
+      // a zone tap round-trips through the crew note
+      for (const z of Z.all(v)) assert.strictEqual(Z.zoneFromNote(v, Z.noteFor(z)).id, z.id);
+    }
+  });
+  test("GPS points land in the right zone; rooms match the show", () => {
+    const v = Z.get("delta-center");
+    const f = v.zones.find((z) => z.id === "floor").rect;
+    // invert the plan transform for the floor's center
+    const cx = (f[0] + f[2]) / 2, cy = (f[1] + f[3]) / 2, a = -v.rotate;
+    const x = cx * Math.cos(a) - cy * Math.sin(a), y = cx * Math.sin(a) + cy * Math.cos(a);
+    assert.strictEqual(Z.zoneAt(v, v.center[0] + y / v.k[1], v.center[1] + x / v.k[0]).id, "floor");
+    assert.strictEqual(Z.zoneAt(v, v.center[0] + 0.01, v.center[1]), null, "a point 1 km away isn't in a zone");
+    const c = Z.get("the-complex");
+    assert.strictEqual(Z.roomFor(c, "Rockwell at The Complex").id, "rockwell");
+    assert.strictEqual(Z.roomFor(c, "The Grand at The Complex").id, "the-grand");
+    assert.strictEqual(Z.roomFor(c, "The Lot at The Complex"), null);
+    assert.strictEqual(Z.get("kilby-court"), null, "venues without a map keep the plain card");
+    assert.strictEqual(Z.zoneFromNote(c, "meet by the rail"), null, "ordinary notes aren't zones");
+  });
+  test("is hidden with the flag off: the zone file is only loaded by the Map tab", () => {
+    const fs = require("fs"), path = require("path");
+    const html = fs.readFileSync(path.join(__dirname, "../public/index.html"), "utf8");
+    assert.ok(!/venue-zones\.js/.test(html), "index.html doesn't load venue-zones.js");
+    const cm = fs.readFileSync(path.join(__dirname, "../public/crew-map.js"), "utf8");
+    assert.match(cm, /function enabled\(\) \{ return Boolean\(S\(\)\.showCrewV2\); \}/);
+  });
+});

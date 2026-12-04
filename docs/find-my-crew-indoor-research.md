@@ -1,7 +1,7 @@
 # Find My Crew: seeing friends inside a venue (research + prototype)
 
-Status: **prototype only, not shipping.** It is on only when FIND_MY_CREW_V2 is on and the
-device has `localStorage["cm-zones"] = "1"`. Researched Dec 3, 2026.
+Status: **option 1 (tap-your-zone maps) approved by Boston Dec 3, 2026, 4:58 PM**, built on the branch
+for 10 venues behind FIND_MY_CREW_V2 (see docs/FIND_MY_CREW.md, "Venue zone maps"). Researched Dec 3, 2026.
 
 ## (a) Where floor plans could come from
 
@@ -31,7 +31,6 @@ device has `localStorage["cm-zones"] = "1"`. Researched Dec 3, 2026.
 - Only friends who allow exact location are placed from GPS, and only inside a drawn zone. Otherwise they show as "Near the venue".
 - The privacy text would need one line: "If you tap a zone, your crew at that show sees it."
 
-## Prototype
+## Build
 
-`public/venue-zones.js` (Saltair only) plus the "Inside the venue" button on the venue card in the Map tab.
-Screenshots: `/workspace/find-my-crew-shots/26-venue-zones-saltair.png`, `27-venue-zones-tapped-zone-and-card.png`.
+See docs/FIND_MY_CREW.md, "Venue zone maps".

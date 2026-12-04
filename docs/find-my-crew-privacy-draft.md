@@ -43,3 +43,8 @@ never sell your location, and never use it for ads. Two features can use it:
 | "It is deleted after the show." | Spot deleted the moment sharing stops; notes, pins and lost alerts deleted after 6:00 AM. |
 | (not mentioned) | "I'm lost" alert and push notification wording (no location in the notification). |
 | (not mentioned) | Blocked people never see your spot. |
+
+
+## Added Dec 3, 2026 (venue zones)
+
+- **Venue zones.** If you tap where you are on a venue’s zone map (like “Main stage” or “Bar”), your crew at that show sees that zone until you change or clear it; it’s deleted with your other location notes after 6:00 AM.

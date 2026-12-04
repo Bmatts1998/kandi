@@ -65,6 +65,40 @@ the show data (148 of 156 shows). Left out until the address can be confirmed: P
 International Bar, VIP Event Center, Red Lotus Entertainment, The DLC at Quarters. Shows
 there fall back to a rounded (~100 m) point.
 
+### Venue zone maps (tap your zone)
+
+On the Map tab, the venue card has "Inside the venue" for venues with a zone map. It opens a rough
+floor map: friends appear on the zone they tapped. Their crew note becomes "📍 Bar", so it needs no
+new data and is visible to the same crew at that show. A friend who shares an exact spot also appears
+when their GPS point falls inside a zone (blue ring); otherwise they're under "Near the venue". A
+friend sharing "venue area only" who hasn't tapped a zone is listed under "Somewhere inside", and we
+never guess a zone for them. Venues without a map keep the plain venue card.
+
+- `public/venue-zones.js` is loaded only by the Map tab, so with the flag off it is never requested.
+  - Templates: club, narrow, hall, arena, grounds, complex.
+  - Per-venue tweaks are in `TWEAKS`.
+  - Outlines come from OpenStreetMap (way ids in `osm`, credited in the panel).
+  - Zones are boxes we drew. They are not from any venue map.
+  - Every map shows "Rough zones" and "Rough zones we drew, not the venue's official map".
+- The Complex highlights the room of the show ("Rockwell at The Complex" → Rockwell).
+- Tests check that every zone is inside its building, zones don't overlap, labels are unique, and a
+  zone tap round-trips through the note.
+- **Venues (10, by show count):** The Complex, Soundwell, Delta Center, EVE SLC, The Depot,
+  Urban Lounge, The Marquis, The Great Saltair, Metro Music Hall, Utah State Fairpark.
+- **Not drawn yet:**
+  - Sky SLC: OSM has no matching building at 149 W Pierpont.
+  - Downstairs: no building at 625 Main St.
+  - Yamila, Four Sound Bar, BarDoof: unnamed or too-small outlines.
+  - Maverik Center and America First Field have good outlines but no shows in our data; they're
+    easy to add.
+- **Ask Boston (or the venue) to sanity-check:** which end the stage is at (we always draw it at the
+  top of the long side), especially:
+  - Delta Center: the stage end and the floor size.
+  - The Complex: which half is Rockwell vs The Grand, and where The Lot is.
+  - The Depot: the outline is the whole Union Pacific Depot building, and the venue uses part of it.
+  - Utah State Fairpark: the festival layout changes per event.
+  - Saltair: the entry wing.
+
 ## Background (closed app) path
 
 `@capacitor-community/background-geolocation` 1.3.2 is added to `mobile/` and registered (Podfile, Gradle) by `npx cap sync`.
