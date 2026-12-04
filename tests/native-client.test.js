@@ -89,3 +89,19 @@ describe("the web app hides purchase surfaces in the Android shell", () => {
     assert.match(beforeCheckout, /hidePurchases\(\)/);
   });
 });
+
+describe("the Settings footer reports the real app version", () => {
+  const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+
+  test("uses App.getInfo for the installed version and falls back to the web build", () => {
+    assert.match(appJs, /function appVersionLabel\(/);
+    assert.match(appJs, /state\.appInfo = \{ version: String\(info\.version/);
+    assert.match(appJs, /api\("\/api\/version"/);
+    assert.match(appJs, /\$\{appVersionLabel\(\)\}/);
+    assert.doesNotMatch(appJs, /Raveheart \$\{navV2\(\) && state\.navV2Native \? "v1\.3" : "v1\.2"\}/);
+    assert.doesNotMatch(appJs, /Raveheart v1\.2/);
+    // Nav v2 is still gated on iOS build 13+; the footer no longer hardcodes that as the version.
+    assert.match(appJs, /NAV_V2_MIN_IOS_BUILD = 13/);
+    assert.match(appJs, /state\.navV2Native = Number\.isFinite\(build\) && build >= NAV_V2_MIN_IOS_BUILD/);
+  });
+});

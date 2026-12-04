@@ -3962,13 +3962,37 @@
   }
   async function detectNavV2Native() {
     try {
-      if (!isNativeIos()) return;
       const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-      if (!App || typeof App.getInfo !== "function") return;
-      const info = await App.getInfo();
-      const build = parseInt(info && info.build, 10);
-      state.navV2Native = Number.isFinite(build) && build >= NAV_V2_MIN_IOS_BUILD;
+      if (App && typeof App.getInfo === "function") {
+        const info = await App.getInfo();
+        if (info) {
+          state.appInfo = { version: String(info.version || ""), build: String(info.build || "") };
+          if (isNativeIos()) {
+            const build = parseInt(info.build, 10);
+            state.navV2Native = Number.isFinite(build) && build >= NAV_V2_MIN_IOS_BUILD;
+          }
+        }
+      }
     } catch (_) { /* older shells without the App plugin keep the classic layout */ }
+    if (!(state.appInfo && state.appInfo.version)) {
+      try {
+        const v = await api("/api/version", { timeout: 8000 });
+        if (v && v.build) state.webBuild = String(v.build);
+      } catch (_) { /* leave the footer on a bare "Raveheart" */ }
+    }
+  }
+  // Native shells show the real marketing version and build from the installed app
+  // (iOS 1.3 build 13+ still gates nav v2 the same way; this label just reports the truth).
+  // The website falls back to the short web build from /api/version.
+  function appVersionLabel() {
+    const info = state.appInfo || {};
+    if (info.version) {
+      const v = String(info.version).replace(/^v/i, "");
+      const b = info.build ? " (" + String(info.build) + ")" : "";
+      return "Raveheart v" + esc(v) + esc(b);
+    }
+    if (state.webBuild) return "Raveheart " + esc(state.webBuild);
+    return "Raveheart";
   }
   function navChatsBtn() {
     const n = state.unreadMsgs || 0;
@@ -5886,7 +5910,7 @@
         ${row("ask-logout", "Log out", "")}
         <button type="button" class="set-row danger-row" data-act="delete-account"><div class="grow">Delete account</div><span aria-hidden="true">›</span></button>
       </div>
-      <p class="tiny" style="text-align:center;margin-top:16px">Raveheart ${navV2() && state.navV2Native ? "v1.3" : "v1.2"}</p>`;
+      <p class="tiny" style="text-align:center;margin-top:16px">${appVersionLabel()}</p>`;
 
     return html;
   }
