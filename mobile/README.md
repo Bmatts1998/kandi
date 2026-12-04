@@ -96,7 +96,7 @@ The Linux box cannot produce an iOS build. On a Mac (or the GitHub Actions TestF
 5. Archive and upload with **Xcode 26 or later**. The DeclaredAgeRange SDK is not in Xcode 16. The plugin is written so an older SDK still compiles and reports `unavailable`, but the system sheet will not appear until the build is made with Xcode 26+.
 6. Test on an iPhone running iOS 26+. Sandbox testing is documented in [Testing age assurance in sandbox](https://developer.apple.com/documentation/declaredagerange). You can also set Age Range for Apps under Settings → [your name] → Personal Information.
 
-Other DAT-20 native items still open: install `@capacitor/keyboard` and cap sync (the config is already in `capacitor.config.js`), a branded cold-start page, and StoreKit in-app purchases. `AVAudioSession` `.playback` and `contentInset: "never"` are already in the project.
+Other DAT-20 native items still open: install `@capacitor/keyboard` and cap sync (the config is already in `capacitor.config.js`), a branded cold-start page, and StoreKit in-app purchases. `AVAudioSession` `.playback` with `mixWithOthers` and `contentInset: "never"` are already in the project.
 
 ## App Store review — what can get Kandi rejected
 
