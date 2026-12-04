@@ -1210,15 +1210,56 @@ app.put("/api/me/photos", auth, async (req, res) => {
   res.json({ user });
 });
 
+async function likedIdSet(userId) {
+  return new Set((await db.prepare(`SELECT to_id FROM likes WHERE from_id=?`).all(userId)).map((r) => Number(r.to_id)));
+}
+async function passedIdSet(userId) {
+  return new Set((await db.prepare(`SELECT to_id FROM passes WHERE from_id=?`).all(userId)).map((r) => Number(r.to_id)));
+}
+async function matchedIdSet(userId) {
+  const out = new Set();
+  const me = Number(userId);
+  for (const r of await db.prepare(`SELECT a_id, b_id FROM matches WHERE a_id=? OR b_id=?`).all(userId, userId)) {
+    const a = Number(r.a_id);
+    const b = Number(r.b_id);
+    if (a && a !== me) out.add(a);
+    if (b && b !== me) out.add(b);
+  }
+  return out;
+}
+async function interactionSets(userId) {
+  const [blocked, liked, passed, matched] = await Promise.all([
+    blockedSet(userId), likedIdSet(userId), passedIdSet(userId), matchedIdSet(userId),
+  ]);
+  return { blocked, liked, passed, matched };
+}
+function excludedFromDiscover(user, sets) {
+  const id = Number(user && user.id);
+  return !id || sets.blocked.has(id) || sets.liked.has(id) || sets.passed.has(id) || sets.matched.has(id);
+}
+
+async function existingMatchBetween(fromId, toId) {
+  const [a, b] = pairIds(fromId, toId);
+  return await db.prepare(`SELECT * FROM matches WHERE a_id=? AND b_id=?`).get(a, b);
+}
+
+async function likeResultPayload(user, toId, mode, already) {
+  const match = await maybeMatch(user.id, toId, matchKindFromMode(mode));
+  return {
+    ok: true,
+    already: Boolean(already),
+    matched: Boolean(match),
+    matchId: match ? match.id : null,
+    matchKind: match ? (match.match_kind || "") : "",
+    likesLeft: isPlus(user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(user.id)),
+    match,
+  };
+}
+
 // ---- discover ----
 app.get("/api/discover", auth, async (req, res) => {
-  const blocked = await blockedSet(req.user.id);
-  const liked = new Set((await db.prepare(`SELECT to_id FROM likes WHERE from_id=?`).all(req.user.id)).map((r) => Number(r.to_id)));
-  const passed = new Set((await db.prepare(`SELECT to_id FROM passes WHERE from_id=?`).all(req.user.id)).map((r) => Number(r.to_id)));
-  const matched = new Set(
-    (await db.prepare(`SELECT a_id, b_id FROM matches WHERE a_id=? OR b_id=?`).all(req.user.id, req.user.id))
-      .flatMap((r) => [Number(r.a_id), Number(r.b_id)])
-  );
+  const rel = await interactionSets(req.user.id);
+  const liked = rel.liked;
   const genre = String(req.query.genre || "all");
   let event = String(req.query.event || "all");
   const gender = String(req.query.gender || "all");
@@ -1240,7 +1281,7 @@ app.get("/api/discover", auth, async (req, res) => {
     return theirs.filter((e) => myIds.has(e.id) || myKeys.has(e.event_key || e.id)).map((e) => compactShow(e));
   }
   let rows = (await db.prepare(`SELECT * FROM users WHERE id != ?`).all(req.user.id))
-    .filter((u) => isAdult(u) && !mailer.isLocked(u) && !blocked.has(Number(u.id)) && !liked.has(u.id) && !passed.has(u.id) && !matched.has(u.id));
+    .filter((u) => isAdult(u) && !mailer.isLocked(u) && !excludedFromDiscover(u, rel));
   const myGenres = normalizeGenreIds(parseJsonList(req.user.vibes, []));
   const sharedMap = new Map();
   const genreMap = new Map();
@@ -1292,6 +1333,7 @@ app.get("/api/discover", auth, async (req, res) => {
     mode,
     allowedModes: allowedModes(req.user),
     likesLeft: isPlus(req.user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(req.user.id)),
+    likedIds: Array.from(liked),
   });
 });
 
@@ -1318,6 +1360,16 @@ app.post("/api/like", auth, async (req, res) => {
   const targetUser = await db.prepare(`SELECT * FROM users WHERE id=?`).get(toId);
   if (!targetUser) return res.status(404).json({ error: "That profile isn't available." });
   const mode = resolveMode(req.user, req.body.mode || req.body.meetMode);
+  const already = await db.prepare(`SELECT id FROM likes WHERE from_id=? AND to_id=?`).get(req.user.id, toId);
+  if (already) {
+    const prior = await existingMatchBetween(req.user.id, toId);
+    const payload = await likeResultPayload(req.user, toId, mode, true);
+    if (payload.match && !prior) {
+      broadcastToUser(toId, { type: "match", user: publicUser(req.user), matchId: payload.match.id, matchKind: payload.matchKind || matchKindFromMode(mode) });
+    }
+    const { match, ...body } = payload;
+    return res.json(body);
+  }
   if (!visibleInMode(req.user, targetUser, mode)) {
     const suggestedMode = allowedModes(req.user).find((m) => m !== mode && visibleInMode(req.user, targetUser, m)) || "";
     return res.status(400).json({
@@ -1333,21 +1385,25 @@ app.post("/api/like", auth, async (req, res) => {
   try {
     await db.prepare(`INSERT INTO likes (from_id,to_id,target_type,target_id,comment) VALUES (?,?,?,?,?)`).run(req.user.id, toId, targetType, targetId, comment);
   } catch (e) {
-    return res.status(409).json({ error: "You already liked this person." });
+    // Race: a parallel like already landed. Treat as idempotent — do not charge another like or toast an error.
+    const landed = await db.prepare(`SELECT id FROM likes WHERE from_id=? AND to_id=?`).get(req.user.id, toId);
+    if (!landed) throw e;
+    const prior = await existingMatchBetween(req.user.id, toId);
+    const payload = await likeResultPayload(req.user, toId, mode, true);
+    if (payload.match && !prior) {
+      broadcastToUser(toId, { type: "match", user: publicUser(req.user), matchId: payload.match.id, matchKind: payload.matchKind || matchKindFromMode(mode) });
+    }
+    const { match, ...body } = payload;
+    return res.json(body);
   }
   await db.prepare(`DELETE FROM passes WHERE from_id=? AND to_id=?`).run(req.user.id, toId);
   if (!isPlus(req.user)) await bumpLike(req.user.id);
-  const match = await maybeMatch(req.user.id, toId, matchKindFromMode(mode));
-  if (match) broadcastToUser(toId, { type: "match", user: publicUser(req.user), matchId: match.id, matchKind: match.match_kind || matchKindFromMode(mode) });
+  const payload = await likeResultPayload(req.user, toId, mode, false);
+  if (payload.match) broadcastToUser(toId, { type: "match", user: publicUser(req.user), matchId: payload.match.id, matchKind: payload.matchKind || matchKindFromMode(mode) });
   else broadcastToUser(toId, { type: "like", from: publicUser(req.user), targetType, targetId, comment });
   engagement.scheduleRefresh();
-  res.json({
-    ok: true,
-    matched: Boolean(match),
-    matchId: match ? match.id : null,
-    matchKind: match ? (match.match_kind || "") : "",
-    likesLeft: isPlus(req.user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(req.user.id)),
-  });
+  const { match, ...body } = payload;
+  res.json(body);
 });
 
 app.post("/api/pass", auth, async (req, res) => {
@@ -1513,11 +1569,12 @@ app.get("/api/events", auth, async (req, res) => {
   const events = [];
   // One query for everyone going to anything (was 2 queries per event: slow on Neon with 100+ shows).
   const goingRows = await loadGoingRows(db);
+  const liked = await likedIdSet(req.user.id);
   for (const e of raw) {
     if (String(e.status || "active") === "removed") continue;
     if (e.is_example) continue;
     if (!includePast && !eventIsListed(e, now)) continue;
-    const going = shapeGoers(goingRows, e, req.user, blocked, publicUser);
+    const going = shapeGoers(goingRows, e, req.user, blocked, publicUser, liked);
     const open = going.filter((u) => u.openToMeet);
     const mine = going.find((u) => Number(u.id) === Number(req.user.id));
     const scoreById = new Map(goingRows.map((u) => [Number(u.id), Number(u.engagement_score) || 0]));
@@ -1566,7 +1623,8 @@ app.get("/api/events/:id", auth, async (req, res) => {
   }
   const blocked = await blockedSet(req.user.id);
   const goingRows = await loadGoingRows(db);
-  const going = shapeGoers(goingRows, ev, req.user, blocked, publicUser);
+  const liked = await likedIdSet(req.user.id);
+  const going = shapeGoers(goingRows, ev, req.user, blocked, publicUser, liked);
   const open = going.filter((u) => u.openToMeet);
   const mine = going.find((u) => Number(u.id) === Number(req.user.id));
   res.json({
@@ -1655,6 +1713,7 @@ app.get("/api/live", auth, async (req, res) => {
   const eid = eventId || (mine && mine.event_id);
   if (!eid) return res.json({ live: { on: Boolean(mine) }, nearby: [] });
   const blocked = await blockedSet(req.user.id);
+  const liked = await likedIdSet(req.user.id);
   const nearby = (await db.prepare(`
     SELECT u.*, l.meetup_spot, l.user_id AS live_uid FROM event_going g
     JOIN users u ON u.id=g.user_id
@@ -1663,7 +1722,7 @@ app.get("/api/live", auth, async (req, res) => {
   `).all(eid, req.user.id))
     .filter((u) => !blocked.has(Number(u.id)))
     .sort((a, b) => compareGoers(a, b, { vipFirst: req.user.subscription === "vip" }))
-    .map((u) => publicUser(u, { meetupSpot: u.meetup_spot || null, live: Boolean(u.live_uid) }));
+    .map((u) => publicUser(u, { meetupSpot: u.meetup_spot || null, live: Boolean(u.live_uid), likedByMe: liked.has(Number(u.id)) }));
   res.json({ live: mine ? { on: true, eventId: mine.event_id, meetupSpot: mine.meetup_spot } : { on: false }, nearby });
 });
 

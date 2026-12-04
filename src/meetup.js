@@ -45,14 +45,16 @@ async function loadGoingRows(db) {
   `).all();
 }
 
-function shapeGoers(rows, ev, viewer, blocked, publicUser) {
+function shapeGoers(rows, ev, viewer, blocked, publicUser, liked) {
   const mine = Number(viewer && viewer.id);
+  const likedSet = liked || new Set();
   return rows
     .filter((u) => goingMatchesEvent(u, ev))
     .filter((u) => Number(u.id) === mine || (isAdult(u) && !blocked.has(Number(u.id))))
     .map((u) => publicUser(u, {
       openToMeet: truthy(u.open_to_meet),
       meetNote: truthy(u.open_to_meet) ? String(u.meet_note || "").slice(0, 80) : "",
+      likedByMe: Number(u.id) !== mine && likedSet.has(Number(u.id)),
     }));
 }
 

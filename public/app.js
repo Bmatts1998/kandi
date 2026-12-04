@@ -1736,6 +1736,7 @@
     view: "boot",
     me: null,
     likesLeft: DAILY,
+    likedIds: new Set(),
     tab: "home",
     feedTab: "following",
     homePosts: [],
@@ -1954,10 +1955,41 @@
         <button type="button" class="toggle${e.imOpenToMeet ? " on" : ""}" data-act="toggle-meet" data-id="${esc(e.id)}" aria-pressed="${e.imOpenToMeet ? "true" : "false"}" aria-label="Open to meet up"><i></i></button></div>
     </div>`;
   }
+  function hasLiked(id) {
+    const n = Number(id);
+    if (!n) return false;
+    if (state.likedIds && state.likedIds.has(n)) return true;
+    return false;
+  }
+  function rememberLiked(id) {
+    const n = Number(id);
+    if (!n) return;
+    if (!state.likedIds) state.likedIds = new Set();
+    state.likedIds.add(n);
+  }
+  function markLikedOnLists(id) {
+    const n = Number(id);
+    const stamp = (p) => {
+      if (p && Number(p.id) === n) p.likedByMe = true;
+    };
+    (state.nearby || []).forEach(stamp);
+    (state.events || []).forEach((e) => {
+      (e.going || []).forEach(stamp);
+      (e.openToMeet || []).forEach(stamp);
+    });
+    if (state.overlay && state.overlay.type === "event") {
+      const ev = (typeof findEvent === "function" && state.overlay.id) ? findEvent(state.overlay.id) : null;
+      if (ev) {
+        (ev.going || []).forEach(stamp);
+        (ev.openToMeet || []).forEach(stamp);
+      }
+    }
+  }
   function goerActions(p) {
     if (state.me && Number(state.me.id) === Number(p.id)) return `<span class="tiny">You</span>`;
     const matched = (state.matches || []).some((m) => m.user && Number(m.user.id) === Number(p.id));
     if (matched) return `<button type="button" class="btn sm primary" data-act="chat" data-id="${p.id}">Message</button>`;
+    if (p.likedByMe || hasLiked(p.id)) return `<span class="tiny">${discoverMode() === "friends" ? "Added" : "Liked"}</span>`;
     return `<button type="button" class="btn sm primary" data-act="want-like" data-id="${p.id}" data-type="photo" data-target="0">${esc((meetCopy().likeButtonText && meetCopy().likeButtonText(discoverMode())) || (discoverMode() === "friends" ? "Add" : "Like"))}</button>`;
   }
   function goerRow(p) {
@@ -3764,7 +3796,8 @@
     if (Number.isFinite(ageMin) && ageMin > 18) q.set("ageMin", String(ageMin));
     if (Number.isFinite(ageMax) && ageMax < 99) q.set("ageMax", String(ageMax));
     const data = await api("/api/discover?" + q.toString());
-    state.feed = data.people;
+    if (Array.isArray(data.likedIds)) state.likedIds = new Set(data.likedIds.map(Number));
+    state.feed = (data.people || []).filter((p) => !hasLiked(p.id));
     if (data.likesLeft != null) state.likesLeft = data.likesLeft;
     const ids = (state.feed || []).map((p) => p.id);
     if (ids.length) await loadCrewBadges(ids);
@@ -6869,10 +6902,16 @@
           <div class="notice warn" style="margin-top:12px">Stay safe: text a friend where you'll be, agree on a meet-up spot, and keep your phone charged.</div>
           <button type="button" class="btn ${state.safetyCheck ? "ghost" : "primary"}" style="margin-top:12px" data-act="open-safety" data-id="${esc(eid || "")}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
           <div class="label" style="margin-top:16px">Nearby at this event</div>
-          ${state.nearby.map((p) => `<button class="nearby card row" style="margin-bottom:8px" data-act="want-like" data-id="${p.id}" data-type="photo" data-target="0">
+          ${state.nearby.map((p) => {
+            const matched = (state.matches || []).some((m) => m.user && Number(m.user.id) === Number(p.id));
+            const already = p.likedByMe || hasLiked(p.id);
+            const act = matched ? "chat" : (already ? "open-profile" : "want-like");
+            const note = matched ? "Matched · message" : (already ? (discoverMode() === "friends" ? "Added" : "Liked") : (p.meetupSpot || "At this event"));
+            return `<button class="nearby card row" style="margin-bottom:8px" data-act="${act}" data-id="${p.id}" data-type="photo" data-target="0">
             ${personAvatar(p, "av sm")}
             <div class="grow"><div style="font-weight:700">${esc(p.name)}, ${p.age}</div>${genreRow(p, { compact: true, max: 2, tappable: false })}
-            <div class="tiny">${esc(p.meetupSpot || "At this event")}</div></div></button>`).join("")}
+            <div class="tiny">${esc(note)}</div></div></button>`;
+          }).join("")}
         `}</div></div>`;
     }
     if (o.type === "chat") {
@@ -8904,17 +8943,23 @@
         try {
           result = await api("/api/like", { method: "POST", body: { userId: Number(toId), type: "photo", targetId: "0", comment: "", mode: discoverMode() } });
         } catch (e) {
-          if (act === "like-back" && e && e.data && e.data.code === "mode_mismatch") {
+          if (e && e.status === 409) {
+            result = Object.assign({ ok: true, already: true, matched: false }, (e.data || {}));
+          } else if (act === "like-back" && e && e.data && e.data.code === "mode_mismatch") {
             const cur = (e.data.currentMode || discoverMode());
             const suggested = e.data.suggestedMode || (cur === "dating" ? "friends" : "dating");
             state.likeBackError = { id: Number(toId), message: e.message, suggestedMode: suggested };
             render();
             return;
+          } else {
+            throw e;
           }
-          throw e;
         }
         state.likeBackError = null;
-        state.likesLeft = result.likesLeft;
+        rememberLiked(toId);
+        markLikedOnLists(toId);
+        state.feed = (state.feed || []).filter((x) => Number(x.id) !== Number(toId));
+        if (result.likesLeft != null) state.likesLeft = result.likesLeft;
         if (act === "like-back" && state.inbound && Array.isArray(state.inbound.people)) {
           state.inbound.people = state.inbound.people.filter((x) => Number(x.id) !== Number(toId));
           if (state.inbound.count) state.inbound.count = Math.max(0, Number(state.inbound.count) - 1);
@@ -9851,7 +9896,7 @@
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
     "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel",
-    "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "want-like", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
+    "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",
     "clear-composer-media", "remove-composer-photo", "same-show", "pick-same-event", "meet-event",
