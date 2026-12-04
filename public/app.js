@@ -1871,9 +1871,22 @@
     }
     return e.date || "Date TBA";
   }
+  // Only real https links from the server's allowlisted sellers become buttons.
+  function eventTicketHref(e) {
+    return e && typeof e.ticketUrl === "string" && /^https:\/\//i.test(e.ticketUrl) ? e.ticketUrl : "";
+  }
+  function eventTicketPrice(e) {
+    const p = e && e.ticketPrice;
+    if (!p || !(Number(p.from) > 0)) return "";
+    const n = Number(p.from);
+    return "from $" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
+  }
   function eventTicketLabel(e) {
-    if (!e.ticketUrl) return "Tickets TBA";
-    return e.ticketSeller ? "Tickets via " + e.ticketSeller : "Tickets";
+    if (!eventTicketHref(e)) return "Tickets TBA";
+    const via = e.ticketKind === "resale" ? "Resale tickets via " : "Tickets via ";
+    const base = e.ticketSeller ? via + e.ticketSeller : "Tickets";
+    const price = eventTicketPrice(e);
+    return price ? base + " · " + price : base;
   }
   function eventAddressLine(e) {
     const place = e.address || "Address TBA";
@@ -1885,12 +1898,12 @@
   }
   function eventTicketLine(e) {
     const label = eventTicketLabel(e);
-    if (!e.ticketUrl) return `<span class="event-tix-line tba">${esc(label)}</span>`;
+    if (!eventTicketHref(e)) return `<span class="event-tix-line tba">${esc(label)}</span>`;
     return `<span class="event-tix-line">${esc(label)}</span>`;
   }
   function eventActions(e) {
-    const tix = e.ticketUrl
-      ? `<a class="btn sm event-tix" href="${esc(e.ticketUrl)}" target="_blank" rel="noopener noreferrer">Get tickets</a>`
+    const tix = eventTicketHref(e)
+      ? `<a class="btn sm event-tix" href="${esc(eventTicketHref(e))}" target="_blank" rel="noopener noreferrer">Get tickets</a>`
       : "";
     const ics = e.icsUrl
       ? `<a class="btn sm ghost event-cal-btn" href="${esc(e.icsUrl)}">Add to Calendar</a>`

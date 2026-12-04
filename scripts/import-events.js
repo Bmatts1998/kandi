@@ -20,6 +20,7 @@ const ROOT = path.join(__dirname, "..");
 const { eventKey } = require("../src/event-key");
 const { lineupFromSource, syncImportedSets, parseSetDateTime } = require("../src/sets");
 const lineupLib = require("../src/lineup");
+const ticketLinks = require("../src/ticket-links");
 const JSON_PATH = path.join(ROOT, "data", "slc-events-2026.json");
 const USER_AGENT = "KandiEventBot/1.0 (+https://github.com/Bmatts1998/kandi)";
 const FETCH_TIMEOUT_MS = 20000;
@@ -851,6 +852,19 @@ function loadCurated() {
   }
 }
 
+// Every Tickets link must be a legit seller. Look at all links known for the show (its own
+// ticket link, its source page, and the ones from every other source it was merged with), keep
+// only allowlisted https event pages, and take the best one: official primary seller at face
+// value first, resale only if nothing else exists. Anything else (Instagram posts, link-in-bio
+// pages, unknown shops, search pages) is dropped so the app shows "Tickets TBA" instead.
+function applyLegitTicketLink(ev) {
+  const candidates = [ev.ticketUrl].concat(ev.ticketCandidates || [], [ev.sourceUrl]);
+  const best = ticketLinks.chooseTicketLink(candidates);
+  ev.ticketUrl = best ? best.url : "";
+  ev.ticketSeller = best ? best.seller : "";
+  delete ev.ticketCandidates;
+}
+
 function mergeEvents(groups) {
   const byKey = new Map();
   for (const { source, events } of groups) {
@@ -880,6 +894,10 @@ function mergeEvents(groups) {
       const prefer = ev.source === "electronicslc" || ev.source === "complex-aeg" || ev.source === "deltacenter" ? ev : prev;
       const other = prefer === ev ? prev : ev;
       const merged = { ...other, ...prefer };
+      merged.ticketCandidates = Array.from(new Set([].concat(
+        prefer.ticketCandidates || [prefer.ticketUrl, prefer.sourceUrl],
+        other.ticketCandidates || [other.ticketUrl, other.sourceUrl]
+      ).filter(Boolean)));
       if (!prefer.ticketUrl && other.ticketUrl) merged.ticketUrl = other.ticketUrl;
       if (!prefer.ticketSeller && other.ticketSeller) merged.ticketSeller = other.ticketSeller;
       if (!prefer.address && other.address) merged.address = other.address;
@@ -921,7 +939,7 @@ function mergeEvents(groups) {
     ev.color = style.color;
     ev.timeTba = !!(ev.timeTba || ev.dateOnly);
     ev.address = ev.address || addressFromVenue(ev.venue, "");
-    ev.ticketSeller = ev.ticketSeller || ticketSellerFromUrl(ev.ticketUrl);
+    applyLegitTicketLink(ev);
     ev.dateLabel = formatDateLabel(ev.startsAt, ev.timeTba);
     delete ev.dateOnly;
   }

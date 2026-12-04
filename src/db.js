@@ -830,6 +830,7 @@ async function migrate(db) {
     ["time_tba", "INTEGER DEFAULT 0"],
     ["ends_at", "TEXT DEFAULT ''"],
     ["event_key", "TEXT DEFAULT ''"],
+    ["ticket_info", "TEXT DEFAULT ''"],
   ];
   if (db.driver === "postgres") {
     await db.exec("ALTER TABLE users ALTER COLUMN age DROP NOT NULL");

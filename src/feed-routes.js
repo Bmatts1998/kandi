@@ -97,7 +97,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
 
   async function formatPost(row, meId, likedSet) {
     const ev = row.event_id
-      ? await db().prepare(`SELECT id, name, emoji, city, venue, date_label, ticket_url, ticket_seller, address, time_tba, starts_at FROM events WHERE id=?`).get(row.event_id)
+      ? await db().prepare(`SELECT id, name, emoji, city, venue, date_label, ticket_url, ticket_seller, ticket_info, address, time_tba, starts_at FROM events WHERE id=?`).get(row.event_id)
       : null;
     const liked = likedSet
       ? likedSet.has(Number(row.id))
@@ -124,8 +124,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
         city: ev.city,
         venue: ev.venue,
         date: ev.date_label,
-        ticketUrl: ev.ticket_url || "",
-        ticketSeller: ev.ticket_seller || "",
+        ...require("./ticket-links").publicTicket(ev),
         address: ev.address || "",
         timeTba: Boolean(Number(ev.time_tba)),
         startsAt: ev.starts_at || "",

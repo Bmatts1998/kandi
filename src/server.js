@@ -46,6 +46,8 @@ const billing = require("./stripe-billing");
 const nativeClient = require("./native-client");
 const { isNativeIosClient, hidePurchasesClient, purchaseBlockedMessage } = nativeClient;
 const policyPages = require("./policy-pages");
+const ticketLinks = require("./ticket-links");
+const ticketRefresh = require("./ticket-refresh");
 const founding = require("./founding");
 const iap = require("./iap");
 const mailer = require("./email");
@@ -1482,8 +1484,7 @@ function publicEventFields(e) {
     emoji: e.emoji,
     color: e.color,
     category: e.category || "concert",
-    ticketUrl: e.ticket_url || "",
-    ticketSeller: e.ticket_seller || "",
+    ...ticketLinks.publicTicket(e),
     sourceUrl: e.source_url || "",
     imageUrl: e.image_url || "",
     startsAt: e.starts_at || "",
@@ -2439,6 +2440,7 @@ async function boot() {
   } catch (err) {
     console.error("Founding backfill failed:", err && err.message);
   }
+  try { ticketRefresh.start({ getDb: () => db }); } catch (err) { console.error("ticket refresh failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);
