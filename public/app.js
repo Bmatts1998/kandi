@@ -1991,6 +1991,7 @@
     discover: '<path d="M12 3c.6 3.9 2.1 5.4 6 6-3.9.6-5.4 2.1-6 6-.6-3.9-2.1-5.4-6-6 3.9-.6 5.4-2.1 6-6Z"/><path d="M18.5 15.5c.3 1.6.9 2.2 2.5 2.5-1.6.3-2.2.9-2.5 2.5-.3-1.6-.9-2.2-2.5-2.5 1.6-.3 2.2-.9 2.5-2.5Z"/>',
     heart: '<path d="M12 20.5s-7.5-4.4-9.2-9.3C1.7 7.9 3.9 4.5 7.4 4.5c2 0 3.5 1.1 4.6 2.7 1.1-1.6 2.6-2.7 4.6-2.7 3.5 0 5.7 3.4 4.6 6.7-1.7 4.9-9.2 9.3-9.2 9.3Z"/>',
     events: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    map: '<path d="M9 4.5 3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8 9 4.5z"/><path d="M9 4.5v12.7M15 6.8v12.7"/>',
     chat: '<path d="M20.5 11.6a8.4 8.4 0 0 1-12.3 7.5L3.5 20.5l1.4-4.4A8.4 8.4 0 1 1 20.5 11.6Z"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 20.5c1.2-3.8 4.3-5.5 8-5.5s6.8 1.7 8 5.5"/>',
     bell: '<path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2H4.5l1.5-2Z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
@@ -2241,6 +2242,7 @@
       else if ((d.type === "message" || d.type === "match") && d.userId) { await loadMatches(); await handle("chat", fake(d.userId)); }
       else if (d.type === "like") await handle("tab", fake("likes"));
       else if (d.type === "lineup" && d.eventId) await handle("event", fake(d.eventId));
+      else if (d.type === "show-crew" && d.eventId && SC) await SC.handle("screw-open", fake(d.eventId));
       else if (d.type === "safety") {
         if (d.kind === "safety_due") {
           await loadSafety();
@@ -2377,6 +2379,7 @@
         }
       } else if (msg.type === "show-crew") {
         if (SC) SC.onWs(msg);
+        if (CM) CM.onWs(msg);
       } else if (msg.type === "crew-invite") {
         quiet(loadCrewInbox());
         if (msg.accepted && msg.group) toast("You're in " + msg.group.name);
@@ -4093,6 +4096,7 @@
       ["discover", kIcon("discover"), "Discover"],
       ["likes", kIcon("heart"), "Likes"],
       ["events", kIcon("events"), "Events"],
+      ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
       ["matches", kIcon("chat"), "Chats"],
       ["you", kIcon("user"), "You"],
     ];
@@ -7197,11 +7201,12 @@
       else if (state.tab === "likes") body = viewLikes();
       else if (state.tab === "events") body = viewEvents();
       else if (state.tab === "matches") body = viewMatches();
+      else if (state.tab === "map" && CM && CM.enabled()) body = CM.viewHtml();
       else body = viewYou();
       const storyOpen = Boolean(state.storyViewer);
       html = `<div class="screen has-tabs${storyOpen ? " story-open" : ""}"></div>`;
       // Parse each part on its own so stray or nested tags in one screen stay contained inside .screen.
-      appParts = [body, safetyDock(), tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : ""];
+      appParts = [body, safetyDock(), SC && SC.pillHtml ? SC.pillHtml() : "", tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : ""];
     }
     // Keep scroll position and the focused field across re-renders (likes, follows, typing feedback).
     const v = state.storyViewer;
@@ -7245,9 +7250,11 @@
     bindVoiceControls();
     scheduleMarkRead();
     if (SC) { try { SC.afterRender(); } catch (_) {} }
+    if (CM) { try { CM.afterRender(); } catch (_) {} }
     document.body.classList.toggle("chat-open", !!(state.view === "app" && state.overlay && state.overlay.type === "chat"));
     document.body.classList.toggle("sheet-open", !!document.querySelector(".sheet-bg"));
     document.body.classList.toggle("safety-dock-on", !!(state.view === "app" && state.safetyCheck && document.querySelector(".safety-dock")));
+    document.body.classList.toggle("sc-pill-on", !!(state.view === "app" && document.querySelector(".sc-pill")));
     document.body.classList.toggle("photo-viewer-open", !!state.photoViewer);
     bindPhotoViewer();
   }
@@ -7256,6 +7263,9 @@
   // Find My Crew (public/show-crew.js). Optional: the app works without it.
   const SC = window.KandiShowCrew || null;
   if (SC) SC.init({ state, api, render: () => render(), toast, esc, personAvatar });
+  // Find My Crew map tab (public/crew-map.js). Only shown when the server reports v2.
+  const CM = window.KandiCrewMap || null;
+  if (CM) CM.init({ state, api, render: () => render(), esc, personAvatar, header: (t, r) => header(t, r) });
 
   async function handle(act, el, extra) {
     const id = el && el.getAttribute("data-id");
@@ -8362,6 +8372,7 @@
         if (id === "likes") await loadInbound();
         if (id === "matches") await loadMatches();
         if (id === "events") await loadEvents();
+        if (id === "map" && CM) await CM.open();
         if (id === "you" && state.me) {
           try { applyMe(await api("/api/me")); } catch (_) {}
           try { await loadEvents(); } catch (_) {}
@@ -9737,7 +9748,7 @@
     const t = e.target;
     if (t.closest && t.closest("input[type=file], .file-sr, label[for^='kandi-file-']")) return;
     // Tapping the dimmed backdrop of a bottom sheet closes it; taps inside the sheet never do.
-    if (t.classList && t.classList.contains("sheet-bg")) { e.preventDefault(); state.err = ""; handle(t.classList.contains("show-pick-bg") ? "show-pick-cancel" : "close", t); return; }
+    if (t.classList && t.classList.contains("sheet-bg")) { e.preventDefault(); state.err = ""; handle(t.classList.contains("show-pick-bg") ? "show-pick-cancel" : (t.classList.contains("sc-sheet-bg") ? "screw-sheet-close" : "close"), t); return; }
     let actEl = t.closest("[data-act]");
     if (!actEl || !root.contains(actEl)) return;
     // Genre chips inside a tappable row should win (open that genre), not the parent row.

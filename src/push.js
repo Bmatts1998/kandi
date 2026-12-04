@@ -140,6 +140,19 @@ function describeEvent(payload, opts) {
     if (kind === "safety_ended" && payload.reason === "home") return { kind: "safety", title, body: who + " made it home.", actorId, collapse, data };
     return null;
   }
+  if (type === "show-crew" && payload.kind === "lost" && payload.push && payload.from) {
+    // Find My Crew "I'm lost" (FIND_MY_CREW_V2). Never includes the note or GPS.
+    const who = firstName(payload.from.name) || "Someone in your crew";
+    const show = String(payload.eventName || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    return {
+      kind: "crew",
+      title: "Find My Crew",
+      body: who + " is lost" + (show ? " at " + show : "") + ". Open Raveheart to help.",
+      actorId: Number(payload.from.id),
+      collapse: "crew-lost-" + String(payload.eventId || "") + "-" + String(payload.from.id),
+      data: { type: "show-crew", eventId: String(payload.eventId || "") },
+    };
+  }
   if (type === "like" && payload.from) {
     const who = firstName(payload.from.name);
     return {
