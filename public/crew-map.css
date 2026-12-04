@@ -96,3 +96,13 @@ body.sc-pill-on .cm-host .maplibregl-ctrl-bottom-left { bottom: 66px; }
 .vz-z.here rect { stroke: #ffb27a; stroke-width: 2px; }
 .vz-z.here text { fill: #fff; }
 .vz-foot a { color: inherit; }
+/* Tap a zone on the drawn map to set your spot (the "who can see it" step is the shared Find My Crew sheet). */
+.vz-z { cursor: pointer; -webkit-tap-highlight-color: rgba(255,92,0,.25); outline: none; }
+.vz-z rect { pointer-events: all; }
+.vz-z:focus-visible rect, .vz-z:active rect { stroke: #ffb27a; stroke-width: 2.5px; }
+.vz-z.saving rect { opacity: .6; }
+.vz-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.vz-status .grow { flex: 1 1 160px; min-width: 0; }
+.vz-chip.stop { background: #fff; color: #000; border-color: #fff; }
+/* The inside-the-venue panel has its own "you're at" bar, so the floating spot pill steps aside there. */
+body:has(.cm-vz) .sc-pill { display: none; }

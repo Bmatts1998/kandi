@@ -79,8 +79,16 @@
 //   the crew window. Only its SHA-256 hash is stored.
 // I'm lost also sends a push (APNs/FCM) to the crew, without the note or GPS.
 //
+// "Anyone at this show" (audience "show", FIND_MY_CREW_V2): the zone you tapped on the venue map
+//   ("📍 Rail") is shown by name and first name to every signed-in, adult, unblocked person who is
+//   also going to that show and has not left its crew, not just friends and matches. Zone only: no
+//   GPS, no coordinates, no username. It always has a time limit (1, 2 or 4 hours, default 2) and
+//   ends at once on Stop or Leave. Friends and matches in the crew who are allowed to see it get it
+//   like any other audience (and still get the GPS point if you also turn that on).
+//
 // HTTP (v2):
 //   POST /api/show-crew/:eventId/share   { audience, picked[], minutes|null, precision, background }
+//   POST /api/show-crew/:eventId/spot    { note: "📍 Rail"|"" , audience?, picked[]?, minutes? }  set or clear my spot (no GPS)
 //   POST /api/show-crew/stop-all                                   stop every share I have, wipe GPS
 
 const crypto = require("crypto");
@@ -100,12 +108,27 @@ const V2_FLAG = "FIND_MY_CREW_V2";
 const MIN_LOCATION_MS = 30 * 1000;
 const SAME_SPOT_M = 10;
 const SAME_SPOT_MS = 60 * 1000;
-const AUDIENCES = new Set(["all", "matches", "friends", "picked"]);
+const AUDIENCES = new Set(["all", "matches", "friends", "picked", "show"]);
+const DEFAULT_SHOW_MINUTES = 120;
+const MAX_HERE = 300;
 const PRECISIONS = new Set(["precise", "venue"]);
 const SHARE_MINUTES = new Set([60, 120, 240]);
 const MAX_PICKED = 50;
 function v2FromEnv(env) { return String((env || process.env)[V2_FLAG] || "").trim() === "1"; }
 const { venueFor, listVenues } = require("./venue-presets");
+const zonesLib = require("../public/venue-zones.js");
+
+// ---------- "where I am" spots (a zone tapped on the venue map, saved as the crew note "📍 Rail") ----------
+const isSpotNote = (n) => /^\u{1F4CD}/u.test(String(n || ""));
+function spotPlanFor(ev) {
+  const v = venueFor(ev);
+  return (v && zonesLib.get(v.id)) || zonesLib.generic();
+}
+// -> canonical note ("📍 Rail") for a zone of this show's venue map, or null.
+function canonicalSpot(ev, note) {
+  const z = zonesLib.zoneFromNote(spotPlanFor(ev), note);
+  return z ? zonesLib.noteFor(z) : null;
+}
 
 // ---------- time helpers (America/Denver) ----------
 const fmt = new Intl.DateTimeFormat("en-US", {
@@ -203,7 +226,7 @@ function precisionOf(row) { const p = row && row.precision; return PRECISIONS.ha
 async function audienceAllows(db, eventId, ownerRow, ownerId, viewerId, relation) {
   if (Number(ownerId) === Number(viewerId)) return true;
   const a = audienceOf(ownerRow);
-  if (a === "all") return true;
+  if (a === "all" || a === "show") return true; // "show": the crew sees it like "all"; the rest of the show sees the zone only
   if (a === "matches") return relation === "match" || relation === "both";
   if (a === "friends") return relation === "friend" || relation === "both";
   if (a === "picked") {
@@ -259,6 +282,8 @@ async function resolveCrew(db, viewerId, eventIdOrKey, opts) {
   const blocked = opts && opts.blockedSet ? await opts.blockedSet(me) : await defaultBlockedSet(db, me);
   const rel = await relationMap(db, me);
   base.relations = rel;
+  base.blocked = blocked;
+  base.going = going;
   const candidates = [...rel.keys()].filter((id) => going.has(id) && !blocked.has(id));
   if (!candidates.length || iLeft) return base;
   const leftRows = await db.prepare(`SELECT user_id FROM crew_show_status WHERE event_id=? AND left_at IS NOT NULL`).all(ev.id);
@@ -295,6 +320,14 @@ function shareEnded(row, now) {
   if (!row || !row.share_until) return false;
   const t = parseTime(row.share_until);
   return Number.isFinite(t) && t <= now;
+}
+
+// A spot ("📍 Rail") follows the same time limit as the rest of the share. Past it, nobody sees it.
+function spotExpired(row, now) { return Boolean(row && isSpotNote(row.note) && shareEnded(row, now)); }
+// Spots obey the owner's audience (a "picked" spot is for the picked people only); other notes go to the whole crew.
+function spotVisible(row, allowed, now) {
+  if (!isSpotNote(row.note)) return true;
+  return allowed !== false && !spotExpired(row, now);
 }
 
 function shapeLocation(row, now) {
@@ -339,8 +372,8 @@ async function getCrewSnapshot(db, viewerId, eventIdOrKey, opts) {
   out.me = {
     id: Number(viewerId),
     left: Boolean(r.iLeft),
-    note: myRow && !myRow.left_at ? String(myRow.note || "") : "",
-    noteAt: myRow ? myRow.note_at || null : null,
+    note: myRow && !myRow.left_at && !spotExpired(myRow, now) ? String(myRow.note || "") : "",
+    noteAt: myRow && !spotExpired(myRow, now) ? myRow.note_at || null : null,
     sharing: Boolean(myRow && Number(myRow.sharing)),
     location: r.status === "active" ? shapeLocation(myRow, now) : null,
   };
@@ -359,8 +392,8 @@ async function getCrewSnapshot(db, viewerId, eventIdOrKey, opts) {
   }
   out.members = memberRows.map(({ u, s }) => ({
     user: miniUser(u, publicUser),
-    note: s ? String(s.note || "") : "",
-    noteAt: s ? s.note_at || null : null,
+    note: s && spotVisible(s, seesOwner.get(Number(u.id)), now) ? String(s.note || "") : "",
+    noteAt: s && spotVisible(s, seesOwner.get(Number(u.id)), now) ? s.note_at || null : null,
     location: r.status === "active" && seesOwner.get(Number(u.id)) ? shapeLocation(s, now) : null,
     lastSeenAt: s ? s.updated_at || null : null,
     relation: rels.get(Number(u.id)) || "",
@@ -409,7 +442,31 @@ async function getCrewSnapshot(db, viewerId, eventIdOrKey, opts) {
     mine: Number(p.user_id) === Number(viewerId),
     by: miniUser(users.get(Number(p.user_id)), publicUser),
   }));
+  if (opts && opts.v2) out.here = await publicSpots(db, r, meRow, now, publicUser);
   return out;
+}
+
+// "Anyone at this show": people going to this show (not in my crew) who chose to show their zone to everyone
+// going. Zone name and first name only. Checked live: going, 18+, not left, not blocked either way (or banned),
+// not past their time limit, and only a zone that exists on this show's venue map.
+async function publicSpots(db, r, meRow, now, publicUser) {
+  if (!meRow || !isAdult(meRow) || isAgeBlocked(meRow)) return [];
+  let rows = [];
+  try { rows = await db.prepare(`SELECT * FROM crew_show_status WHERE event_id=? AND audience='show' AND left_at IS NULL`).all(r.ev.id); } catch (_) { return []; }
+  const me = Number(meRow.id), inCrew = new Set(r.memberIds), out = [];
+  for (const s of rows) {
+    const id = Number(s.user_id);
+    if (id === me || inCrew.has(id) || !r.going.has(id) || (r.blocked && r.blocked.has(id))) continue;
+    if (shareEnded(s, now) || !isSpotNote(s.note)) continue;
+    const note = canonicalSpot(r.ev, s.note);
+    if (!note) continue;
+    const u = await db.prepare(`SELECT * FROM users WHERE id=?`).get(id);
+    if (!u || !isAdult(u) || isAgeBlocked(u)) continue;
+    const p = publicUser ? publicUser(u) : {};
+    out.push({ user: { id, name: String(u.name || u.username || "Someone").trim().split(/\s+/)[0], photos: (p.photos || []).slice(0, 1).map((ph) => ({ ...ph, caption: undefined })), avatar: p.avatar }, note, noteAt: s.note_at || null, relation: "" });
+    if (out.length >= MAX_HERE) break;
+  }
+  return out.sort((a, b) => String(b.noteAt || "").localeCompare(String(a.noteAt || "")));
 }
 
 async function crewMemberIds(db, userId, eventIdOrKey, opts) {
@@ -483,6 +540,12 @@ async function sweepExpired(db, now) {
   try {
     const r = await db.prepare(`DELETE FROM crew_show_audience WHERE expires_at <= ?`).run(nowIso);
     n += (r && r.changes) || 0;
+  } catch (_) { /* not migrated */ }
+  try {
+    // A spot ends with its time limit, and a public one goes back to the default audience.
+    const r = await db.prepare(`UPDATE crew_show_status SET note='', note_at=NULL WHERE share_until IS NOT NULL AND share_until <= ? AND note LIKE '\u{1F4CD}%'`).run(nowIso);
+    n += (r && r.changes) || 0;
+    await db.prepare(`UPDATE crew_show_status SET audience='all' WHERE audience='show' AND share_until IS NOT NULL AND share_until <= ?`).run(nowIso);
   } catch (_) { /* not migrated */ }
   try {
     const r = await db.prepare(`UPDATE crew_show_status SET lat=NULL, lng=NULL, accuracy=NULL, loc_at=NULL, sharing=0, share_until=NULL, bg_token_hash=NULL, background=0
@@ -627,8 +690,11 @@ async function setShareFields(db, ev, userId, f) {
 }
 
 async function clearShare(db, ev, userId) {
+  const before = await statusRow(db, ev.id, userId);
   await upsertStatus(db, ev, userId, { lat: null, lng: null, accuracy: null, loc_at: null, sharing: 0 });
-  await setShareFields(db, ev, userId, { share_until: null, background: 0, bg_token_hash: null });
+  // A spot still showing keeps its own time limit; only the GPS part stops here.
+  const keepSpot = before && before.audience === "show" && isSpotNote(before.note);
+  await setShareFields(db, ev, userId, keepSpot ? { background: 0, bg_token_hash: null } : { share_until: null, background: 0, bg_token_hash: null });
 }
 
 function installShowCrew(ctx) {
@@ -722,6 +788,8 @@ function installShowCrew(ctx) {
         item.shareUntil = snap.me.shareUntil || null;
         item.visibleTo = snap.me.visibleTo || 0;
         item.audience = snap.me.audience || "all";
+        item.spot = isSpotNote(snap.me.note) ? String(snap.me.note).replace(/^\u{1F4CD}\s*/u, "") : "";
+        item.spotUntil = item.spot ? (snap.me.shareUntil || null) : null;
       }
       crews.push(item);
     }
@@ -748,7 +816,10 @@ function installShowCrew(ctx) {
       const snap = await getCrewSnapshot(db(), req.user.id, ev, opts());
       if (snap.status !== "active") continue;
       const venue = snap.venue || null;
-      shows.push({ event: snap.event, venue, expiresAt: snap.expiresAt, sharing: Boolean(snap.me && snap.me.sharing && !snap.me.left), myNote: (snap.me && snap.me.note) || "" });
+      // Everyone with a zone I may see: my crew's spots (their audience applied) and people who chose "anyone at this show".
+      const spots = snap.members.filter((m) => m.user && isSpotNote(m.note)).map((m) => ({ user: m.user, relation: m.relation || "", note: m.note, at: m.noteAt || null }))
+        .concat((snap.here || []).map((h) => ({ user: h.user, relation: "", note: h.note, at: h.noteAt || null, everyone: true })));
+      shows.push({ event: snap.event, venue, expiresAt: snap.expiresAt, sharing: Boolean(snap.me && snap.me.sharing && !snap.me.left), myNote: (snap.me && snap.me.note) || "", myAudience: (snap.me && snap.me.audience) || "all", myUntil: (snap.me && snap.me.shareUntil) || null, spots });
       if (snap.me && snap.me.location && !snap.me.left) {
         const at = parseTime(snap.me.location.at);
         if (!me || at > parseTime(me.at)) me = { lat: snap.me.location.lat, lng: snap.me.location.lng, at: snap.me.location.at, eventId: snap.event.id };
@@ -858,6 +929,8 @@ function installShowCrew(ctx) {
       const m = Number(b.minutes);
       if (!SHARE_MINUTES.has(m)) return res.status(400).json({ error: "Pick 1, 2 or 4 hours, or until the show ends." });
       until = Math.min(now + m * 60 * 1000, win.expiresAt);
+    } else if (audience === "show") {
+      until = Math.min(now + DEFAULT_SHOW_MINUTES * 60 * 1000, win.expiresAt); // public always has a time limit
     }
     const crewIds = new Set(await crewMemberIds(db(), req.user.id, ev, { blockedSet }));
     let picked = [];
@@ -883,6 +956,63 @@ function installShowCrew(ctx) {
     await notifyLocation(req.user.id, ev, shapeLocation(row, now));
     const snap = await snapshot(req, ev);
     res.json(token ? { ...snap, bgToken: token } : snap);
+  });
+
+  // Set or clear "where I am" (a zone on the venue map). No GPS involved. With audience/minutes it also sets who
+  // sees it and for how long (the same fields the location sheet uses); without them it keeps what is already set.
+  app.post("/api/show-crew/:eventId/spot", auth, v2Only, async (req, res) => {
+    const ev = await loadActive(req, res);
+    if (!ev) return;
+    const b = req.body || {};
+    const now = Date.now();
+    const win = crewWindow(ev);
+    const row0 = await statusRow(db(), ev.id, req.user.id);
+    const wasPublic = Boolean(row0 && row0.audience === "show");
+    const crewIds = new Set(await crewMemberIds(db(), req.user.id, ev, { blockedSet }));
+    if (b.note === "" || b.note === null || b.clear) {
+      await upsertStatus(db(), ev, req.user.id, { note: "", note_at: null });
+      if (!row0 || !Number(row0.sharing)) { // back to the defaults unless the live location is still on
+        await setShareFields(db(), ev, req.user.id, { audience: "all", share_until: null });
+        await db().prepare(`DELETE FROM crew_show_audience WHERE event_id=? AND user_id=?`).run(ev.id, req.user.id);
+      } else if (wasPublic) {
+        await setShareFields(db(), ev, req.user.id, { audience: "all" }); // GPS stays, but nothing goes to the whole show
+      }
+      await notifyCrew(ctx, req.user.id, ev, { kind: "note", from: from(req.user) });
+      return res.json(await snapshot(req, ev));
+    }
+    const note = canonicalSpot(ev, b.note);
+    if (!note) return res.status(400).json({ error: "Pick your spot on the venue map.", code: "bad_spot" });
+    let audience = audienceOf(row0);
+    let until = row0 && row0.share_until && !shareEnded(row0, now) ? parseTime(row0.share_until) : null;
+    let picked = null;
+    if (b.audience !== undefined) {
+      if (!AUDIENCES.has(b.audience)) return res.status(400).json({ error: "Pick who can see your spot." });
+      audience = b.audience;
+      until = null;
+      if (b.minutes != null && b.minutes !== "") {
+        const m = Number(b.minutes);
+        if (!SHARE_MINUTES.has(m)) return res.status(400).json({ error: "Pick 1, 2 or 4 hours." });
+        until = Math.min(now + m * 60 * 1000, win.expiresAt);
+      }
+      if (audience === "picked") {
+        picked = [...new Set((Array.isArray(b.picked) ? b.picked : []).map(Number))].filter((id) => crewIds.has(id)).slice(0, MAX_PICKED);
+        if (!picked.length) return res.status(400).json({ error: "Pick at least one person, or share with all your friends and matches." });
+      }
+    }
+    if (audience === "show" && !until) until = Math.min(now + DEFAULT_SHOW_MINUTES * 60 * 1000, win.expiresAt);
+    await upsertStatus(db(), ev, req.user.id, { note, note_at: iso(now) });
+    await setShareFields(db(), ev, req.user.id, { audience, share_until: until ? iso(until) : null });
+    if (picked) {
+      await db().prepare(`DELETE FROM crew_show_audience WHERE event_id=? AND user_id=?`).run(ev.id, req.user.id);
+      for (const id of picked) await db().prepare(`INSERT INTO crew_show_audience (event_id, user_id, viewer_id, expires_at) VALUES (?,?,?,?)`).run(ev.id, req.user.id, id, iso(win.expiresAt));
+    } else if (b.audience !== undefined && audience !== "picked") {
+      await db().prepare(`DELETE FROM crew_show_audience WHERE event_id=? AND user_id=?`).run(ev.id, req.user.id);
+    }
+    // The crew refetches, so each person gets only what their audience allows. Someone newly out of my audience loses the GPS point.
+    const row = await statusRow(db(), ev.id, req.user.id);
+    if (Number(row.sharing)) await notifyLocation(req.user.id, ev, shapeLocation(row, now));
+    await notifyCrew(ctx, req.user.id, ev, { kind: "note", from: from(req.user) });
+    res.json(await snapshot(req, ev));
   });
 
   app.post("/api/show-crew/stop-all", auth, v2Only, async (req, res) => {

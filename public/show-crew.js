@@ -149,12 +149,15 @@
   function saveToken(id, t) { try { t ? sessionStorage.setItem(tokenKey(id), t) : sessionStorage.removeItem(tokenKey(id)); } catch (_) {} }
   function loadToken(id) { try { return sessionStorage.getItem(tokenKey(id)) || null; } catch (_) { return null; } }
   function explained() { try { return localStorage.getItem(EXPLAINED_KEY) === "1"; } catch (_) { return false; } }
-  const AUD_LABEL = { all: "Friends & matches", matches: "Matches only", friends: "Friends only", picked: "People you picked" };
+  const AUD_LABEL = { all: "Friends & matches", matches: "Matches only", friends: "Friends only", picked: "People you picked", show: "Anyone at this show" };
   function audienceLine(me) {
     const a = (me && me.audience) || "all";
     const n = (me && me.visibleTo) || 0;
+    if (a === "show") return AUD_LABEL.show;
     return (a === "picked" ? n + (n === 1 ? " person you picked" : " people you picked") : AUD_LABEL[a] || AUD_LABEL.all) + (a === "picked" ? "" : " · " + n + " here");
   }
+  const spotNote = (n) => /^\u{1F4CD}/u.test(String(n || ""));
+  const spotName = (n) => String(n || "").replace(/^\u{1F4CD}\s*/u, "").trim();
   function relChip(rel) {
     if (rel === "both") return `<span class="sc-rel">Match · Friend</span>`;
     if (rel === "match") return `<span class="sc-rel">Match</span>`;
@@ -313,19 +316,22 @@
       stage: explained() ? "setup" : "explain",
       audience: me.audience || "all",
       picked: (me.picked || []).slice(),
-      minutes: null,
+      minutes: me.audience === "show" ? 120 : null,
       precision: me.precision || "venue",
       background: Boolean(me.background),
+      d,
     };
     ctx.render();
   }
 
-  function sheetHtml(d) {
+  function sheetHtml(d0) {
     const sh = S().crewSheet;
+    const d = sh && sh.mode === "spot" ? sh.d : d0;
     if (!sh || !d || String(sh.eventId) !== String(d.event && d.event.id)) return "";
     const ev = d.event || {};
+    const isSpot = sh.mode === "spot";
     const wrap = (inner, label) => `<div class="sheet-bg sc-sheet-bg" data-act="screw-sheet-close"><div class="sheet sc-sheet" data-stop="1" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="grab"></div>${inner}</div></div>`;
-    if (sh.stage === "explain") {
+    if (sh.stage === "explain" && !isSpot) {
       return wrap(`<div class="sc-kicker">Find My Crew</div>
         <h2 class="sc-sheet-title">Share your spot at ${esc(ev.name || "this show")}?</h2>
         <ul class="sc-explain">
@@ -344,9 +350,38 @@
       ? `<div class="sc-picklist">${people.length ? people.map((m) => {
           const on = sh.picked.includes(Number(m.user.id));
           return `<button type="button" class="sc-pick${on ? " on" : ""}" data-act="screw-pick" data-id="${esc(m.user.id)}" aria-pressed="${on}">${avatar(m.user, "av sm")}<span class="grow"><span class="sc-name">${esc(m.user.name)}</span> ${relChip(m.relation)}</span><span class="sc-check" aria-hidden="true">${on ? "✓" : ""}</span></button>`;
-        }).join("") : `<p class="tiny">None of your friends or matches are in this crew yet.</p>`}</div>`
+        }).join("") : `<p class="tiny">None of your friends or matches are in this crew yet.</p>`}</div>
+        <button type="button" class="btn sm ghost sc-invite-more" data-act="screw-invite">Invite friends to add them</button>`
       : "";
     const counts = { all: people.length, matches: people.filter((m) => m.relation === "match" || m.relation === "both").length, friends: people.filter((m) => m.relation === "friend" || m.relation === "both").length };
+    if (isSpot) {
+      const showOpt = sh.audience === "show";
+      const note = showOpt
+        ? `<div class="sc-card sc-public" role="note"><strong>Everyone going to this show</strong> can see your first name and that you're at <strong>${esc(sh.label)}</strong>. Never your exact location. It turns off by itself when the timer ends, and you can stop it with one tap.${d.me && d.me.sharing ? " Your live location stays with your friends and matches." : ""}</div>`
+        : `<div class="tiny sc-spot-note">${sh.audience === "picked" ? "Only the people you pick." : sh.audience === "matches" ? "Only your matches going to this show." : sh.audience === "friends" ? "Only your friends going to this show." : "Your friends and matches going to this show."} Nobody else sees it.${d.me && d.me.sharing ? " This also sets who sees your live location." : ""}</div>`;
+      return wrap(`<div class="sc-kicker">Find My Crew</div>
+        <h2 class="sc-sheet-title">Who can see where you are?</h2>
+        <div class="sc-spot-at"><span aria-hidden="true">📍</span><div><strong>${esc(sh.label)}</strong><div class="tiny">${esc(ev.name || "this show")}</div></div></div>
+        <div class="chips sc-wrap-chips">
+          ${opt("screw-aud", "show", sh.audience, "Anyone at this show")}
+          ${opt("screw-aud", "all", sh.audience, "Friends & matches (" + counts.all + ")")}
+          ${opt("screw-aud", "matches", sh.audience, "Matches (" + counts.matches + ")")}
+          ${opt("screw-aud", "friends", sh.audience, "Friends (" + counts.friends + ")")}
+          ${opt("screw-aud", "picked", sh.audience, "Only people I pick")}
+        </div>
+        ${note}
+        ${pickList}
+        <div class="label sc-sheet-label">For how long</div>
+        <div class="chips sc-wrap-chips">
+          ${showOpt ? "" : opt("screw-dur", "", sh.minutes == null ? "" : sh.minutes, "Until the show ends")}
+          ${opt("screw-dur", 60, sh.minutes, "1 hour")}
+          ${opt("screw-dur", 120, sh.minutes, "2 hours")}
+          ${opt("screw-dur", 240, sh.minutes, "4 hours")}
+        </div>
+        <div class="tiny">Ends by ${esc(endsLabel(d.expiresAt))} no matter what.</div>
+        <button type="button" class="btn primary sc-wide" data-act="screw-spot-go" data-id="${esc(ev.id)}"${sh.audience === "picked" && !sh.picked.length ? " disabled" : ""}>Share my spot</button>
+        <button type="button" class="btn ghost sc-wide" data-act="screw-sheet-close">Cancel</button>`, "Who can see where you are");
+    }
     const canBg = Boolean(bgPlugin());
     const bgRow = canBg
       ? `<div class="sc-card row sc-share"><div class="grow"><div class="sc-name">Keep sharing when Raveheart is closed</div><div class="tiny">Uses more battery. Your phone will ask to allow location Always. Still stops at your time limit.</div></div>
@@ -356,11 +391,13 @@
     return wrap(`<div class="sc-kicker">Find My Crew</div>
       <h2 class="sc-sheet-title">Who can see your spot?</h2>
       <div class="chips sc-wrap-chips">
+        ${sh.audience === "show" ? opt("screw-aud", "show", sh.audience, "Anyone at this show") : ""}
         ${opt("screw-aud", "all", sh.audience, "Friends & matches (" + counts.all + ")")}
         ${opt("screw-aud", "matches", sh.audience, "Matches (" + counts.matches + ")")}
         ${opt("screw-aud", "friends", sh.audience, "Friends (" + counts.friends + ")")}
         ${opt("screw-aud", "picked", sh.audience, "Pick people")}
       </div>
+      ${sh.audience === "show" ? `<div class="tiny sc-spot-note">Everyone at the show sees only your zone. Your friends and matches also get your location.</div>` : ""}
       ${pickList}
       <div class="label sc-sheet-label">For how long</div>
       <div class="chips sc-wrap-chips">
@@ -444,17 +481,42 @@
     </div>`;
   }
 
+  const PROMPT_KEY = "kandiSpotPromptHide";
+  function promptHidden(c) {
+    try { return Boolean(JSON.parse(localStorage.getItem(PROMPT_KEY) || "{}")[c.event.id + "|" + c.expiresAt]); } catch (_) { return false; }
+  }
+  const spotLive = (c) => c.spot && (!c.spotUntil || Date.parse(c.spotUntil) > Date.now());
+  const SPOT_WHO = { show: "Anyone at this show", all: "Friends & matches", matches: "Matches", friends: "Friends", picked: "People you picked" };
   function pillHtml() {
     if (!S().showCrewV2) return "";
     const o = S().overlay;
     if (o && o.type === "showCrew") return "";
-    const c = (S().showCrewToday || []).find((x) => x.sharing && !x.left && wantsShare(x.event.id));
-    if (!c) return "";
-    const who = c.visibleTo ? "Visible to " + c.visibleTo : "Nobody from your crew here yet";
-    return `<div class="sc-pill" role="status" aria-live="polite">
-      <button type="button" class="sc-pill-main" data-act="screw-open" data-id="${esc(c.event.id)}"><span class="sc-pill-dot" aria-hidden="true"></span>
-        <span class="grow"><span class="sc-pill-t">Sharing location</span><span class="tiny">Until ${esc(timeLabel(c.shareUntil || c.expiresAt))} · ${esc(who)} · ${esc(c.event.name)}</span></span></button>
-      <button type="button" class="btn sm sc-stop" data-act="screw-stop" data-id="${esc(c.event.id)}">Stop</button></div>`;
+    const sheet = S().crewSheet && S().crewSheet.mode === "spot" ? sheetHtml(null) : "";
+    const today = (S().showCrewToday || []).filter((x) => !x.left);
+    const gps = today.find((x) => x.sharing && wantsShare(x.event.id));
+    const spot = today.find((x) => spotLive(x));
+    if (gps) {
+      const who = gps.visibleTo ? "Visible to " + gps.visibleTo : "Nobody from your crew here yet";
+      const here = spotLive(gps) ? " · 📍 " + gps.spot : "";
+      return sheet + `<div class="sc-pill" role="status" aria-live="polite">
+        <button type="button" class="sc-pill-main" data-act="screw-open" data-id="${esc(gps.event.id)}"><span class="sc-pill-dot" aria-hidden="true"></span>
+          <span class="grow"><span class="sc-pill-t">Sharing location${esc(here)}</span><span class="tiny">Until ${esc(timeLabel(gps.shareUntil || gps.expiresAt))} · ${esc(who)} · ${esc(gps.event.name)}</span></span></button>
+        <button type="button" class="btn sm sc-stop" data-act="screw-stop" data-id="${esc(gps.event.id)}">Stop</button></div>`;
+    }
+    if (spot) {
+      return sheet + `<div class="sc-pill sc-pill-spot" role="status" aria-live="polite">
+        <button type="button" class="sc-pill-main" data-act="screw-open" data-id="${esc(spot.event.id)}"><span class="sc-pill-dot" aria-hidden="true"></span>
+          <span class="grow"><span class="sc-pill-t">📍 You're at ${esc(spot.spot)}</span><span class="tiny">${esc(SPOT_WHO[spot.audience] || SPOT_WHO.all)}${spot.spotUntil ? " · until " + esc(timeLabel(spot.spotUntil)) : ""} · ${esc(spot.event.name)}</span></span></button>
+        <button type="button" class="btn sm sc-stop" data-act="screw-spot" data-id="${esc(spot.event.id)}" data-z="" aria-label="Stop sharing my spot">Stop</button></div>`;
+    }
+    const ask = today.find((x) => !promptHidden(x));
+    if (ask) {
+      return sheet + `<div class="sc-pill sc-pill-ask" role="status">
+        <button type="button" class="sc-pill-main" data-act="screw-open" data-id="${esc(ask.event.id)}"><span aria-hidden="true">📍</span>
+          <span class="grow"><span class="sc-pill-t">Where are you?</span><span class="tiny">Tap your spot at ${esc(ask.event.name)}</span></span></button>
+        <button type="button" class="icon-btn sc-pill-x" data-act="screw-spot-hide" data-id="${esc(ask.event.id + "|" + ask.expiresAt)}" aria-label="Hide for today">✕</button></div>`;
+    }
+    return sheet;
   }
 
   // ---------- "Where are you?": tap your spot on the venue map ----------
@@ -538,10 +600,11 @@
     }).join("");
     const chips = all.map((z) => `<button type="button" class="sp-chip${mine && mine.id === z.id ? " on" : ""}" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="${esc(z.id)}" aria-pressed="${mine && mine.id === z.id ? "true" : "false"}">${esc(z.label)}</button>`).join("");
     const status = mine
-      ? `<div class="sp-status"><span>📍 You're at <strong>${esc(mine.label)}</strong>${me.noteAt ? " · " + esc(ago(me.noteAt)) : ""}. Your crew can see it.</span><button type="button" class="btn sm ghost" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="">Clear</button></div>`
+      ? `<div class="sp-status"><span>📍 You're at <strong>${esc(mine.label)}</strong>${me.noteAt ? " · " + esc(ago(me.noteAt)) : ""}.<br><span class="tiny sp-who">${esc(spotWho(me, d))}</span></span>
+          <span class="sp-status-btns"><button type="button" class="btn sm ghost" data-act="screw-spot-who" data-id="${esc(ev.id)}" data-z="${esc(mine.id)}">Change who</button><button type="button" class="btn sm sc-stop" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="">Stop</button></span></div>`
       : me.note
         ? `<div class="sp-status"><span>Old note: “${esc(me.note)}”. Pick a spot to replace it.</span><button type="button" class="btn sm ghost" data-act="screw-spot" data-id="${esc(ev.id)}" data-z="">Clear</button></div>`
-        : `<p class="tiny" style="margin:0 0 8px">Tap your spot so your crew knows where to find you.</p>`;
+        : `<p class="tiny" style="margin:0 0 8px">Tap your spot on the map. You choose who sees it: friends and matches, people you pick, or anyone at this show.</p>`;
     const lowNote = all.some((z) => z.low) ? " Rail is approximate — we're not sure exactly where the stage barrier sits." : "";
     const foot = (sp.real
       ? `Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.`
@@ -551,6 +614,22 @@
         <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" role="group" aria-label="Venue map. Tap your spot."><path class="sp-bldg" d="${outline}"></path>${rects}</svg></div>
       <div class="sp-row">${chips}</div>
       <div class="tiny sp-foot">${foot}</div></div>`;
+  }
+
+  function spotWho(me, d) {
+    const a = (me && me.audience) || "all";
+    const until = me && me.shareUntil ? " until " + timeLabel(me.shareUntil) : "";
+    if (a === "show") return "Everyone going to this show can see this (zone only)" + until + ".";
+    if (a === "picked") { const n = (me.picked || []).length; return "Only " + n + (n === 1 ? " person you picked" : " people you picked") + until + "."; }
+    return (a === "matches" ? "Your matches here" : a === "friends" ? "Your friends here" : "Your friends and matches here") + " can see this" + until + ".";
+  }
+  // People who chose "Anyone at this show" (zone and first name only; the server checks going, 18+, blocks and time limits).
+  function hereHtml(d) {
+    const list = d.here || [];
+    if (!list.length) return "";
+    return `<div class="label" style="margin-top:18px">Also here, sharing with everyone (${list.length})</div>
+      ${list.map((h) => `<div class="sc-member">${avatar(h.user, "av sm")}<div class="grow"><div class="sc-name">${esc(h.user && h.user.name)}</div><div class="sc-note">📍 ${esc(spotName(h.note))}</div></div><span class="tiny">${esc(ago(h.noteAt))}</span></div>`).join("")}
+      <p class="tiny">They chose to show their zone to everyone going to this show. Never exact location.</p>`;
   }
 
   // ---------- views ----------
@@ -639,6 +718,7 @@
           ? `<button type="button" class="btn sc-found" data-act="screw-found" data-id="${esc(ev.id)}" data-ping="${esc(myPing.id)}">✓ I found my crew</button><p class="tiny sc-center">Your crew was pinged ${esc(ago(myPing.at))}.</p>`
           : `<button type="button" class="btn sc-lost" data-act="screw-lost" data-id="${esc(ev.id)}"${d.members.length ? "" : " disabled"}>I'm lost</button><p class="tiny sc-center">${d.members.length ? "Pings everyone in your crew with your note" + (sharing ? " and location" : "") + (isV2() ? ", with a notification" : "") + "." : "Nobody from your crew is here yet."}</p>`}
         ${isV2() ? venueMap(d) : radar(d)}
+        ${hereHtml(d)}
         <div class="label" style="margin-top:18px">Your crew here (${d.members.length})</div>
         ${d.members.length ? d.members.map((m) => memberRow(m, meLoc)).join("") : `<p class="tiny">None of your friends or matches going to this show are in the crew yet. Crews include mutual follows and matches who marked “going.”</p>`}
         <div class="row" style="margin-top:18px"><div class="label grow" style="margin:0">Meet-up pins</div></div>
@@ -720,7 +800,11 @@
       if (st.crewSheet) st.crewSheet.stage = "setup";
       ctx.render(); return true;
     }
-    if (act === "screw-aud" && st.crewSheet) { st.crewSheet.audience = el.getAttribute("data-t") || "all"; ctx.render(); return true; }
+    if (act === "screw-aud" && st.crewSheet) {
+      st.crewSheet.audience = el.getAttribute("data-t") || "all";
+      if (st.crewSheet.audience === "show" && st.crewSheet.minutes == null) st.crewSheet.minutes = 120; // public always has a timer
+      ctx.render(); return true;
+    }
     if (act === "screw-dur" && st.crewSheet) { const t = el.getAttribute("data-t"); st.crewSheet.minutes = t ? Number(t) : null; ctx.render(); return true; }
     if (act === "screw-prec" && st.crewSheet) { st.crewSheet.precision = el.getAttribute("data-t") === "venue" ? "venue" : "precise"; ctx.render(); return true; }
     if (act === "screw-bg" && st.crewSheet) { st.crewSheet.background = !st.crewSheet.background; ctx.render(); return true; }
@@ -752,6 +836,13 @@
       quietToday();
       ctx.render(); return true;
     }
+    if (act === "screw-spot-hide") {
+      let m = {};
+      try { m = JSON.parse(localStorage.getItem(PROMPT_KEY) || "{}"); } catch (_) {}
+      m[id] = 1;
+      try { localStorage.setItem(PROMPT_KEY, JSON.stringify(m)); } catch (_) {}
+      ctx.render(); return true;
+    }
     if (act === "screw-banner-hide") {
       let m = {};
       try { m = JSON.parse(localStorage.getItem("kandiCrewBannerHide") || "{}"); } catch (_) {}
@@ -765,10 +856,34 @@
       const plan = spotPlan(d).plan;
       const zid = el.getAttribute("data-z") || "";
       const z = plan ? planZones(plan).find((x) => x.id === zid) : null;
-      const note = z ? "\u{1F4CD} " + z.label : "";
-      await post(id, "/note", { note });
-      ctx.toast(z ? "Your crew can see you at " + z.label + "." : "Your spot was cleared.");
-      ctx.render(); return true;
+      if (z) await chooseSpot(id, z.label); else await clearSpot(id);
+      return true;
+    }
+    if (act === "screw-spot-who") {
+      const d = crew() && crew().data;
+      const plan = spotPlan(d).plan;
+      const z = plan ? planZones(plan).find((x) => x.id === (el.getAttribute("data-z") || "")) : null;
+      await chooseSpot(id, z ? z.label : spotName(d && d.me && d.me.note), { ask: true });
+      return true;
+    }
+    if (act === "screw-spot-go" && st.crewSheet && st.crewSheet.mode === "spot") {
+      const sh = st.crewSheet;
+      const body = { note: "\u{1F4CD} " + sh.label, audience: sh.audience, picked: sh.audience === "picked" ? sh.picked : [], minutes: sh.audience === "show" && sh.minutes == null ? 120 : sh.minutes };
+      const data = await ctx.api("/api/show-crew/" + enc(id) + "/spot", { method: "POST", body });
+      st.crewSheet = null;
+      spotSaved(id, data, "Sharing your spot with " + (sh.audience === "show" ? "everyone at this show" : audienceLine(data.me).toLowerCase().replace(/ · \d+ here$/, "")) + ".");
+      return true;
+    }
+    if (act === "screw-invite" && st.crewSheet) {
+      // Open the normal invite screen; the sheet comes back when it closes.
+      const sh = st.crewSheet;
+      st.spotPending = { sh, t: Date.now(), seen: false };
+      st.crewSheet = null;
+      const b = document.createElement("button");
+      b.setAttribute("data-act", "open-invite");
+      const root = document.getElementById("app") || document.body;
+      root.appendChild(b); b.click(); b.remove();
+      return true;
     }
     if (act === "screw-share-toggle") {
       const d = crew() && crew().data;
@@ -831,6 +946,82 @@
   }
   function quietToday() { loadToday().then(() => ctx.render()).catch(() => {}); }
 
+  // ---------- tap your spot, from any screen ----------
+  // Used by the Find My Crew screen, the Map tab's venue map, and the spot pill. A tap on a zone: if you have no spot
+  // yet (or ask to change who sees it) a short sheet asks who can see it; otherwise it just moves your pin.
+  function spotChanged(eventId) {
+    try { window.dispatchEvent(new CustomEvent("kandi-spot-changed", { detail: { eventId: String(eventId) } })); } catch (_) {}
+  }
+  function spotSaved(eventId, data, msg) {
+    const c = crew();
+    if (c && String(c.eventId) === String(eventId) && data && Array.isArray(data.members)) c.data = data;
+    if (msg) ctx.toast(msg);
+    quietToday();
+    spotChanged(eventId);
+    ctx.render();
+  }
+  function whyNot(d) {
+    if (!d || d.status === "not_found") return "We couldn't find that show.";
+    if (d.status === "not_going") return "Mark yourself going to this show to share your spot.";
+    if (d.status === "upcoming") return "Sharing your spot opens on show day.";
+    if (d.status === "ended") return "This show's crew has ended.";
+    if (d.status === "no_time") return "This show doesn't have a start time yet.";
+    if (d.me && d.me.left) return "You left this crew. Open Find My Crew and tap Rejoin to share your spot.";
+    return "";
+  }
+  async function chooseSpot(eventId, label, opts) {
+    const id = String(eventId);
+    label = String(label || "").trim();
+    if (!label) return clearSpot(id);
+    let d;
+    try { d = await ctx.api("/api/show-crew/" + enc(id)); } catch (err) { ctx.toast((err && err.message) || "Couldn't reach Find My Crew. Try again.", "err"); return false; }
+    const c = crew();
+    if (c && String(c.eventId) === id) c.data = d;
+    const why = whyNot(d);
+    if (why) { ctx.toast(why, "err"); return false; }
+    const me = d.me || {};
+    const note = "\u{1F4CD} " + label;
+    if (!d.v2) { // classic Find My Crew: a note for the whole crew, nothing to choose
+      const data = await ctx.api("/api/show-crew/" + enc(id) + "/note", { method: "POST", body: { note } });
+      spotSaved(id, data, "Your crew can see you at " + label + ".");
+      return true;
+    }
+    if (spotNote(me.note) && !(opts && opts.ask)) {
+      // Already sharing a spot: moving it is one tap and keeps who and how long.
+      const data = await ctx.api("/api/show-crew/" + enc(id) + "/spot", { method: "POST", body: { note } });
+      spotSaved(id, data, "You're at " + label + ". " + spotWho(data.me || me, data).replace(/ can see this/, " can see you"));
+      return true;
+    }
+    S().crewSheet = {
+      mode: "spot", eventId: id, stage: "setup", label, d,
+      audience: me.audience || "all",
+      picked: (me.picked || []).slice(),
+      minutes: me.audience === "show" ? 120 : null,
+    };
+    ctx.render();
+    return true;
+  }
+  async function clearSpot(eventId) {
+    const id = String(eventId);
+    const d = crew() && String(crew().eventId) === id ? crew().data : null;
+    if (!(d ? d.v2 : S().showCrewV2)) { const data = await ctx.api("/api/show-crew/" + enc(id) + "/note", { method: "POST", body: { note: "" } }); spotSaved(id, data, "Your spot was cleared."); return true; }
+    const data = await ctx.api("/api/show-crew/" + enc(id) + "/spot", { method: "POST", body: { note: "" } });
+    spotSaved(id, data, "Stopped. Nobody can see your spot now.");
+    return true;
+  }
+  // After the invite screen closes, bring the "who can see" sheet back where the person left it.
+  async function resumeSpot() {
+    const pend = S().spotPending;
+    if (!pend) return;
+    const o = S().overlay;
+    if (o && o.type === "invite") { pend.seen = true; return; }
+    if (!pend.seen && Date.now() - pend.t < 2500) return;
+    S().spotPending = null;
+    const sh = pend.sh;
+    try { sh.d = await ctx.api("/api/show-crew/" + enc(sh.eventId)); } catch (_) {}
+    if (!S().crewSheet) { S().crewSheet = sh; ctx.render(); }
+  }
+
   // ---------- realtime ----------
   function onWs(msg) {
     if (!msg || msg.type !== "show-crew") return false;
@@ -875,6 +1066,7 @@
   window.KandiShowCrew = {
     init(c) { ctx = c; },
     overlayHtml, eventEntryHtml, homeBannerHtml, handle, onWs, loadToday, notifText, notifAct, pillHtml,
-    afterRender() { if (isV2()) { stopGps(); ensureLive(); } else ensureGps(); },
+    afterRender() { resumeSpot(); if (isV2()) { stopGps(); ensureLive(); } else ensureGps(); },
+    chooseSpot, clearSpot,
   };
 })();

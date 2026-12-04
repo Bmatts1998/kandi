@@ -222,6 +222,31 @@
     return (id && Z.get(id)) || Z.generic();
   }
   function openZones(v) { m.zones = { v }; m.card = null; drawOverlay(); }
+  const SC = () => window.KandiShowCrew || null;
+  // Everyone to draw on this venue's map: people sharing a point, plus anyone whose spot I may see (a tapped zone, no GPS needed).
+  // Spots the server sends already follow each person's audience, "anyone at this show" included.
+  function hereList(v) {
+    const list = people().filter((p) => p.eventId === v.eventId);
+    const seen = new Set(list.map((p) => Number(p.user && p.user.id)));
+    const show = ((m.data && m.data.shows) || []).find((s) => s.event.id === v.eventId) || {};
+    for (const sp of show.spots || []) {
+      const uid = Number(sp.user && sp.user.id);
+      if (seen.has(uid)) { const p = list.find((x) => Number(x.user.id) === uid); if (p && !p.note) p.note = sp.note; continue; }
+      seen.add(uid);
+      list.push({ user: sp.user, relation: sp.relation || "", eventId: v.eventId, eventName: v.eventName, venueName: v.name, lat: null, lng: null, at: sp.at, fresh: true, area: true, note: sp.note, spot: true, everyone: Boolean(sp.everyone) });
+    }
+    return list;
+  }
+  function whoText(show) {
+    const a = show.myAudience || "all";
+    const until = show.myUntil ? " until " + timeText(show.myUntil) : "";
+    if (a === "show") return "Everyone going to this show can see this (zone only)" + until;
+    if (a === "picked") return "Only the people you picked can see this" + until;
+    return (a === "matches" ? "Your matches here" : a === "friends" ? "Your friends here" : "Your friends and matches here") + " can see this" + until;
+  }
+  function timeText(iso) {
+    try { return new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", hour: "numeric", minute: "2-digit" }).format(new Date(iso)) + " MT"; } catch (_) { return ""; }
+  }
   function zoneGroups(v, plan, here) {
     const Z = window.KandiVenueZones, by = new Map(), inside = [], near = [];
     for (const p of here) {
@@ -235,7 +260,7 @@
   function zonesHtml() {
     const v = m.zones.v, plan = zoneMap(v.id);
     if (!plan) return "";
-    const here = people().filter((p) => p.eventId === v.eventId);
+    const here = hereList(v);
     const g = zoneGroups(v, plan, here);
     const all = window.KandiVenueZones.all(plan);
     const outs = all.filter((z) => z.kind === "out");
@@ -265,7 +290,7 @@
       const text = vertical
         ? `<text x="${(r[0] - x0 + fs * 1.1).toFixed(2)}" y="${sy((r[1] + r[3]) / 2)}" font-size="${fs.toFixed(2)}" transform="rotate(-90 ${(r[0] - x0 + fs * 1.1).toFixed(2)} ${sy((r[1] + r[3]) / 2)})">${esc(label)}</text>`
         : `<text x="${sx((r[0] + r[2]) / 2)}" y="${(Number(sy(r[3])) + fs * 1.3).toFixed(2)}" font-size="${fs.toFixed(2)}">${esc(label)}</text>`;
-      return `<g class="vz-z vz-${esc(z.kind || "out")}${mine && mine.id === z.id ? " mine" : ""}${n ? " busy" : ""}${room && room.id === z.id ? " here" : ""}${z.low ? " low" : ""}">
+      return `<g class="vz-z vz-${esc(z.kind || "out")}${mine && mine.id === z.id ? " mine" : ""}${n ? " busy" : ""}${room && room.id === z.id ? " here" : ""}${z.low ? " low" : ""}" data-cm="vz-set" data-z="${esc(z.id)}" role="button" tabindex="0" aria-label="${esc(z.label)}${mine && mine.id === z.id ? ", your spot" : ""}">
         <rect x="${sx(r[0])}" y="${sy(r[3])}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${px(7).toFixed(2)}"${z.kind === "out" ? ` stroke-dasharray="${px(5).toFixed(2)} ${px(4).toFixed(2)}"` : ""}></rect>
         ${text}</g>`;
     }).join("");
@@ -292,17 +317,20 @@
     const chips = all.map((z) => `<button type="button" class="vz-chip${mine && mine.id === z.id ? " on" : ""}" data-cm="vz-set" data-z="${esc(z.id)}">${esc(z.label)}</button>`).join("");
     return `<div class="cm-vz" role="dialog" aria-label="Inside ${esc(v.name)}">
       <div class="vz-head"><button type="button" class="cm-chip cm-btn" data-cm="vz-close" aria-label="Back to map">‹ Map</button>
-        <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")}${room ? ` · in ${esc(room.label)}` : ""} · ${here.length} in your crew here</div></div>
+        <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")}${room ? ` · in ${esc(room.label)}` : ""} · ${here.filter((p) => !p.everyone).length} in your crew here${here.some((p) => p.everyone) ? ` · ${here.filter((p) => p.everyone).length} sharing with everyone` : ""}</div></div>
         <span class="vz-proto">${plan.generic ? "Generic layout" : "Rough zones"}</span></div>
       <div class="vz-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(54vh * ${(W / H).toFixed(3)}))">
-        <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" aria-hidden="true">
+        <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" role="group" aria-label="Venue map. Tap your spot.">
           <path class="vz-bldg" d="${outline}" stroke-dasharray="${px(6).toFixed(2)} ${px(4).toFixed(2)}"></path>${rects}
         </svg>${pins.join("")}
       </div>
       ${tray("Somewhere inside", g.inside, "sharing venue area only")}
       ${tray("Near the venue", g.near, "phone GPS, not on a zone")}
-      <div class="vz-me"><div class="tiny"><strong>Where are you?</strong> Tap a zone to tell your crew${mine ? ` · you're at ${esc(mine.label)}` : ""}</div>
-        <div class="vz-row">${chips}${mine ? `<button type="button" class="vz-chip ghost" data-cm="vz-set" data-z="">Clear</button>` : ""}</div></div>
+      <div class="vz-me">${mine
+        ? `<div class="vz-status"><div class="grow"><div>📍 You're at <strong>${esc(mine.label)}</strong></div><div class="tiny">${esc(whoText(show))}. Tap another zone to move.</div></div>
+            <button type="button" class="vz-chip" data-cm="vz-who">Change who</button><button type="button" class="vz-chip stop" data-cm="vz-stop">Stop</button></div>`
+        : `<div class="tiny"><strong>Where are you?</strong> Tap a zone on the map. Next you pick who can see it: friends and matches, people you choose, or anyone at this show.</div>`}
+        <div class="vz-row">${chips}</div></div>
       <div class="vz-foot tiny">${plan.generic
         ? "Generic layout. We don't have this venue's map yet."
         : `Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.`}${all.some((z) => z.low) ? " Rail is approximate — we're not sure exactly where the stage barrier sits." : ""}</div>
@@ -311,16 +339,22 @@
   async function setZone(zid) {
     const v = m.zones && m.zones.v, plan = v && zoneMap(v.id);
     if (!plan || m.zoneSaving) return;
-    m.zoneSaving = true;
-    const btn = m.host.querySelector(`[data-cm="vz-set"][data-z="${zid}"]`);
-    if (btn) btn.classList.add("saving");
     const z = window.KandiVenueZones.all(plan).find((x) => x.id === zid);
+    const sc = SC();
+    m.zoneSaving = true;
+    const g = m.host.querySelector(`[data-cm="vz-set"][data-z="${zid}"]`);
+    if (g) g.classList.add("saving");
     try {
-      await ctx.api("/api/show-crew/" + enc(v.eventId) + "/note", { method: "POST", body: JSON.stringify({ note: z ? window.KandiVenueZones.noteFor(z) : "" }) });
-      await load(true);
+      // The "who can see it" step lives in the Find My Crew module so every screen shares it.
+      if (z && sc && sc.chooseSpot) await sc.chooseSpot(v.eventId, z.label);
+      else if (!z && sc && sc.clearSpot) await sc.clearSpot(v.eventId);
+      else { await ctx.api("/api/show-crew/" + enc(v.eventId) + "/note", { method: "POST", body: JSON.stringify({ note: z ? window.KandiVenueZones.noteFor(z) : "" }) }); await load(true); }
     } catch (err) { m.err = err.message || "Couldn't save"; drawOverlay(); }
     m.zoneSaving = false;
+    if (g) g.classList.remove("saving");
   }
+  window.addEventListener("kandi-spot-changed", () => { if (m.data) load(true); });
+
   function openPlace(v) {
     const show = venues().find((x) => x.id === v.id);
     if (show) return openVenue(show, people().filter((p) => p.eventId === show.eventId));
@@ -339,11 +373,11 @@
       return `<div class="cm-card" role="dialog" aria-label="${esc(firstName(p.user))}">
         <button type="button" class="cm-x" data-cm="close" aria-label="Close">✕</button>
         <div class="cm-card-top">${avatar(p.user, "av md")}<div class="grow"><div class="cm-card-name">${esc(p.user.name || "")}${rel ? ` <span class="sc-rel">${esc(rel)}</span>` : ""}</div>
-          <div class="tiny">${where}${p.area ? " · venue area" : ""}</div>
-          <div class="tiny${stale(p) ? " cm-old" : ""}">Last updated ${esc(agoText(p.at))}${p.note ? " · “" + esc(p.note) + "”" : ""}</div></div></div>
+          <div class="tiny">${where}${p.spot ? "" : p.area ? " · venue area" : ""}</div>
+          <div class="tiny${stale(p) ? " cm-old" : ""}">${p.spot ? (p.everyone ? "Shared with everyone at this show" : "Shared their spot") + " · " : ""}Last updated ${esc(agoText(p.at))}${p.note ? " · “" + esc(p.note) + "”" : ""}</div></div></div>
         <div class="cm-actions">
           <button type="button" class="btn sm primary" data-act="screw-open" data-id="${esc(p.eventId)}">Open crew</button>
-          <a class="btn sm ghost" href="${esc(mapsHref(p.lat, p.lng, p.venueName || firstName(p.user)))}" target="_blank" rel="noopener">Directions</a>
+          ${p.lat != null ? `<a class="btn sm ghost" href="${esc(mapsHref(p.lat, p.lng, p.venueName || firstName(p.user)))}" target="_blank" rel="noopener">Directions</a>` : ""}
           <button type="button" class="btn sm ghost" data-act="open-profile" data-id="${esc(p.user.id)}">Profile</button>
         </div></div>`;
     }
@@ -385,8 +419,14 @@
     else if (k === "pick" && m.card && m.card.here) openCard(m.card.here[Number(t.getAttribute("data-i"))]);
     else if (k === "zones" && m.card && m.card.v) openZones(m.card.v);
     else if (k === "vz-close") { m.zones = null; m.card = null; drawOverlay(); }
-    else if (k === "vz-pick" && m.zones) { const p = people().filter((x) => x.eventId === m.zones.v.eventId)[Number(t.getAttribute("data-i"))]; if (p) openCard(p); }
+    else if (k === "vz-pick" && m.zones) { const p = hereList(m.zones.v)[Number(t.getAttribute("data-i"))]; if (p) openCard(p); }
     else if (k === "vz-set") setZone(t.getAttribute("data-z"));
+    else if (k === "vz-stop" && m.zones && SC()) SC().clearSpot(m.zones.v.eventId).catch((err) => { m.err = err.message || "Couldn't stop"; drawOverlay(); });
+    else if (k === "vz-who" && m.zones && SC()) {
+      const plan = zoneMap(m.zones.v.id), show = ((m.data && m.data.shows) || []).find((s) => s.event.id === m.zones.v.eventId) || {};
+      const z = plan && window.KandiVenueZones.zoneFromNote(plan, show.myNote);
+      if (z) SC().chooseSpot(m.zones.v.eventId, z.label, { ask: true });
+    }
   }
 
   // ---------- mount ----------
@@ -396,6 +436,7 @@
     h.className = "cm-host";
     h.innerHTML = `<div class="cm-map" aria-label="Map of your crew"></div><div class="cm-ui"></div>`;
     h.addEventListener("click", onUi);
+    h.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("g.vz-z")) onUi(e); });
     m.host = h; m.mapEl = h.querySelector(".cm-map");
     return h;
   }

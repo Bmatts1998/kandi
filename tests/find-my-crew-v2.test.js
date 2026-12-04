@@ -490,3 +490,169 @@ describe("venue zone maps", () => {
     assert.match(cm, /function enabled\(\) \{ return Boolean\(S\(\)\.showCrewV2\); \}/);
   });
 });
+
+describe("tap your spot: who can see it", () => {
+  const spot = (user, body) => as(user)("POST", `/api/show-crew/${EV}/spot`, body);
+  const snap = async (user) => (await as(user)("GET", `/api/show-crew/${EV}`)).data;
+  const hereOf = async (user) => (await snap(user)).here || [];
+  before(async () => {
+    for (const n of ["sam", "tia", "uma", "vic", "wes", "xia", "yan", "zed"]) await addUser(n);
+    for (const n of ["sam", "tia", "uma", "vic", "wes", "yan", "zed"]) await going(n, EV); // xia is not going
+    await match("sam", "tia");
+    await friends("sam", "uma");
+    await match("sam", "zed"); // in sam's crew but not picked
+    // vic, wes and yan are strangers to sam
+  });
+
+  test("a spot must be a zone on this show's venue map", async () => {
+    for (const note of ["📍 call me 555-0100", "Rail", "📍 " + "x".repeat(80), 42]) {
+      const r = await spot("sam", { note });
+      assert.strictEqual(r.status, 400, String(note));
+      assert.strictEqual(r.data.code, "bad_spot");
+    }
+    assert.strictEqual((await snap("sam")).me.note, "");
+  });
+
+  test("not going, or crew not open: a clear refusal, nothing saved", async () => {
+    const r = await spot("xia", { note: "📍 Rail" });
+    assert.strictEqual(r.status, 403);
+    assert.strictEqual(r.data.code, "crew_not_going");
+    v2on = false;
+    try { assert.strictEqual((await spot("sam", { note: "📍 Rail" })).status, 404); } finally { v2on = true; }
+  });
+
+  test("friends and matches by default; an old-style tap needs no GPS", async () => {
+    const r = await spot("sam", { note: "📍 Rail" });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.me.note, "📍 Rail");
+    assert.strictEqual(r.data.me.sharing, false, "a spot is not location sharing");
+    assert.strictEqual(r.data.me.audience, "all");
+    for (const n of ["tia", "uma", "zed"]) assert.strictEqual(member(await snap(n), "sam").note, "📍 Rail", n + " sees the spot");
+    assert.strictEqual((await snap("vic")).here.length, 0, "a stranger sees nothing");
+    assert.ok(!(await snap("vic")).members.length || !(await snap("vic")).members.find((m) => m.user.id === U.sam));
+  });
+
+  test("picked: only the people I chose see the spot", async () => {
+    const r = await spot("sam", { note: "📍 Bar", audience: "picked", picked: [U.tia, U.vic] });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(r.data.me.picked, [U.tia], "strangers can't be picked");
+    assert.strictEqual(member(await snap("tia"), "sam").note, "📍 Bar");
+    assert.strictEqual(member(await snap("uma"), "sam").note, "", "friend not picked");
+    assert.strictEqual(member(await snap("zed"), "sam").note, "", "match not picked");
+    assert.strictEqual((await snap("vic")).here.length, 0);
+    assert.strictEqual((await spot("sam", { note: "📍 Bar", audience: "picked", picked: [] })).status, 400);
+  });
+
+  test("moving it is one call and keeps who can see it and for how long", async () => {
+    const r = await spot("sam", { note: "📍 Stage" }); // generic labels land on the venue's own zone
+    assert.strictEqual(r.data.me.note, "📍 Main stage");
+    assert.strictEqual(r.data.me.audience, "picked");
+    assert.deepStrictEqual(r.data.me.picked, [U.tia]);
+  });
+
+  test("anyone at this show: strangers going to the show see the zone and first name only", async () => {
+    const r = await spot("sam", { note: "📍 Rail", audience: "show", minutes: 60 });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.me.audience, "show");
+    assert.ok(r.data.me.shareUntil, "public always has a time limit");
+    assert.ok(Date.parse(r.data.me.shareUntil) - Date.now() <= 61 * 60 * 1000);
+    const v = await snap("vic");
+    assert.strictEqual(v.here.length, 1);
+    const h = v.here[0];
+    assert.strictEqual(h.note, "📍 Rail");
+    assert.strictEqual(h.user.name, "Sam");
+    assert.deepStrictEqual(Object.keys(h.user).sort(), ["avatar", "id", "name", "photos"].filter((k) => k in h.user).sort(), "no username, email, age or location");
+    const raw = JSON.stringify(h);
+    assert.ok(!/"(lat|lng|accuracy|username|age|email)"/i.test(raw), "zone only: " + raw);
+    assert.ok(!v.members.find((m) => m.user.id === U.sam), "not in vic's crew");
+    // crew still gets it the usual way
+    for (const n of ["tia", "uma", "zed"]) assert.strictEqual(member(await snap(n), "sam").note, "📍 Rail");
+  });
+
+  test("anyone at this show: no minutes means 2 hours, never 'until the show ends'", async () => {
+    const r = await spot("sam", { note: "📍 Rail", audience: "show" });
+    const mins = (Date.parse(r.data.me.shareUntil) - Date.now()) / 60000;
+    assert.ok(mins > 110 && mins <= 121, "about 2 hours, got " + mins);
+    const s = await as("sam")("POST", `/api/show-crew/${EV}/share`, { audience: "show" });
+    assert.ok(s.data.me.shareUntil, "the location sheet can't make a public share open-ended either");
+  });
+
+  test("public visibility is limited to people going, 18+, in the crew, not blocked", async () => {
+    await spot("sam", { note: "📍 Rail", audience: "show", minutes: 120 });
+    assert.strictEqual((await snap("xia")).here, undefined, "not going: nothing");
+    assert.strictEqual((await snap("xia")).members.length, 0);
+    // blocked either way
+    await db.prepare(`INSERT INTO blocks (user_id, blocked_id) VALUES (?,?)`).run(U.wes, U.sam);
+    assert.strictEqual((await snap("wes")).here.length, 0, "wes blocked sam");
+    await db.prepare(`DELETE FROM blocks WHERE user_id=? AND blocked_id=?`).run(U.wes, U.sam);
+    await db.prepare(`INSERT INTO blocks (user_id, blocked_id) VALUES (?,?)`).run(U.sam, U.wes);
+    assert.strictEqual((await snap("wes")).here.length, 0, "sam blocked wes");
+    await db.prepare(`DELETE FROM blocks WHERE user_id=? AND blocked_id=?`).run(U.sam, U.wes);
+    assert.strictEqual((await snap("wes")).here.length, 1);
+    // someone who left the crew sees nobody
+    await as("yan")("POST", `/api/show-crew/${EV}/leave`, {});
+    assert.strictEqual((await hereOf("yan")).length, 0, "left the crew: sees nobody");
+    await as("yan")("POST", `/api/show-crew/${EV}/rejoin`, {});
+    // a minor never shows up, and never sees anyone
+    await db.prepare(`UPDATE users SET age=17 WHERE id=?`).run(U.vic);
+    try {
+      assert.strictEqual((await snap("vic")).here.length, 0, "under 18 sees nobody");
+      await db.prepare(`UPDATE users SET age=17 WHERE id=?`).run(U.sam);
+      assert.strictEqual((await snap("wes")).here.length, 0, "an under-18 owner is never listed");
+    } finally { await db.prepare(`UPDATE users SET age=25 WHERE id IN (?,?)`).run(U.vic, U.sam); }
+  });
+
+  test("a spot that is not a drawn zone, or free text, is never shown to strangers", async () => {
+    await db.prepare(`UPDATE crew_show_status SET note=? WHERE event_id=? AND user_id=?`).run("📍 meet me at 555-0100", EV, U.sam);
+    assert.strictEqual((await snap("vic")).here.length, 0);
+    await spot("sam", { note: "📍 Rail" });
+  });
+
+  test("time limit: past it nobody sees the spot, and the sweeper clears it and the public audience", async () => {
+    await db.prepare(`UPDATE crew_show_status SET share_until=? WHERE event_id=? AND user_id=?`).run(new Date(Date.now() - 1000).toISOString(), EV, U.sam);
+    assert.strictEqual((await snap("vic")).here.length, 0);
+    assert.strictEqual(member(await snap("tia"), "sam").note, "");
+    assert.strictEqual((await snap("sam")).me.note, "");
+    await crew.sweepExpired(db, Date.now());
+    const row = await db.prepare(`SELECT note, audience FROM crew_show_status WHERE event_id=? AND user_id=?`).get(EV, U.sam);
+    assert.strictEqual(row.note, "");
+    assert.strictEqual(row.audience, "all");
+  });
+
+  test("stop: clears the spot at once and goes back to the default audience", async () => {
+    await spot("sam", { note: "📍 Dance floor", audience: "show", minutes: 120 });
+    assert.strictEqual((await snap("vic")).here.length, 1);
+    const r = await spot("sam", { note: "" });
+    assert.strictEqual(r.data.me.note, "");
+    assert.strictEqual(r.data.me.audience, "all");
+    assert.strictEqual(r.data.me.shareUntil, null);
+    assert.strictEqual((await snap("vic")).here.length, 0);
+  });
+
+  test("turning off live location keeps a public spot's own time limit, and leaving removes it", async () => {
+    await as("sam")("POST", `/api/show-crew/${EV}/share`, { audience: "show", minutes: 60 });
+    await spot("sam", { note: "📍 Bar" });
+    await as("sam")("POST", `/api/show-crew/${EV}/location/stop`, {});
+    const me = (await snap("sam")).me;
+    assert.strictEqual(me.sharing, false);
+    assert.ok(me.shareUntil, "spot keeps its timer");
+    assert.strictEqual((await snap("vic")).here.length, 1);
+    await as("sam")("POST", `/api/show-crew/${EV}/leave`, {});
+    assert.strictEqual((await snap("vic")).here.length, 0);
+    await as("sam")("POST", `/api/show-crew/${EV}/rejoin`, {});
+  });
+
+  test("the map sends the zone of people I may see, never a point for strangers", async () => {
+    await spot("sam", { note: "📍 Rail", audience: "show", minutes: 120 });
+    const vic = (await as("vic")("GET", `/api/show-crew/map`)).data;
+    const s = vic.shows.find((x) => x.event.id === EV);
+    const sp = s.spots.find((x) => x.user.id === U.sam);
+    assert.ok(sp && sp.everyone && sp.note === "📍 Rail");
+    assert.ok(!vic.people.find((p) => p.user.id === U.sam), "no GPS dot for a stranger");
+    const tia = (await as("tia")("GET", `/api/show-crew/map`)).data;
+    assert.ok(tia.shows.find((x) => x.event.id === EV).spots.find((x) => x.user.id === U.sam));
+    const today = (await as("sam")("GET", `/api/show-crew/today`)).data.crews.find((c) => c.event.id === EV);
+    assert.strictEqual(today.spot, "Rail");
+    assert.strictEqual(today.audience, "show");
+  });
+});

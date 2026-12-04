@@ -151,3 +151,17 @@ body.sc-pill-on.safety-dock-on .screen.has-tabs { padding-bottom: calc(var(--tab
 .sp-chip.on { background: var(--accent, #ff5c00); border-color: var(--accent, #ff5c00); color: #000; }
 .sp-foot { margin-top: 10px; opacity: .65; }
 .sp-foot a { color: inherit; }
+
+/* Spot sheet ("Who can see where you are?"), spot pill, and the status line on the venue map picker */
+.sc-spot-at { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 16px; }
+.sc-spot-at > span { font-size: 22px; }
+.sc-spot-note { margin: 10px 0 2px; line-height: 1.45; }
+.sc-public { margin-top: 12px; font-size: 13.5px; line-height: 1.45; border-color: rgba(255,92,0,.6); background: linear-gradient(135deg, rgba(255,92,0,.14), rgba(255,92,0,.03)); }
+.sc-sheet .sc-invite-more { display: block; width: 100%; margin: 10px 0 0; min-height: 40px; }
+.sp-status-btns { display: flex; gap: 6px; flex: 0 0 auto; }
+.sp-status .sp-who { display: block; margin-top: 2px; }
+.sc-pill-spot .sc-pill-t, .sc-pill-ask .sc-pill-t { font-weight: 800; }
+.sc-pill-ask { border-color: rgba(255,255,255,.28); box-shadow: 0 8px 28px rgba(0,0,0,.55); }
+.sc-pill-ask .sc-pill-main > span:first-child { font-size: 18px; }
+.sc-pill-ask .tiny { color: #c9b3a4; }
+.sc-pill-x { flex: 0 0 auto; width: 34px; height: 34px; }
