@@ -83,6 +83,31 @@ before(async () => {
 });
 after(() => new Promise((r) => server.close(r)));
 
+describe("v2 schema migration", () => {
+  test("open() applies the additive columns and audience table, and a second run is a no-op", async () => {
+    const cols = (await db.prepare(`PRAGMA table_info(crew_show_status)`).all()).map((c) => c.name);
+    for (const name of ["audience", "share_until", "precision", "background", "bg_token_hash"]) {
+      assert.ok(cols.includes(name), "missing " + name);
+    }
+    const table = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='crew_show_audience'`).get();
+    assert.ok(table);
+    await crew.migrateShowCrewV2(db);
+    await crew.migrateShowCrewV2(db);
+  });
+
+  test("migrateShowCrewV2 refuses an unready handle instead of crashing on .driver", async () => {
+    await assert.rejects(() => crew.migrateShowCrewV2(undefined), /database is not ready/);
+    await assert.rejects(() => crew.migrateShowCrewV2(null), /database is not ready/);
+    await assert.rejects(() => crew.migrateShowCrewV2({}), /database is not ready/);
+  });
+
+  test("installShowCrew does not migrate before the DB handle exists", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../src/show-crew.js"), "utf8");
+    assert.doesNotMatch(src, /if \(isV2\(\)\) migrateShowCrewV2\(db\(\)\)/);
+    assert.match(src, /if \(v2FromEnv\(\)\) await migrateShowCrewV2\(db\)/);
+  });
+});
+
 describe("flag", () => {
   test("off: new routes 404, snapshot has no v2 fields, lost has no push", async () => {
     v2on = false;

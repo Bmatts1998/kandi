@@ -567,8 +567,10 @@ async function migrateShowCrew(db) {
   if (v2FromEnv()) await migrateShowCrewV2(db);
 }
 
-// Additive only (new nullable columns + one table). Runs on boot only when FIND_MY_CREW_V2=1.
+// Additive only (new nullable columns + one table). Called from migrateShowCrew()
+// during open() when FIND_MY_CREW_V2=1, once the DB handle is ready. Idempotent.
 async function migrateShowCrewV2(db) {
+  if (!db || db.driver == null) throw new Error("database is not ready");
   const pg = db.driver === "postgres";
   const cols = [
     ["audience", "TEXT DEFAULT 'all'"],
@@ -638,7 +640,8 @@ function installShowCrew(ctx) {
   const lastLost = new Map();
   const lastLoc = new Map(); // userId|eventId -> { t, lat, lng } (v2 rate limit)
   const v2Only = (req, res, next) => (isV2() ? next() : res.status(404).json({ error: "Not found." }));
-  if (isV2()) migrateShowCrewV2(db()).catch((err) => console.error("crew_show v2 migrate:", err.message || err));
+  // v2 schema is applied in migrateShowCrew() during open(), after the DB handle
+  // is ready. Do not migrate here: installShowCrew runs at module load, before boot.
 
   // Background posts from the native watcher carry X-Crew-Token instead of the
   // session cookie. The token is scoped to one person, one show, one share.
