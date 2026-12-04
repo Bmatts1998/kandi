@@ -3,6 +3,9 @@ name: Import SLC events hourly
 on:
   schedule:
     - cron: "7 * * * *"
+    # Day-of recheck: set times often post the day of the show.
+    - cron: "27 * * * *"
+    - cron: "47 * * * *"
   workflow_dispatch:
 
 jobs:

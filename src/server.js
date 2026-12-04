@@ -57,7 +57,6 @@ const showCrew = require("./show-crew");
 const { installSafety } = require("./safety");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
-const lineupLib = require("./lineup");
 const pushLib = require("./push");
 const moderationLib = require("./moderation");
 
@@ -2160,7 +2159,6 @@ installSocialExtras({
   broadcastToUser: (...args) => broadcastToUser(...args),
   extraNotifications: async (meId) => [
     ...(await showCrew.crewNotifications(db, meId, { blockedSet })),
-    ...(await lineupLib.lineupNotifications(db, meId)),
   ],
 });
 // Find My Crew (per-show crews). See src/show-crew.js for the reusable API.
@@ -2220,7 +2218,6 @@ referrals.installReferrals({
   auth,
 });
 
-const lineupNotifier = lineupLib.createLineupNotifier({ getDb: () => db, push });
 sets.installSets({
   app,
   getDb: () => db,
@@ -2229,7 +2226,6 @@ sets.installSets({
   blockedSet,
   visibleInMode,
   resolveMode,
-  notifier: lineupNotifier,
 });
 
 
@@ -2436,7 +2432,6 @@ async function boot() {
   } catch (err) {
     console.error("Demo set-time seed failed:", err.message || err);
   }
-  lineupNotifier.start();
   Object.assign(engagement, createEngagement(() => db));
   demoChat = createDemoChat({ getDb: () => db, publicUser, broadcastToUser });
   startDisappearSweeper(() => db, broadcastToUser);

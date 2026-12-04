@@ -2632,10 +2632,9 @@
     render();
     try {
       await loadAdminEvents();
-      const pending = await api("/api/admin/sets?status=pending");
       const q = evId ? "/api/admin/sets?status=all&eventId=" + encodeURIComponent(evId) : "/api/admin/sets?status=all";
       const all = evId ? await api(q) : { sets: [] };
-      state.adminLineups = { loading: false, eventId: evId, pending: (pending && pending.sets) || [], sets: (all && all.sets) || [] };
+      state.adminLineups = { loading: false, eventId: evId, pending: [], sets: (all && all.sets) || [] };
     } catch (err) {
       state.adminLineups = { loading: false, eventId: evId, pending: [], sets: [], error: err.message || "Couldn't load lineups." };
       toast(err.message || "Couldn't load lineups.", "err");
@@ -4469,14 +4468,11 @@
       status: timed.length ? "posted" : (names.length ? "tba" : "none"),
       multiStage: stages.length >= 2,
       summary: names.length ? names.slice(0, 3).join(" · ") + (names.length > 3 ? " +" + (names.length - 3) : "") : "",
-      notifyMe: Boolean(L.notifyMe),
-      notified: Boolean(L.notified),
     };
   }
   function luStatusChip(info) {
-    if (info.status === "posted") return `<span class="lu-st ok">${info.timedCount} set time${info.timedCount === 1 ? "" : "s"}</span>`;
-    if (info.status === "tba") return `<span class="lu-st">Set times TBA</span>`;
-    return `<span class="lu-st soon">Soon</span>`;
+    // Times show on each artist row when a real timetable was imported. No TBA / "set times posted" chip.
+    return "";
   }
   function luDayKey(iso) {
     const t = Date.parse(iso || "");
@@ -4507,10 +4503,9 @@
       ? `<button type="button" class="lineup-star${s.imCatching ? " on" : ""}" data-act="toggle-catch" data-id="${s.id}" aria-pressed="${s.imCatching ? "true" : "false"}" aria-label="${s.imCatching ? "Stop catching" : "I'm catching"} ${esc(s.artist)}">★</button>`
       : "";
     const metaBits = [s.role === "headliner" ? "Headliner" : (s.role === "support" ? "Support" : ""), s.stage || ""].filter(Boolean);
-    const when = noTimes ? ""
-      : s.startLabel
+    const when = s.startLabel
       ? `<div class="lu-time">${esc(s.startLabel)}${s.endLabel ? `<small>to ${esc(s.endLabel)}</small>` : ""}</div>`
-      : `<div class="lu-time tba">—<small>TBA</small></div>`;
+      : "";
     return `<div class="lu-row">${when}<div class="grow"><div class="lu-name">${esc(s.artist)}</div>
       ${metaBits.length ? `<div class="lu-meta">${esc(metaBits.join(" · "))}</div>` : ""}
       ${s.id && count ? `<div class="lu-going">${avatarStack(people, 3)}<span>${count} going to see this</span></div>` : ""}</div>${star}</div>`;
@@ -4549,20 +4544,7 @@
     return `<p class="lu-note tiny">Mark yourself as going to star the sets you're catching.</p>`;
   }
   function luAdminTools(e) {
-    if (!(state.me && state.me.isAdmin)) return "";
-    const pending = e.pendingSets || [];
-    let html = "";
-    if (pending.length) {
-      html += `<div class="label" style="margin:6px 14px 6px">Pending suggestions</div>` + pending.map((s) =>
-        `<div class="admin-lineup-card" style="margin:0 14px 8px"><div style="font-weight:700">${esc(s.artist)}</div>
-          <div class="tiny">${esc([setTimeLabel(s), s.stage].filter(Boolean).join(" · ") || "No time yet")}</div>
-          <div class="row" style="margin-top:8px;gap:8px">
-            <button type="button" class="btn sm primary" data-act="admin-set-review" data-id="${s.id}" data-decision="approve">Approve</button>
-            <button type="button" class="btn sm ghost" data-act="admin-set-review" data-id="${s.id}" data-decision="reject">Reject</button>
-          </div></div>`).join("");
-    }
-    html += `<button type="button" class="btn sm ghost" style="margin:0 14px 12px" data-act="open-admin-lineups" data-id="${esc(e.id)}">Edit set times (admin)</button>`;
-    return html;
+    return "";
   }
   // The expanded body: day tabs, list/timeline, rows, notify (+ admin tools).
   function lineupBody(e, info) {
@@ -4578,7 +4560,7 @@
     if (view === "timeline" && days.length) {
       html += luTimeline(e, days[dayIdx].sets);
       const untimed = info.entries.filter((s) => !s.startsAt);
-      if (untimed.length) html += `<div class="lu-note tiny">No time yet: ${untimed.map((s) => esc(s.artist)).join(" · ")}</div>`;
+      if (untimed.length) html += untimed.map((s) => luRow(e, s, true)).join("");
     } else {
       let list = info.entries;
       if (days.length > 1) {
@@ -4586,14 +4568,6 @@
         list = info.entries.filter((s) => !s.startsAt || keep.has(s.id));
       }
       html += list.length ? list.map((s) => luRow(e, s, info.status !== "posted")).join("") : `<div class="lu-note">The lineup hasn't been announced yet. We check the promoter listings every hour.</div>`;
-    }
-    if (info.status !== "posted" && !eventIsOver(e)) {
-      html += `<div class="lu-note"><b>${e.timeTba ? "Show time TBA." : "Doors &amp; show start are on the card above."}</b> Set times usually post a few days before the show. We check every day and will update this box.</div>`;
-    }
-    if (!eventIsOver(e) && info.status !== "posted") {
-      html += info.notifyMe
-        ? `<div style="padding:0 14px 12px"><button type="button" class="btn sm ghost" style="width:100%" data-act="lineup-notify" data-id="${esc(id)}" data-on="0">✓ We'll tell you when set times post · Turn off</button></div>`
-        : `<div style="padding:0 14px 12px"><button type="button" class="btn sm primary" style="width:100%" data-act="lineup-notify" data-id="${esc(id)}" data-on="1">🔔 Tell me when set times post</button></div>`;
     }
     if (info.entries.some((s) => s.id && (s.catchingCount || 0) > 0)) {
       html += `<div style="padding:0 14px 12px"><button type="button" class="btn sm ghost" style="width:100%" data-act="discover-same-sets" data-id="${esc(id)}">Catching the same sets</button></div>`;
@@ -4608,7 +4582,7 @@
     return `<div class="lu-box${open ? " open" : ""}">
       <button type="button" class="lu-head" data-act="toggle-lineup" data-id="${esc(e.id)}" aria-expanded="${open ? "true" : "false"}">
         <span class="lu-ico" aria-hidden="true">🎶</span>
-        <span class="grow"><span class="lu-title">Artist lineup${info.names.length ? ` <span class="tiny" style="font-weight:600">${info.names.length}</span>` : ""} ${luStatusChip(info)}</span>
+        <span class="grow"><span class="lu-title">Artist lineup${info.names.length ? ` <span class="tiny" style="font-weight:600">${info.names.length}</span>` : ""}</span>
           <span class="lu-sub">${sub}</span></span>
         <span class="lu-chev${open ? " up" : ""}" aria-hidden="true">⌄</span>
       </button>
@@ -4618,76 +4592,43 @@
   // Show detail keeps its Lineup section; same rows, plus timeline for multi-stage shows.
   function lineupBlock(e) {
     const info = lineupInfo(e);
-    return `<div class="label" style="margin-top:18px">Lineup ${luStatusChip(info)}</div><div class="lu-box open lu-detail"><div class="lu-body" style="border-top:0">${lineupBody(e, info)}</div></div>`;
+    return `<div class="label" style="margin-top:18px">Lineup</div><div class="lu-box open lu-detail"><div class="lu-body" style="border-top:0">${lineupBody(e, info)}</div></div>`;
   }
   function viewAdminLineups(sectionBar) {
     const r = state.adminLineups || { loading: true, pending: [], sets: [], eventId: "" };
     const evs = adminEventList();
     const evId = r.eventId || "";
     const ev = evId ? evs.find((e) => String(e.id) === String(evId)) : null;
-    const picker = `<div class="label">Edit a show</div>
+    const picker = `<div class="label">Look up a show</div>
+      <p class="tiny" style="margin:-4px 0 10px">Artists and any published set times come from promoter listings automatically. There is no manual editor.</p>
       <select data-field="adminLineupEvent" data-act-change="admin-lineup-event" style="width:100%;margin:0 0 14px;padding:12px;border-radius:12px;background:#111;color:inherit;border:1px solid var(--line)">
         <option value="">Choose a show</option>
         ${evs.map((e) => `<option value="${esc(e.id)}"${String(e.id) === String(evId) ? " selected" : ""}>${esc(e.name)} — ${esc(e.date || e.startsAt || "")}${eventIsOver(e) ? " (Past)" : ""}</option>`).join("")}
       </select>`;
-    let pending = "";
-    if (r.loading) pending = `<p class="muted">Loading…</p>`;
-    else if (r.error) pending = `<p class="tiny">${esc(r.error)}</p>`;
-    else {
-      const list = r.pending || [];
-      pending = `<div class="label">Pending suggestions (${list.length})</div>` + (list.length
-        ? list.map((s) => `<div class="admin-lineup-card">
-            <div style="font-weight:700">${esc(s.artist)}</div>
-            <div class="tiny">${esc(s.eventName || "")}${s.eventDate ? " · " + esc(s.eventDate) : ""}</div>
-            <div class="tiny">${esc([setTimeLabel(s), s.stage].filter(Boolean).join(" · ") || "No time yet")}${s.suggestedBy && s.suggestedBy.username ? " · @" + esc(s.suggestedBy.username) : ""}</div>
-            <div class="row" style="margin-top:8px;gap:8px">
-              <button type="button" class="btn sm primary" data-act="admin-set-review" data-id="${s.id}" data-decision="approve">Approve</button>
-              <button type="button" class="btn sm ghost" data-act="admin-set-review" data-id="${s.id}" data-decision="reject">Reject</button>
-            </div></div>`).join("")
-        : `<p class="tiny">No suggestions waiting.</p>`);
-    }
-    let editor = "";
-    if (evId && ev) {
+    let body = "";
+    if (r.loading) body = `<p class="muted">Loading…</p>`;
+    else if (r.error) body = `<p class="tiny">${esc(r.error)}</p>`;
+    if (evId && ev && !r.loading) {
       const sets = (r.sets || []).filter((s) => s.status === "approved" || !s.status);
-      const dr = (f, id, orig) => (state.drafts["adminRow" + f + id] != null ? state.drafts["adminRow" + f + id] : (orig || ""));
-      editor = `<div class="label">Lineup for ${esc(ev.name)}</div>
-        <p class="tiny" style="margin:-4px 0 10px">Show starts ${esc(ev.date || ev.startsAt || "")}. Type set times like 11:30 PM (or 12:15 AM for after midnight). Leave a time blank for TBA. Saving times notifies fans who tapped "Tell me when set times post".</p>` + (sets.length
+      body += `<div class="label">Lineup for ${esc(ev.name)}</div>
+        <p class="tiny" style="margin:-4px 0 10px">Show starts ${esc(ev.date || ev.startsAt || "")}. Times appear only when a listing publishes a timetable.</p>` + (sets.length
         ? sets.map((s) => `<div class="admin-lineup-card">
-            <div style="font-weight:700">${esc(s.artist)}${s.role === "headliner" ? ` <span class="tiny">Headliner</span>` : ""}</div>
-            <div class="row" style="margin-top:8px;gap:8px">
-              <input data-field="adminRowStart${s.id}" placeholder="Start" value="${esc(dr("Start", s.id, s.startLabel))}" />
-              <input data-field="adminRowEnd${s.id}" placeholder="End" value="${esc(dr("End", s.id, s.endLabel))}" />
-              <input data-field="adminRowStage${s.id}" placeholder="Stage" value="${esc(dr("Stage", s.id, s.stage))}" />
-            </div>
-            <div class="row" style="margin-top:8px;gap:8px">
-              <button type="button" class="btn sm primary" data-act="admin-set-save" data-id="${s.id}">Save</button>
-              <button type="button" class="btn sm ghost" data-act="admin-set-delete" data-id="${s.id}">Remove</button>
-            </div>
+            <div style="font-weight:700">${esc(s.artist)}${s.role === "headliner" ? ` <span class="tiny">Headliner</span>` : (s.role === "support" ? ` <span class="tiny">Support</span>` : "")}</div>
+            <div class="tiny">${esc([setTimeLabel(s), s.stage].filter(Boolean).join(" · ") || "No published time")}</div>
           </div>`).join("")
-        : `<p class="tiny">No approved sets yet.</p>`);
-      editor += `<div class="suggest-set">
-        <div class="tiny" style="margin-bottom:6px">Paste a lineup (one per line: <code>Artist, Stage, 11:30 PM-12:30 AM</code>)</div>
-        <textarea data-field="adminBulk" rows="5" placeholder="Virtual Riot, Main, 10:00 PM-11:30 PM&#10;Blanke, Main, 11:30 PM-1:00 AM&#10;Aydo8" style="width:100%;padding:12px;border-radius:12px;background:#111;color:inherit;border:1px solid var(--line)">${esc(state.drafts.adminBulk || "")}</textarea>
-        <button type="button" class="btn sm primary" style="margin-top:8px" data-act="admin-bulk-add" data-id="${esc(ev.id)}">Add / update from text</button>
-      </div>
-      <button type="button" class="btn sm ghost" style="margin:12px 0" data-act="admin-resync">Re-sync every show's artists from the listings</button>`;
-      editor += `<div class="suggest-set">
+        : `<p class="tiny">No artists imported yet.</p>`);
+      body += `<button type="button" class="btn sm ghost" style="margin:12px 0" data-act="admin-resync">Re-sync every show's artists from the listings</button>`;
+      body += `<div class="suggest-set">
         <div class="tiny" style="margin-bottom:8px">Show end time (America/Denver)</div>
         <p class="tiny">When this time passes, the show comes off every list. Leave blank to use the default (start + 8 hours, or 6 AM the next morning for time-TBA shows).</p>
         <div class="row" style="margin-top:8px;gap:8px"><input type="datetime-local" data-field="adminEndsAt" value="${esc(denverLocalInput(ev.endsAt || ""))}" />
           <button type="button" class="btn sm primary" data-act="admin-save-ends" data-id="${esc(ev.id)}">Save end</button></div>
         ${ev.overAt ? `<p class="tiny" style="margin-top:6px">Comes off lists at ${esc(eventWhen({ startsAt: ev.overAt, date: "", timeTba: false }))}${ev.endsAt ? "" : " (default)"}.</p>` : ""}
         ${eventIsOver(ev) ? `<p class="tiny" style="margin-top:4px">This show is marked Past.</p>` : ""}
-        <div class="tiny" style="margin:14px 0 8px">Add a set</div>
-        <input data-field="adminSetArtist" placeholder="Artist" value="${esc(state.drafts.adminSetArtist || "")}" />
-        <input data-field="adminSetStage" placeholder="Stage (optional)" value="${esc(state.drafts.adminSetStage || "")}" style="margin-top:8px" />
-        <div class="row"><input data-field="adminSetStart" placeholder="Start (e.g. 11:30 PM)" value="${esc(state.drafts.adminSetStart || "")}" />
-          <input data-field="adminSetEnd" placeholder="End (optional)" value="${esc(state.drafts.adminSetEnd || "")}" /></div>
-        <button type="button" class="btn sm primary" style="margin-top:8px" data-act="admin-add-set" data-id="${esc(ev.id)}">Add to lineup</button>
       </div>`;
     }
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Show lineups</span></div></div>
-      <div class="scroll pad">${sectionBar}${pending}${picker}${editor}</div></div>`;
+      <div class="scroll pad">${sectionBar}${picker}${body}</div></div>`;
   }
   function viewAdminReports(sectionBar) {
     const o = state.adminReports || { status: "open", reports: [], loading: true };
@@ -5719,7 +5660,7 @@
         ${p.isAdmin ? row("open-admin-reports", "Reports queue", "Review reports: dismiss, warn, or ban") : ""}
         ${p.isAdmin ? row("open-admin-verify", "Review verifications", "Approve or reject selfie checks") : ""}
         ${p.isAdmin ? row("open-admin-invites", "Invite leaderboard", "Top referrers") : ""}
-        ${p.isAdmin ? row("open-admin-lineups", "Show lineups", "Add, edit, or approve set times") : ""}
+        ${p.isAdmin ? row("open-admin-lineups", "Show lineups", "Re-sync artists from listings") : ""}
         <div class="set-row static"><div class="grow"><div>Show upcoming shows on my profile</div><div class="tiny">Turn off to keep your RSVPs private.</div></div>
           <button type="button" class="toggle${p.showUpcoming !== false ? " on" : ""}" data-act="toggle-show-upcoming" aria-pressed="${p.showUpcoming !== false ? "true" : "false"}" aria-label="Show upcoming shows on my profile"><i></i></button></div>
         <div class="set-row static"><div class="grow"><div>Hide the sets I'm catching</div><div class="tiny">Turn on to keep your starred sets private. You can still star them for yourself.</div></div>
@@ -8884,40 +8825,6 @@
         state.lineupView = Object.assign({}, state.lineupView, { [String(id)]: el.getAttribute("data-v") || "list" });
         render(); return;
       }
-      if (act === "lineup-notify") {
-        const ev = findEvent(id);
-        const on = el.getAttribute("data-on") !== "0";
-        const data = await api("/api/events/" + encodeURIComponent(id) + "/lineup-notify", { method: "POST", body: { on } });
-        if (ev) ev.lineup = Object.assign({}, ev.lineup || {}, { notifyMe: Boolean(data.notifyMe), notified: Boolean(data.notified) });
-        toast(on ? "Got it. We'll tell you when set times post." : "Okay, we won't notify you.");
-        render(); return;
-      }
-      if (act === "admin-set-save") {
-        const key = (f) => "adminRow" + f + id;
-        const cur = ((state.adminLineups && state.adminLineups.sets) || []).find((x) => String(x.id) === String(id)) || {};
-        const pick = (f, orig) => (state.drafts[key(f)] != null ? state.drafts[key(f)] : orig);
-        await api("/api/admin/sets/" + encodeURIComponent(id), { method: "PUT", body: {
-          stage: pick("Stage", cur.stage || ""),
-          startsAt: pick("Start", cur.startLabel || ""),
-          endsAt: pick("End", cur.endLabel || ""),
-        } });
-        ["Stage", "Start", "End"].forEach((f) => { delete state.drafts[key(f)]; });
-        toast("Saved.");
-        await loadAdminLineups();
-        loadEvents().catch(() => {});
-        return;
-      }
-      if (act === "admin-bulk-add") {
-        const text = String(state.drafts.adminBulk || "").trim();
-        if (!text) { toast("Paste some lines first.", "err"); return; }
-        const data = await api("/api/admin/events/" + encodeURIComponent(id) + "/sets/bulk", { method: "POST", body: { text } });
-        state.drafts.adminBulk = "";
-        const bad = (data.skipped || []).length;
-        toast(`Added ${data.added || 0}, updated ${data.updated || 0}${bad ? `, skipped ${bad}` : ""}.`, bad ? "err" : undefined);
-        await loadAdminLineups();
-        loadEvents().catch(() => {});
-        return;
-      }
       if (act === "admin-resync") {
         const data = await api("/api/admin/lineups/resync", { method: "POST", body: {} });
         toast(`Re-synced ${data.events || 0} shows (${data.removed || 0} old rows removed, ${data.cleared || 0} placeholder times cleared).`);
@@ -8931,45 +8838,6 @@
         state.overlay = null;
         render();
         await loadFeed();
-        render(); return;
-      }
-      if (act === "toggle-admin-set") {
-        state.drafts.adminSetFor = state.drafts.adminSetFor === String(id) ? "" : String(id);
-        render(); return;
-      }
-      if (act === "admin-add-set") {
-        const artist = (state.drafts.adminSetArtist || "").trim();
-        if (!artist) { toast("Add the artist or set name.", "err"); return; }
-        await api("/api/admin/events/" + encodeURIComponent(id) + "/sets", { method: "POST", body: {
-          artist,
-          stage: state.drafts.adminSetStage || "",
-          startsAt: state.drafts.adminSetStart || "",
-          endsAt: state.drafts.adminSetEnd || "",
-        } });
-        state.drafts.adminSetArtist = "";
-        state.drafts.adminSetStage = "";
-        state.drafts.adminSetStart = "";
-        state.drafts.adminSetEnd = "";
-        toast("Set added to the lineup.");
-        if (state.view === "adminVerify") await loadAdminLineups(id);
-        else await Promise.all([loadEvents(), loadEventSets(id)]);
-        render(); return;
-      }
-      if (act === "admin-set-review") {
-        const decision = el.getAttribute("data-decision") || "approve";
-        await api("/api/admin/sets/" + encodeURIComponent(id) + "/review", { method: "POST", body: { decision } });
-        toast(decision.startsWith("approve") ? "Set approved." : "Suggestion rejected.");
-        if (state.view === "adminVerify") await loadAdminLineups();
-        if (state.overlay && state.overlay.type === "event") {
-          await Promise.all([loadEvents(), loadEventSets(state.overlay.id)]);
-        }
-        render(); return;
-      }
-      if (act === "admin-set-delete") {
-        await api("/api/admin/sets/" + encodeURIComponent(id), { method: "DELETE" });
-        toast("Set removed.");
-        if (state.view === "adminVerify") await loadAdminLineups();
-        if (state.overlay && state.overlay.type === "event") await Promise.all([loadEvents(), loadEventSets(state.overlay.id)]);
         render(); return;
       }
       if (act === "admin-lineup-event") {

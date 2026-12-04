@@ -658,13 +658,8 @@ async function attachSetsToEvents(db, events, viewer, extras) {
 }
 
 async function loadNotifyMap(db, viewerId, eventIds) {
-  const map = new Map();
-  if (!viewerId || !eventIds || !eventIds.length) return map;
-  try {
-    const rows = await db.prepare(`SELECT event_id, notified_at FROM lineup_notify WHERE user_id=?`).all(Number(viewerId));
-    for (const r of rows) map.set(String(r.event_id), r.notified_at ? "sent" : "on");
-  } catch (_) { /* table not migrated yet */ }
-  return map;
+  // lineup_notify is left in the DB but no longer read or written.
+  return new Map();
 }
 
 // Everything the Lineup box needs to draw its collapsed state; the expanded rows come from ev.sets.
@@ -678,17 +673,14 @@ function buildLineupSummary(ev, setList, notifyMap) {
   const artistCount = names.length;
   const shown = names.slice(0, 3).join(" · ");
   const more = artistCount > 3 ? " +" + (artistCount - 3) : "";
-  const state = notifyMap && notifyMap.get(String(ev.id));
   return {
-    status: timed.length ? "posted" : (artistCount ? "tba" : "none"),
+    status: timed.length ? "posted" : (artistCount ? "artists" : "none"),
     artistCount,
     timedCount: timed.length,
     summary: shown ? shown + more : "",
     stages,
     multiStage: stages.length >= 2,
     unlisted,
-    notifyMe: state === "on",
-    notified: state === "sent",
   };
 }
 
@@ -939,35 +931,9 @@ function installSets({
   });
 
   app.post("/api/events/:id/sets", auth, async (req, res) => {
+    // Lineups are imported automatically. Nobody — members or admin — can add or edit artists or times by hand.
     if (!isAdult(req.user)) return res.status(403).json({ error: "Raveheart is 18+ only." });
-    const ev = await resolveEvent(db(), req.params.id);
-    if (!ev || ev.is_example || String(ev.status || "active") === "removed") {
-      return res.status(404).json({ error: "Event not found." });
-    }
-    // Lineups are admin-only: members star sets and ask to be notified, but never add or edit artists.
-    const admin = isAdminUser(req.user);
-    if (!admin) return res.status(403).json({ error: "Only admins can add or edit lineups." });
-    const fields = validateSetFields({
-      artist: req.body && req.body.artist,
-      stage: req.body && req.body.stage,
-      startsAt: req.body && (req.body.startsAt || req.body.starts_at || req.body.start),
-      endsAt: req.body && (req.body.endsAt || req.body.ends_at || req.body.end),
-      eventStartsAt: ev.starts_at || ev.startsAt,
-    });
-    if (fields.error) return res.status(400).json({ error: fields.error });
-    const status = admin ? "approved" : "pending";
-    const source = admin ? "admin" : "suggest";
-    const info = await db().prepare(`
-      INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, suggested_by, import_key, sort_order)
-      VALUES (?,?,?,?,?,?,?,?,?,?)
-    `).run(
-      ev.id, fields.artist, fields.stage, fields.startsAt, fields.endsAt,
-      status, source, req.user.id, importKey(fields.artist, fields.stage, fields.startsAt),
-      Number(req.body && req.body.sortOrder) || 0
-    );
-    const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(info.lastInsertRowid));
-    if (status === "approved") kick();
-    res.json({ ok: true, set: compactSet(row), pending: status === "pending" });
+    return res.status(403).json({ error: "Lineups are imported automatically and can't be edited by hand." });
   });
 
   app.post("/api/sets/:id/catch", auth, async (req, res) => {
@@ -1044,146 +1010,12 @@ function installSets({
     });
   });
 
-  app.post("/api/admin/events/:eventId/sets", auth, async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const ev = await resolveEvent(db(), req.params.eventId);
-    if (!ev) return res.status(404).json({ error: "Event not found." });
-    const fields = validateSetFields({
-      artist: req.body && req.body.artist,
-      stage: req.body && req.body.stage,
-      startsAt: req.body && (req.body.startsAt || req.body.starts_at || req.body.start),
-      endsAt: req.body && (req.body.endsAt || req.body.ends_at || req.body.end),
-      eventStartsAt: ev.starts_at || ev.startsAt,
-    });
-    if (fields.error) return res.status(400).json({ error: fields.error });
-    const info = await db().prepare(`
-      INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, suggested_by, import_key, sort_order)
-      VALUES (?,?,?,?,?,'approved','admin',?,?,?)
-    `).run(ev.id, fields.artist, fields.stage, fields.startsAt, fields.endsAt, req.user.id, importKey(fields.artist, fields.stage, fields.startsAt), Number(req.body && req.body.sortOrder) || 0);
-    const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(info.lastInsertRowid));
-    kick();
-    res.json({ ok: true, set: compactSet(row) });
-  });
-
-  app.put("/api/admin/sets/:id", auth, async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(req.params.id));
-    if (!row) return res.status(404).json({ error: "Set not found." });
-    const ev = await resolveEvent(db(), row.event_id);
-    const body = req.body || {};
-    const startRaw = pick(body, "startsAt", "starts_at", "start");
-    const endRaw = pick(body, "endsAt", "ends_at", "end");
-    const fields = validateSetFields({
-      artist: body.artist != null ? body.artist : row.artist,
-      stage: body.stage != null ? body.stage : row.stage,
-      startsAt: startRaw !== undefined ? startRaw : row.starts_at,
-      endsAt: endRaw !== undefined ? endRaw : row.ends_at,
-      eventStartsAt: ev && (ev.starts_at || ev.startsAt),
-    });
-    if (fields.error) return res.status(400).json({ error: fields.error });
-    // An empty value clears the time (back to "Set times TBA").
-    const startsAt = startRaw !== undefined && String(startRaw).trim() === "" ? "" : fields.startsAt;
-    const endsAt = endRaw !== undefined && String(endRaw).trim() === "" ? "" : fields.endsAt;
-    const sortOrder = body.sortOrder != null ? Number(body.sortOrder) : row.sort_order;
-    await db().prepare(`
-      UPDATE sets_lineup SET artist=?, stage=?, starts_at=?, ends_at=?, sort_order=?, role=?, source=CASE WHEN source='import' THEN 'admin' ELSE source END, import_key=?, updated_at=datetime('now')
-      WHERE id=?
-    `).run(fields.artist, fields.stage, startsAt, endsAt, sortOrder, body.role != null ? String(body.role).slice(0, 20) : (row.role || ""), importKey(fields.artist, fields.stage, startsAt), row.id);
-    const next = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(row.id);
-    if (startsAt) kick();
-    res.json({ ok: true, set: compactSet(next) });
-  });
-
-  app.post("/api/admin/sets/:id/review", auth, async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(req.params.id));
-    if (!row) return res.status(404).json({ error: "Set not found." });
-    const decision = String((req.body && (req.body.decision || req.body.status)) || "").toLowerCase();
-    if (decision !== "approve" && decision !== "approved" && decision !== "reject" && decision !== "rejected") {
-      return res.status(400).json({ error: "Approve or reject this set." });
-    }
-    const status = decision.startsWith("approve") ? "approved" : "rejected";
-    await db().prepare(`UPDATE sets_lineup SET status=?, updated_at=datetime('now') WHERE id=?`).run(status, row.id);
-    if (status === "rejected") {
-      await db().prepare(`DELETE FROM sets_catching WHERE set_id=?`).run(row.id);
-    }
-    const next = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(row.id);
-    if (status === "approved") kick();
-    res.json({ ok: true, set: compactSet(next) });
-  });
-
-  // Quick entry: paste lines like "Peekaboo | Energi Field | 10:05 PM | 11:20 PM".
-  app.post("/api/admin/events/:eventId/sets/bulk", auth, async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const ev = await resolveEvent(db(), req.params.eventId);
-    if (!ev) return res.status(404).json({ error: "Event not found." });
-    const parsed = lineup.parseBulkSets(req.body && req.body.text);
-    if (!parsed.rows.length) return res.status(400).json({ error: "Nothing to add. Try: Artist | Stage | 10:05 PM | 11:20 PM", skipped: parsed.errors });
-    const existing = await db().prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id);
-    let added = 0;
-    let updated = 0;
-    const skipped = parsed.errors.slice();
-    for (const r of parsed.rows) {
-      let baseStart = ev.starts_at || ev.startsAt || "";
-      if (r.isoDay) baseStart = r.isoDay + "T12:00:00-06:00";
-      else if (r.dayOffset) {
-        const t = Date.parse(baseStart);
-        if (Number.isFinite(t)) baseStart = new Date(t + r.dayOffset * 86400000).toISOString();
-      }
-      const fields = validateSetFields({ artist: r.artist, stage: r.stage, startsAt: r.start, endsAt: r.end, eventStartsAt: baseStart });
-      if (fields.error) { skipped.push({ line: r.artist, reason: fields.error }); continue; }
-      if (r.start && !fields.startsAt) { skipped.push({ line: r.artist, reason: "Couldn't read the start time." }); continue; }
-      const key = lineup.normName(fields.artist);
-      const match = existing.find((x) => lineup.normName(x.artist) === key && x.status !== "rejected");
-      if (match) {
-        await db().prepare(`
-          UPDATE sets_lineup SET stage=?, starts_at=?, ends_at=?, status='approved', source=CASE WHEN source='import' THEN 'admin' ELSE source END, import_key=?, updated_at=datetime('now') WHERE id=?
-        `).run(fields.stage || match.stage || "", fields.startsAt || match.starts_at || "", fields.startsAt ? fields.endsAt : (match.ends_at || ""), importKey(fields.artist, fields.stage || match.stage || "", fields.startsAt), match.id);
-        updated += 1;
-      } else {
-        await db().prepare(`
-          INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, suggested_by, import_key, sort_order)
-          VALUES (?,?,?,?,?,'approved','admin',?,?,?)
-        `).run(ev.id, fields.artist, fields.stage, fields.startsAt, fields.endsAt, req.user.id, importKey(fields.artist, fields.stage, fields.startsAt), existing.length + added);
-        added += 1;
-      }
-    }
-    if (added || updated) kick();
-    res.json({ ok: true, added, updated, skipped });
-  });
-
-  // Re-derive imported lineups from the stored artist lists (also clears placeholder times).
   app.post("/api/admin/lineups/resync", auth, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const result = await resyncAllLineups(db());
     res.json({ ok: true, ...result });
   });
 
-  // "Tell me when set times post".
-  app.post("/api/events/:id/lineup-notify", auth, async (req, res) => {
-    if (!isAdult(req.user)) return res.status(403).json({ error: "Raveheart is 18+ only." });
-    const ev = await resolveEvent(db(), req.params.id);
-    if (!ev || ev.is_example || String(ev.status || "active") === "removed") return res.status(404).json({ error: "Event not found." });
-    if (!eventIsListed(ev, Date.now())) return res.status(400).json({ error: "This show is over." });
-    const on = !(req.body && (req.body.on === false || req.body.on === 0 || req.body.on === "0" || req.body.on === "false"));
-    if (on) {
-      await db().prepare(`INSERT OR IGNORE INTO lineup_notify (user_id, event_id, created_at, notified_at) VALUES (?,?,?,'')`).run(req.user.id, ev.id, new Date().toISOString());
-      kick();
-    } else {
-      await db().prepare(`DELETE FROM lineup_notify WHERE user_id=? AND event_id=?`).run(req.user.id, ev.id);
-    }
-    const row = await db().prepare(`SELECT notified_at FROM lineup_notify WHERE user_id=? AND event_id=?`).get(req.user.id, ev.id);
-    res.json({ ok: true, notifyMe: Boolean(row) && !row.notified_at, notified: Boolean(row && row.notified_at) });
-  });
-
-  app.delete("/api/admin/sets/:id", auth, async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const row = await db().prepare(`SELECT * FROM sets_lineup WHERE id=?`).get(Number(req.params.id));
-    if (!row) return res.status(404).json({ error: "Set not found." });
-    await db().prepare(`DELETE FROM sets_catching WHERE set_id=?`).run(row.id);
-    await db().prepare(`DELETE FROM sets_lineup WHERE id=?`).run(row.id);
-    res.json({ ok: true });
-  });
 }
 
 module.exports = {

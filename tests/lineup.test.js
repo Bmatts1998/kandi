@@ -94,15 +94,36 @@ describe("lineup helpers", () => {
   test("lineup summary reports status, count, and multi-stage", () => {
     const ev = { id: "e1", artists: ["A", "B", "C", "D"] };
     let s = sets.buildLineupSummary(ev, [{ artist: "A" }], new Map());
-    assert.equal(s.status, "tba");
+    assert.equal(s.status, "artists");
     assert.equal(s.artistCount, 4);
     assert.match(s.summary, /^A · B · C \+1$/);
-    s = sets.buildLineupSummary(ev, [{ artist: "A", startsAt: "x", stage: "Main" }, { artist: "B", startsAt: "y", stage: "Cave" }], new Map([["e1", "on"]]));
+    assert.equal(s.notifyMe, undefined);
+    s = sets.buildLineupSummary(ev, [{ artist: "A", startsAt: "x", stage: "Main" }, { artist: "B", startsAt: "y", stage: "Cave" }], new Map());
     assert.equal(s.status, "posted");
     assert.equal(s.timedCount, 2);
     assert.equal(s.multiStage, true);
-    assert.equal(s.notifyMe, true);
     assert.equal(sets.buildLineupSummary({ id: "e2", artists: [] }, [], new Map()).status, "none");
+  });
+
+  test("extractSetTimesFromHtml only accepts a published timetable, never doors/show start", () => {
+    const ev = { startsAt: START };
+    const table = `
+      <h2>Set times</h2>
+      <table>
+        <tr><th>Artist</th><th>Stage</th><th>Time</th><th>End</th></tr>
+        <tr><td>ELL</td><td>Main</td><td>9:00 PM</td><td>10:00 PM</td></tr>
+        <tr><td>BENNY</td><td>Main</td><td>10:00 PM</td><td>11:30 PM</td></tr>
+        <tr><td>BISCITS</td><td>Main</td><td>11:30 PM</td><td>1:00 AM</td></tr>
+      </table>`;
+    const rows = L.extractSetTimesFromHtml(table, ev);
+    assert.equal(rows.length, 3, JSON.stringify(rows));
+    assert.equal(rows[0].artist, "ELL");
+    assert.equal(rows[0].start, "9:00 PM");
+    assert.equal(rows[2].artist, "BISCITS");
+    assert.equal(rows[2].end, "1:00 AM");
+
+    const doorsOnly = "<h1>BISCITS</h1><p>Start Time: 9:00 pm</p><p>Doors at 9:00 pm</p><p>BENNY, ELL</p>";
+    assert.deepEqual(L.extractSetTimesFromHtml(doorsOnly, ev), []);
   });
 });
 
@@ -175,36 +196,15 @@ describe("show lineup API", () => {
     const names = r.data.sets.map((s) => s.artist);
     assert.deepEqual(names.slice().sort(), ["Aydo8", "BENNY", "Blanke", "ELL", "Virtual Riot"].sort());
     assert.ok(r.data.sets.every((s) => !s.startsAt), "no set shows the show start time");
-    assert.equal(r.data.lineup.status, "tba");
+    assert.equal(r.data.lineup.status, "artists");
     assert.equal(r.data.lineup.artistCount, 5);
 
     r = await boston("GET", "/api/events");
     const vr = (r.data.events || []).find((e) => e.id === "lu-vr");
     assert.ok(vr && vr.lineup, "event cards carry lineup summary");
-    assert.equal(vr.lineup.status, "tba");
+    assert.equal(vr.lineup.status, "artists");
     const empty = (r.data.events || []).find((e) => e.id === "lu-empty");
     assert.equal(empty.lineup.status, "none");
-  });
-
-  test("admin can fix a time, clear it, and bulk-paste a lineup", async () => {
-    const boston = client(srv.base);
-    await boston("POST", "/api/login", { username: "boston", password: "test-pass-123" });
-    let r = await boston("GET", "/api/events/lu-vr/sets");
-    const aydo = r.data.sets.find((s) => s.artist === "Aydo8");
-    r = await boston("PUT", "/api/admin/sets/" + aydo.id, { stage: "Main", startsAt: "9:00 PM", endsAt: "10:00 PM" });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.equal(r.data.set.startLabel, "9:00 PM");
-    assert.equal(r.data.set.stage, "Main");
-    r = await boston("PUT", "/api/admin/sets/" + aydo.id, { startsAt: "", endsAt: "" });
-    assert.equal(r.status, 200);
-    assert.equal(r.data.set.startLabel || "", "");
-    r = await boston("POST", "/api/admin/events/lu-vr/sets/bulk", { text: "Aydo8 | Main | 9:00 PM | 10:00 PM\nBENNY | Cave | 9:30 PM\nNew Opener | Main | 8:00 PM\n" });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.ok(r.data.updated >= 2 && r.data.added >= 1, JSON.stringify(r.data));
-    r = await boston("GET", "/api/events/lu-vr/sets");
-    assert.equal(r.data.sets.length, 6);
-    assert.equal(r.data.lineup.status, "posted");
-    assert.equal(r.data.lineup.multiStage, true);
   });
 
   test("a resync keeps headliner/support roles set by the importer", async () => {
@@ -218,60 +218,48 @@ describe("show lineup API", () => {
     assert.equal(r.data.sets.find((s) => s.artist === "Virtual Riot").role, "headliner");
   });
 
-  test("a resync keeps admin-entered times", async () => {
+  test("imported timetable times show, survive a resync, and cannot be edited by hand", async () => {
     const boston = client(srv.base);
     await boston("POST", "/api/login", { username: "boston", password: "test-pass-123" });
+    let r = await boston("GET", "/api/events/lu-vr/sets");
+    const aydo = r.data.sets.find((s) => s.artist === "Aydo8");
+    assert.ok(aydo && aydo.id);
+    r = await boston("PUT", "/api/admin/sets/" + aydo.id, { stage: "Main", startsAt: "9:00 PM", endsAt: "10:00 PM" });
+    assert.ok([404, 405].includes(r.status), "admin time edits are gone: " + r.status);
+    r = await boston("POST", "/api/admin/events/lu-vr/sets/bulk", { text: "Aydo8 | Main | 9:00 PM | 10:00 PM\n" });
+    assert.ok([404, 405].includes(r.status));
+    r = await boston("POST", "/api/admin/events/lu-vr/sets", { artist: "New Opener", startsAt: "8:00 PM" });
+    assert.ok([404, 405].includes(r.status));
+    r = await boston("POST", "/api/events/lu-vr/sets", { artist: "New Opener", startsAt: "8:00 PM" });
+    assert.equal(r.status, 403);
+
+    const start = new Date(Date.parse(startIso) + 90 * 60000).toISOString();
+    const end = new Date(Date.parse(startIso) + 150 * 60000).toISOString();
+    const raw = new DatabaseSync(srv.dbPath);
+    raw.prepare(`UPDATE sets_lineup SET stage='Main', starts_at=?, ends_at=? WHERE event_id='lu-vr' AND artist='Aydo8'`).run(start, end);
+    raw.close();
+    r = await boston("GET", "/api/events/lu-vr/sets");
+    const timed = r.data.sets.find((s) => s.artist === "Aydo8");
+    assert.ok(timed.startsAt, JSON.stringify(timed));
+    assert.equal(r.data.lineup.status, "posted");
     await boston("POST", "/api/admin/lineups/resync", {});
-    const r = await boston("GET", "/api/events/lu-vr/sets");
-    assert.ok(r.data.sets.find((s) => s.artist === "Aydo8").startLabel === "9:00 PM");
+    r = await boston("GET", "/api/events/lu-vr/sets");
+    const again = r.data.sets.find((s) => s.artist === "Aydo8");
+    assert.ok(again.startsAt, "real imported times survive a resync with no new timetable");
     assert.equal(r.data.sets.filter((s) => s.artist === "Aydo8").length, 1);
   });
 
-  test("Notify me: on/off, and one in-app notification once times post", async () => {
-    const boston = client(srv.base);
-    await boston("POST", "/api/login", { username: "boston", password: "test-pass-123" });
-    const fan = client(srv.base);
-    let r = await fan("POST", "/api/signup", signup("lufan"));
-    assert.equal(r.status, 200, r.data.error);
-    r = await fan("POST", "/api/events/lu-empty/lineup-notify", { on: true });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.equal(r.data.notifyMe, true);
-    r = await fan("GET", "/api/events");
-    assert.equal(r.data.events.find((e) => e.id === "lu-empty").lineup.notifyMe, true);
-    r = await fan("POST", "/api/events/lu-empty/lineup-notify", { on: false });
-    assert.equal(r.data.notifyMe, false);
-    r = await fan("POST", "/api/events/lu-empty/lineup-notify", { on: true });
-    assert.equal(r.data.notifyMe, true);
-
-    // Not notified while the show has no real set times.
-    await new Promise((res) => setTimeout(res, 900));
-    r = await fan("GET", "/api/notifications");
-    assert.ok(!(r.data.notifications || []).some((n) => n.kind === "lineup_times"));
-
-    r = await boston("POST", "/api/admin/events/lu-empty/sets", { artist: "Headliner", stage: "Main", startsAt: "11:00 PM" });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    let found;
-    for (let i = 0; i < 20 && !found; i++) {
-      await new Promise((res) => setTimeout(res, 300));
-      const n = await fan("GET", "/api/notifications");
-      found = (n.data.notifications || []).filter((x) => x.kind === "lineup_times");
-      if (!found.length) found = null;
-    }
-    assert.ok(found && found.length === 1, "expected exactly one lineup_times notification");
-    assert.equal(found[0].eventId, "lu-empty");
-    r = await fan("GET", "/api/events");
-    assert.equal(r.data.events.find((e) => e.id === "lu-empty").lineup.notified, true);
-  });
-
-  test("members can't reach admin lineup tools; notify needs login", async () => {
+  test("members can't reach admin lineup tools or edit times", async () => {
     const anon = client(srv.base);
     let r = await anon("POST", "/api/events/lu-vr/lineup-notify", { on: true });
-    assert.equal(r.status, 401);
+    assert.ok([401, 404].includes(r.status));
     const m = client(srv.base);
     await m("POST", "/api/signup", signup("lumember"));
     r = await m("POST", "/api/admin/lineups/resync", {});
     assert.ok([401, 403, 404].includes(r.status));
     r = await m("POST", "/api/admin/events/lu-vr/sets/bulk", { text: "X" });
     assert.ok([401, 403, 404].includes(r.status));
+    r = await m("POST", "/api/events/lu-vr/sets", { artist: "X", startsAt: "9:00 PM" });
+    assert.equal(r.status, 403);
   });
 });

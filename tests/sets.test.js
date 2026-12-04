@@ -144,7 +144,7 @@ describe("set-time matching API", () => {
   });
   after(() => srv && srv.stop());
 
-  test("admin can add a set, going users can star it, members can never add or edit sets", async () => {
+  test("imported sets can be starred; members and admins can never add or edit sets by hand", async () => {
     const boston = client(srv.base);
     const alice = client(srv.base);
     const bob = client(srv.base);
@@ -173,20 +173,29 @@ describe("set-time matching API", () => {
     assert.equal(r.status, 200);
     assert.equal((r.data.sets || []).length, 0, "nothing was added by a member");
 
+    // Times and artists come from import, not from an editor (admin included).
     r = await boston("POST", "/api/admin/events/sets-test-yheti/sets", { artist: "Yheti", startsAt: "12:30 AM", endsAt: "2:00 AM" });
+    assert.ok([403, 404].includes(r.status), "admin cannot add set times by hand: " + r.status);
+    const raw = new DatabaseSync(srv.dbPath);
+    raw.prepare(`INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, import_key, sort_order) VALUES (?,?,?,?,?,'approved','import',?,?)`).run(
+      "sets-test-yheti", "Yheti", "", "2027-03-21T00:30:00-06:00", "2027-03-21T02:00:00-06:00", "yheti|", 1
+    );
+    raw.prepare(`INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, import_key, sort_order) VALUES (?,?,?,?,?,'approved','import',?,?)`).run(
+      "sets-test-yheti", "Toadface", "", "2027-03-20T23:00:00-06:00", "2027-03-21T00:30:00-06:00", "toadface|", 0
+    );
+    raw.close();
+    r = await alice("GET", "/api/events/sets-test-yheti/sets");
     assert.equal(r.status, 200, r.data.error);
-    assert.equal(r.data.set.status, "approved");
-    const yhetiId = r.data.set.id;
-    assert.equal(r.data.set.startLabel, "12:30 AM");
-
-    r = await boston("POST", "/api/admin/events/sets-test-yheti/sets", { artist: "Toadface", startsAt: "11:00 PM", endsAt: "12:30 AM" });
-    assert.equal(r.status, 200, r.data.error);
-    assert.equal(r.data.set.status, "approved");
-    const toadId = r.data.set.id;
+    const yhetiId = r.data.sets.find((s) => s.artist === "Yheti").id;
+    const toadId = r.data.sets.find((s) => s.artist === "Toadface").id;
+    assert.ok(yhetiId && toadId);
+    assert.equal(r.data.sets.find((s) => s.artist === "Yheti").startLabel, "12:30 AM");
     r = await alice("PUT", "/api/admin/sets/" + toadId, { artist: "Hacked" });
     assert.ok([401, 403, 404].includes(r.status));
     r = await alice("DELETE", "/api/admin/sets/" + toadId);
     assert.ok([401, 403, 404].includes(r.status));
+    r = await boston("PUT", "/api/admin/sets/" + toadId, { startsAt: "1:00 AM" });
+    assert.ok([403, 404].includes(r.status), "admin cannot edit times: " + r.status);
 
     r = await alice("POST", "/api/sets/" + yhetiId + "/catch", { catching: true });
     assert.equal(r.status, 200, r.data.error);

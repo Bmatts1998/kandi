@@ -307,9 +307,86 @@ async function lineupNotifications(db, userId) {
   }
 }
 
+
+// Pull per-artist times only from a page that clearly publishes a timetable
+// (a "Set times" / "Timetable" heading, or a table with artist + time columns).
+// Doors / show-start alone never count. Never invent or guess.
+const SET_TIMES_HEADING_RE = /(?:^|\n|<h[1-6][^>]*>|<p[^>]*>|<strong[^>]*>|<b[^>]*>)\s*(set\s*times?|time\s*tables?|timetables?|running\s*order|stage\s*times?)\s*(?:[:.\-–—]|<|$)/i;
+
+function cellText(html) {
+  return String(html || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|\u00a0/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&[a-z]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractSetTimesFromHtml(html, ev) {
+  const raw = String(html || "");
+  if (!raw.trim()) return [];
+  const stripped = raw.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>/gi, " ");
+  const plain = cellText(stripped);
+  const hasHeading = SET_TIMES_HEADING_RE.test(plain);
+  const out = [];
+  const seen = new Set();
+  const push = (row) => {
+    if (!row || !row.artist) return;
+    if (NOT_ARTIST_RE.test(row.artist) || /^(doors|start time|show start|end time)$/i.test(row.artist)) return;
+    const key = normName(row.artist) + "|" + (row.start || "") + "|" + (row.stage || "");
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ artist: row.artist, stage: row.stage || "", start: row.start || "", end: row.end || "" });
+  };
+
+  const tables = stripped.match(/<table[\s\S]*?<\/table>/gi) || [];
+  for (const table of tables) {
+    const trs = table.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+    if (!trs.length) continue;
+    const headerCells = (trs[0].match(/<t[hd][\s\S]*?<\/t[hd]>/gi) || []).map(cellText);
+    const header = headerCells.map((h) => h.toLowerCase());
+    const timeIdx = header.findIndex((h) => /\b(time|start|begins?)\b/.test(h) && !/\b(door|ticket|sale|age)\b/.test(h));
+    const artistIdx = header.findIndex((h) => /\b(artist|act|dj|performer|name|talent)\b/.test(h));
+    const stageIdx = header.findIndex((h) => /\b(stage|room|area|venue|booth)\b/.test(h));
+    const endIdx = header.findIndex((h) => /\b(end|finish|until)\b/.test(h));
+    if (timeIdx < 0 || artistIdx < 0) continue;
+    for (const tr of trs.slice(1)) {
+      const cells = (tr.match(/<t[hd][\s\S]*?<\/t[hd]>/gi) || []).map(cellText);
+      if (!cells[artistIdx]) continue;
+      const parsed = parseBulkLine([
+        cells[artistIdx],
+        stageIdx >= 0 ? cells[stageIdx] : "",
+        cells[timeIdx] || "",
+        endIdx >= 0 ? cells[endIdx] : "",
+      ].filter(Boolean).join(" | "));
+      if (parsed) push({ ...parsed, stage: parsed.stage || (stageIdx >= 0 ? cells[stageIdx] : "") });
+    }
+  }
+
+  if (hasHeading) {
+    // Text after the first timetable heading, until the next all-caps section or a far break.
+    const idx = plain.search(SET_TIMES_HEADING_RE);
+    const chunk = idx >= 0 ? plain.slice(idx, idx + 2500) : "";
+    const lines = chunk.split(/(?<=\w)\s+(?=[A-Z0-9])/).join("\n").split(/\n+/);
+    // Also split on obvious row breaks
+    const blob = chunk.replace(/\s{2,}/g, "\n");
+    const parsed = parseBulkSets(blob);
+    for (const row of parsed.rows || []) {
+      if (row.start) push(row);
+    }
+  }
+
+  // Only accept a scrape if at least one row has a time, and not every time is a lone doors/show-start copy.
+  const timed = out.filter((r) => r.start);
+  if (!timed.length) return [];
+  return out;
+}
+
 module.exports = {
   createLineupNotifier,
   lineupNotifications,
+  extractSetTimesFromHtml,
   TZ,
   isPlaceholderTime,
   cleanSetTimes,

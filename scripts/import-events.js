@@ -18,7 +18,7 @@ const { URL } = require("url");
 
 const ROOT = path.join(__dirname, "..");
 const { eventKey } = require("../src/event-key");
-const { lineupFromSource, syncImportedSets } = require("../src/sets");
+const { lineupFromSource, syncImportedSets, parseSetDateTime } = require("../src/sets");
 const lineupLib = require("../src/lineup");
 const JSON_PATH = path.join(ROOT, "data", "slc-events-2026.json");
 const USER_AGENT = "KandiEventBot/1.0 (+https://github.com/Bmatts1998/kandi)";
@@ -1139,6 +1139,77 @@ async function enrichVenueSupport(events) {
   console.log("venue pages: " + targets.length + " checked, " + added + " support acts added");
 }
 
+
+function isWithinDayOfWindow(startsAt, now) {
+  const t = Date.parse(startsAt || "");
+  if (!Number.isFinite(t)) return false;
+  const n = now || Date.now();
+  return t >= n - 6 * 3600 * 1000 && t <= n + 48 * 3600 * 1000;
+}
+
+function applyPageSetTimes(ev, html) {
+  const rows = lineupLib.extractSetTimesFromHtml(html, ev);
+  if (!rows.length) return 0;
+  const lineup = [];
+  for (const row of rows) {
+    const startsAt = parseSetDateTime(row.start, ev.startsAt) || "";
+    const endsAt = parseSetDateTime(row.end, ev.startsAt) || "";
+    if (startsAt && ev.startsAt && lineupLib.isPlaceholderTime(startsAt, ev.startsAt) && rows.filter((r) => r.start).length < 2) {
+      // A single time that is just the show start is not a timetable.
+      continue;
+    }
+    lineup.push({
+      artist: row.artist,
+      stage: row.stage || "",
+      startsAt,
+      endsAt,
+    });
+  }
+  const timed = lineup.filter((s) => s.startsAt && !lineupLib.isPlaceholderTime(s.startsAt, ev.startsAt));
+  if (!timed.length) return 0;
+  const existing = Array.isArray(ev.lineup) ? ev.lineup.filter((s) => s && (s.startsAt || s.starts_at)) : [];
+  if (timed.length >= existing.length) ev.lineup = lineup;
+  return timed.length;
+}
+
+async function enrichDayOfSetTimes(events) {
+  const targets = (events || []).filter((ev) => isWithinDayOfWindow(ev.startsAt));
+  if (!targets.length) {
+    console.log("day-of set times: no shows in the next 48 hours");
+    return { shows: 0, timed: 0 };
+  }
+  let timedArtists = 0;
+  let showsWithTimes = 0;
+  let i = 0;
+  async function worker() {
+    while (i < targets.length) {
+      const ev = targets[i++];
+      const urls = [];
+      for (const u of [ev.sourceUrl, ev.ticketUrl]) {
+        if (!u || urls.includes(u)) continue;
+        try { new URL(u); urls.push(u); } catch { /* skip */ }
+      }
+      let got = 0;
+      for (const url of urls) {
+        try {
+          const { status, text } = await fetchText(url);
+          if (status !== 200 || !text) continue;
+          got = Math.max(got, applyPageSetTimes(ev, text));
+        } catch (err) {
+          console.log("day-of page skipped for " + ev.name + ": " + (err.message || err));
+        }
+      }
+      if (got) {
+        showsWithTimes += 1;
+        timedArtists += got;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  console.log("day-of set times: " + targets.length + " shows checked, " + showsWithTimes + " with a published timetable, " + timedArtists + " artists timed");
+  return { shows: targets.length, timed: timedArtists, showsWithTimes };
+}
+
 async function main() {
   loadEnv();
   const args = new Set(process.argv.slice(2));
@@ -1165,6 +1236,7 @@ async function main() {
 
   const events = mergeEvents(sourceResults.map((s) => ({ source: s.id, events: s.events || [] })));
   if (!noLive) await enrichVenueSupport(events);
+  if (!noLive) await enrichDayOfSetTimes(events);
 
   for (const s of sourceResults) {
     const flag = s.skipped ? "skipped" : (s.ok ? "ok" : "FAIL");
