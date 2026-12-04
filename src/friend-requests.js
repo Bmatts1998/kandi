@@ -1,0 +1,269 @@
+"use strict";
+
+// Friend requests: "Add friend" from the Invite screen and profiles.
+//
+// Rules (same spirit as follow-rules.js): no open people directory. You can search the
+// people you're already connected with (matches, people you follow, people who follow you)
+// and look up one member by their exact @username. Nothing is browsable or enumerable.
+// A request has to be accepted by the other person; accepting makes you friends (a
+// "friend" match), which unlocks chat, show invites and following. Blocks, bans, minors,
+// locked and demo accounts are never shown or reachable.
+
+const { isAdult } = require("./meetup");
+const mailer = require("./email");
+const followRules = require("./follow-rules");
+const { allowedModes, visibleInMode } = require("./meet-intent");
+
+const DECLINE_COOLDOWN_MS = 30 * 24 * 3600 * 1000;
+const MAX_PENDING_OUT = 25;
+const MAX_PENDING_IN = 200;
+
+const hits = new Map();
+function rateOk(key, max, windowMs) {
+  const now = Date.now();
+  const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  if (list.length >= max) return false;
+  list.push(now);
+  hits.set(key, list);
+  if (hits.size > 5000) hits.clear();
+  return true;
+}
+
+function pair(a, b) { return Number(a) < Number(b) ? [Number(a), Number(b)] : [Number(b), Number(a)]; }
+
+function compactPerson(publicUser, u, extra) {
+  const p = publicUser(u);
+  return Object.assign({
+    id: p.id,
+    name: p.name,
+    username: p.username,
+    age: p.age,
+    photos: (p.photos || []).slice(0, 1),
+    verified: Boolean(p.verified),
+  }, extra || {});
+}
+
+function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, blockIfSelfieRequired }) {
+  const db = () => getDb();
+  let ready = null;
+  function ensureTables() {
+    if (!ready) {
+      ready = (async () => {
+        await db().exec(`CREATE TABLE IF NOT EXISTS friend_requests (
+          from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT, responded_at TEXT, PRIMARY KEY (from_id, to_id))`);
+      })().catch((err) => { ready = null; throw err; });
+    }
+    return ready;
+  }
+
+  async function getUser(id) {
+    return db().prepare(`SELECT * FROM users WHERE id=?`).get(Number(id));
+  }
+  async function matchBetween(a, b) {
+    const [x, y] = pair(a, b);
+    return db().prepare(`SELECT * FROM matches WHERE a_id=? AND b_id=?`).get(x, y);
+  }
+  async function requestRow(from, to) {
+    return db().prepare(`SELECT * FROM friend_requests WHERE from_id=? AND to_id=?`).get(Number(from), Number(to));
+  }
+
+  // Can `me` and `other` become friends at all? (Never reveals why.)
+  function reachable(me, other, blocked) {
+    if (!me || !other) return false;
+    if (Number(me.id) === Number(other.id)) return false;
+    if (blocked.has(Number(other.id))) return false;
+    if (!isAdult(me) || !isAdult(other)) return false;
+    if (mailer.isLocked(other)) return false;
+    // Demo accounts and real members never see each other.
+    if (Boolean(Number(me.is_demo)) !== Boolean(Number(other.is_demo))) return false;
+    // Friends mode has to be open on both sides.
+    if (!allowedModes(me).includes("friends") || !allowedModes(other).includes("friends")) return false;
+    return visibleInMode(me, other, "friends") && visibleInMode(other, me, "friends");
+  }
+
+  // One of: matched | pending_in | pending_out | can_add
+  async function stateFor(me, other, blocked) {
+    const m = await matchBetween(me.id, other.id);
+    if (m) return { state: "matched", matchId: m.id, matchKind: m.match_kind || "" };
+    if (!reachable(me, other, blocked)) return null;
+    const inc = await requestRow(other.id, me.id);
+    if (inc && inc.status === "pending") return { state: "pending_in", requestFrom: Number(other.id) };
+    const out = await requestRow(me.id, other.id);
+    if (out) {
+      const age = Date.now() - Date.parse(out.responded_at || out.created_at || 0);
+      if (out.status === "pending") return { state: "pending_out" };
+      // Declined: look like "sent" for a month so nobody can tell, and nobody can keep nagging.
+      if (out.status === "declined" && Number.isFinite(age) && age < DECLINE_COOLDOWN_MS) return { state: "pending_out" };
+    }
+    if (await followRules.isUnmatchedPair(db(), me.id, other.id)) return { state: "pending_out" };
+    return { state: "can_add" };
+  }
+
+  async function connectionIds(meId) {
+    const rows = await db().prepare(`
+      SELECT b_id AS id FROM matches WHERE a_id=?
+      UNION SELECT a_id FROM matches WHERE b_id=?
+      UNION SELECT following_id FROM follows WHERE follower_id=?
+      UNION SELECT follower_id FROM follows WHERE following_id=?`).all(meId, meId, meId, meId);
+    return new Set(rows.map((r) => Number(r.id)));
+  }
+
+  async function listRequests(me, blocked) {
+    await ensureTables();
+    const inRows = await db().prepare(`SELECT * FROM friend_requests WHERE to_id=? AND status='pending' ORDER BY created_at DESC LIMIT 60`).all(me.id);
+    const outRows = await db().prepare(`SELECT * FROM friend_requests WHERE from_id=? AND status='pending' ORDER BY created_at DESC LIMIT 60`).all(me.id);
+    const incoming = [];
+    for (const r of inRows) {
+      const u = await getUser(r.from_id);
+      if (!u || !reachable(me, u, blocked) || await matchBetween(me.id, u.id)) continue;
+      incoming.push({ from: compactPerson(publicUser, u), at: r.created_at });
+    }
+    const outgoing = [];
+    for (const r of outRows) {
+      const u = await getUser(r.to_id);
+      if (!u || !reachable(me, u, blocked) || await matchBetween(me.id, u.id)) continue;
+      outgoing.push({ to: compactPerson(publicUser, u), at: r.created_at });
+    }
+    return { incoming, outgoing };
+  }
+
+  app.get("/api/friends/requests", auth, async (req, res) => {
+    const blocked = await blockedSet(req.user.id);
+    const { incoming, outgoing } = await listRequests(req.user, blocked);
+    res.json({ incoming, outgoing, incomingCount: incoming.length });
+  });
+
+  // Search: your own connections by name/username, or one exact @username. Never a directory.
+  app.get("/api/friends/search", auth, async (req, res) => {
+    await ensureTables();
+    if (!rateOk("fsearch:" + req.user.id, 40, 10 * 60000)) return res.status(429).json({ error: "Slow down a little and try again in a few minutes." });
+    const raw = String(req.query.q || "").trim().replace(/^@/, "").toLowerCase().slice(0, 40);
+    if (raw.length < 2) return res.json({ people: [], minChars: 2 });
+    const me = req.user;
+    const blocked = await blockedSet(me.id);
+    const conns = await connectionIds(me.id);
+    const found = new Map();
+    for (const id of conns) {
+      const u = await getUser(id);
+      if (!u) continue;
+      if (!String(u.name || "").toLowerCase().includes(raw) && !String(u.username || "").toLowerCase().includes(raw)) continue;
+      const st = await stateFor(me, u, blocked);
+      if (!st) continue;
+      found.set(Number(u.id), compactPerson(publicUser, u, st));
+      if (found.size >= 15) break;
+    }
+    // Exact @username lookup for someone you're not connected to yet (3+ characters).
+    let exact = false;
+    if (raw.length >= 3 && /^[a-z0-9._-]+$/.test(raw)) {
+      const u = await db().prepare(`SELECT * FROM users WHERE lower(username)=?`).get(raw);
+      if (u && !found.has(Number(u.id))) {
+        const st = await stateFor(me, u, blocked);
+        if (st) { found.set(Number(u.id), compactPerson(publicUser, u, st)); exact = true; }
+      }
+    }
+    res.json({ people: Array.from(found.values()), exact });
+  });
+
+  app.get("/api/friends/state/:userId", auth, async (req, res) => {
+    await ensureTables();
+    const other = await getUser(req.params.userId);
+    if (!other) return res.json({ state: "none" });
+    const st = await stateFor(req.user, other, await blockedSet(req.user.id));
+    res.json(st || { state: "none" });
+  });
+
+  async function makeFriends(me, other) {
+    const [a, b] = pair(me.id, other.id);
+    let m = await matchBetween(a, b);
+    if (!m) {
+      const info = await db().prepare(`INSERT INTO matches (a_id, b_id, match_kind) VALUES (?,?,?)`).run(a, b, "friend");
+      try { await followRules.clearUnmatched(db(), a, b); } catch (_) {}
+      m = await db().prepare(`SELECT * FROM matches WHERE id=?`).get(Number(info.lastInsertRowid));
+    }
+    await db().prepare(`DELETE FROM friend_requests WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(a, b, b, a);
+    return m;
+  }
+
+  app.post("/api/friends/request", auth, async (req, res) => {
+    await ensureTables();
+    if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
+    const me = req.user;
+    const toId = Number(req.body && req.body.userId);
+    if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return res.status(400).json({ error: "Pick someone to add." });
+    if (!rateOk("freq-h:" + me.id, 10, 3600000) || !rateOk("freq-d:" + me.id, 30, 86400000)) {
+      return res.status(429).json({ error: "That's a lot of friend requests. Try again later." });
+    }
+    const other = await getUser(toId);
+    const blocked = await blockedSet(me.id);
+    const st = other ? await stateFor(me, other, blocked) : null;
+    if (!st) return res.status(404).json({ error: "That person isn't available." });
+    if (st.state === "matched") return res.json({ ok: true, state: "matched", matchId: st.matchId });
+    if (st.state === "pending_out") return res.json({ ok: true, state: "pending_out" });
+    if (st.state === "pending_in") {
+      // They already asked you; adding them back is accepting.
+      const m = await makeFriends(me, other);
+      broadcastToUser(other.id, { type: "match", user: publicUser(me), matchId: m.id, matchKind: "friend" });
+      return res.json({ ok: true, state: "matched", matchId: m.id });
+    }
+    const pendingOut = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE from_id=? AND status='pending'`).get(me.id);
+    if (Number(pendingOut && pendingOut.c) >= MAX_PENDING_OUT) {
+      return res.status(429).json({ error: "You have a lot of requests waiting. Wait for some to be answered." });
+    }
+    const pendingIn = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE to_id=? AND status='pending'`).get(other.id);
+    if (Number(pendingIn && pendingIn.c) >= MAX_PENDING_IN) return res.json({ ok: true, state: "pending_out" });
+    await db().prepare(`DELETE FROM friend_requests WHERE from_id=? AND to_id=?`).run(me.id, other.id);
+    await db().prepare(`INSERT INTO friend_requests (from_id, to_id, status, created_at) VALUES (?,?,?,?)`).run(me.id, other.id, "pending", new Date().toISOString());
+    broadcastToUser(other.id, { type: "friend-request", from: compactPerson(publicUser, me) });
+    res.json({ ok: true, state: "pending_out" });
+  });
+
+  app.post("/api/friends/requests/:fromId/respond", auth, async (req, res) => {
+    await ensureTables();
+    const me = req.user;
+    const fromId = Number(req.params.fromId);
+    const row = Number.isInteger(fromId) ? await requestRow(fromId, me.id) : null;
+    if (!row || row.status !== "pending") return res.status(404).json({ error: "That request isn't there anymore." });
+    const accept = Boolean(req.body && (req.body.accept === true || req.body.accept === "true" || req.body.response === "accept"));
+    if (!accept) {
+      await db().prepare(`UPDATE friend_requests SET status='declined', responded_at=? WHERE from_id=? AND to_id=?`).run(new Date().toISOString(), fromId, me.id);
+      return res.json({ ok: true, state: "declined" });
+    }
+    if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
+    const other = await getUser(fromId);
+    const blocked = await blockedSet(me.id);
+    if (!other || !reachable(me, other, blocked)) return res.status(404).json({ error: "That person isn't available." });
+    const m = await makeFriends(me, other);
+    broadcastToUser(other.id, { type: "match", user: publicUser(me), matchId: m.id, matchKind: "friend" });
+    res.json({ ok: true, state: "matched", matchId: m.id, person: compactPerson(publicUser, other) });
+  });
+
+  app.delete("/api/friends/request/:toId", auth, async (req, res) => {
+    await ensureTables();
+    await db().prepare(`DELETE FROM friend_requests WHERE from_id=? AND to_id=? AND status='pending'`).run(req.user.id, Number(req.params.toId));
+    res.json({ ok: true });
+  });
+
+  // Entries for the Notifications list.
+  async function notifications(meId, { blockedSet: blockedFn } = {}) {
+    await ensureTables();
+    const blocked = await (blockedFn || blockedSet)(meId);
+    const rows = await db().prepare(`SELECT from_id, created_at FROM friend_requests WHERE to_id=? AND status='pending' ORDER BY created_at DESC LIMIT 20`).all(meId);
+    const out = [];
+    for (const r of rows) {
+      if (blocked.has(Number(r.from_id))) continue;
+      out.push({ kind: "friend_request", fromId: Number(r.from_id), at: r.created_at });
+    }
+    return out;
+  }
+
+  // Cleanup when an account is deleted.
+  async function deleteUserData(userId) {
+    await ensureTables();
+    await db().prepare(`DELETE FROM friend_requests WHERE from_id=? OR to_id=?`).run(Number(userId), Number(userId));
+  }
+
+  return { ensureTables, notifications, deleteUserData };
+}
+
+module.exports = { installFriendRequests };

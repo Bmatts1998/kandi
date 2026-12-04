@@ -86,6 +86,17 @@ function describeEvent(payload, opts) {
       data: { type: "match", userId: String(payload.user.id), matchId: payload.matchId != null ? String(payload.matchId) : "" },
     };
   }
+  if (type === "friend-request" && payload.from) {
+    const who = firstName(payload.from.name) || "Someone";
+    return {
+      kind: "match",
+      title: "Raveheart",
+      body: who + " wants to be friends",
+      actorId: Number(payload.from.id),
+      collapse: "friend-req-" + payload.from.id,
+      data: { type: "friend-request", userId: String(payload.from.id) },
+    };
+  }
   if (type === "admin-report") {
     return {
       kind: "report",

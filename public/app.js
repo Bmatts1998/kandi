@@ -1786,12 +1786,15 @@
     safetyAlert: null,
     crews: { mine: [], discover: [] },
     crewInbox: { invites: [], requests: [] },
+    friendReqs: { incoming: [], outgoing: [] },
+    friendSearch: { q: "", people: [], done: false, busy: false },
+    profileFriend: null,
     group: null,
     groupMessages: [],
     crewBadges: {},
     profileCrews: [],
     crewPeople: [],
-    drafts: { user: "", pass: "", name: "", age: "", dateOfBirth: "", email: "", gender: "", forgotLogin: "", verifyEmail: "", setEmail: "", comment: "", chat: "", promptQ: "", promptA: "", caption: "", postEvent: "", postPreview: "", commentText: "", reportReason: "", editName: "", editBio: "", editAge: "", editFavoriteArtists: "", editFavoriteFestival: "", editFavoriteVenue: "", editFavoriteHangout: "", editRaveTotem: "", editYearsRaving: "", filterAgeMin: "18", filterAgeMax: "99", claimPreview: "", storyText: "", storyEvent: "", storyReply: "", crewName: "", crewBio: "", crewScene: "", crewEmoji: "🧡", crewJoinMode: "public", crewSearch: "", crewChat: "", agreeTerms: false, safetyInterval: "120", safetyTime: "", safetyNote: "", safetyShareGps: false },
+    drafts: { user: "", pass: "", name: "", age: "", dateOfBirth: "", email: "", gender: "", forgotLogin: "", verifyEmail: "", setEmail: "", comment: "", chat: "", promptQ: "", promptA: "", caption: "", postEvent: "", postPreview: "", commentText: "", reportReason: "", editName: "", editBio: "", editAge: "", editFavoriteArtists: "", editFavoriteFestival: "", editFavoriteVenue: "", editFavoriteHangout: "", editRaveTotem: "", editYearsRaving: "", filterAgeMin: "18", filterAgeMax: "99", claimPreview: "", storyText: "", storyEvent: "", storyReply: "", crewName: "", crewBio: "", crewScene: "", crewEmoji: "🧡", crewJoinMode: "public", crewSearch: "", friendSearch: "", crewChat: "", agreeTerms: false, safetyInterval: "120", safetyTime: "", safetyNote: "", safetyShareGps: false },
     uploadingPhoto: false,
     uploadProgress: null,
     uploadError: "",
@@ -1912,7 +1915,7 @@
     const gcal = e.googleCalendarUrl
       ? `<a class="btn sm ghost event-cal-btn" href="${esc(e.googleCalendarUrl)}" target="_blank" rel="noopener noreferrer">Google Calendar</a>`
       : "";
-    const invite = `<button type="button" class="btn sm ghost" data-act="show-invite-open" data-id="${esc(e.id)}">Invite</button>`;
+    const invite = `<button type="button" class="btn sm ghost" data-act="show-invite-open" data-id="${esc(e.id)}">Invite friends</button>`;
     return `<div class="event-actions">${invite}${tix}${ics}${gcal}</div>`;
   }
 
@@ -1991,6 +1994,17 @@
     if (matched) return `<button type="button" class="btn sm primary" data-act="chat" data-id="${p.id}">Message</button>`;
     if (p.likedByMe || hasLiked(p.id)) return `<span class="tiny">${discoverMode() === "friends" ? "Added" : "Liked"}</span>`;
     return `<button type="button" class="btn sm primary" data-act="want-like" data-id="${p.id}" data-type="photo" data-target="0">${esc((meetCopy().likeButtonText && meetCopy().likeButtonText(discoverMode())) || (discoverMode() === "friends" ? "Add" : "Like"))}</button>`;
+  }
+  // Profile screen actions: friends get "Invite to a show"; everyone else gets "Add friend" (a request they accept).
+  function profileActions(u) {
+    const f = state.profileFriend && Number(state.profileFriend.id) === Number(u.id) ? state.profileFriend.state : "";
+    const matched = (state.matches || []).some((m) => m.user && Number(m.user.id) === Number(u.id));
+    if (matched) return `<button type="button" class="btn sm primary" data-act="chat" data-id="${u.id}">Message</button><button type="button" class="btn sm ghost" data-act="invite-person-show" data-id="${u.id}">Invite to a show</button>`;
+    const like = discoverMode() === "friends" && f === "can_add" ? "" : goerActions(u);
+    if (f === "can_add") return like + `<button type="button" class="btn sm primary" data-act="friend-add" data-id="${u.id}">Add friend</button>`;
+    if (f === "pending_in") return like + `<button type="button" class="btn sm primary" data-act="friend-accept" data-id="${u.id}">Accept friend request</button>`;
+    if (f === "pending_out") return like + `<span class="tiny friend-sent">Friend request sent</span>`;
+    return like;
   }
   function goerRow(p) {
     const note = p.openToMeet
@@ -2436,6 +2450,9 @@
       } else if (msg.type === "show-crew") {
         if (SC) SC.onWs(msg);
         if (CM) CM.onWs(msg);
+      } else if (msg.type === "friend-request") {
+        quiet(Promise.all([loadFriendReqs(), loadNotifs()]));
+        toast((msg.from && msg.from.name ? msg.from.name : "Someone") + " wants to be friends");
       } else if (msg.type === "crew-invite") {
         quiet(loadCrewInbox());
         if (msg.accepted && msg.group) toast("You're in " + msg.group.name);
@@ -3846,7 +3863,14 @@
     const get = (ty) => ((parts.find((p) => p.type === ty) || {}).value || "");
     return get("year") + "-" + get("month") + "-" + get("day") + "T" + get("hour") + ":" + get("minute");
   }
+  async function loadFriendReqs() {
+    try {
+      const d = await api("/api/friends/requests");
+      state.friendReqs = { incoming: d.incoming || [], outgoing: d.outgoing || [] };
+    } catch (_) { /* requests are optional */ }
+  }
   async function loadNotifs() {
+    loadFriendReqs();
     const data = await api("/api/notifications");
     state.notifs = data.notifications || [];
     state.notifUnread = data.unreadCount || 0;
@@ -4046,9 +4070,15 @@
     const badge = n ? `<span class="badge" aria-hidden="true">${n > 99 ? "99+" : n}</span>` : (fresh ? `<span class="badge dot" aria-hidden="true"></span>` : "");
     return `<button type="button" class="icon-btn nav-chats" data-act="tab" data-id="matches" aria-label="Chats${n ? ", " + n + " unread" : ""}">${kIcon("chat")}${badge}</button>`;
   }
+  // Invite entry in the top bar of every main page, in both nav modes. A dot-count shows
+  // friend requests waiting for you.
+  function inviteTopBtn() {
+    const n = (state.friendReqs && state.friendReqs.incoming || []).length;
+    const badge = n ? `<span class="badge" aria-hidden="true">${n > 9 ? "9+" : n}</span>` : "";
+    return `<button type="button" class="icon-btn nav-invite" data-act="open-invite" aria-label="Invite friends${n ? ", " + n + " friend request" + (n === 1 ? "" : "s") : ""}">${kIcon("users")}${badge}</button>`;
+  }
   function navTopBtns() {
-    const invite = `<button type="button" class="icon-btn nav-invite" data-act="open-invite" aria-label="Invite friends">${kIcon("users")}</button>`;
-    return invite + (state.tab === "matches" ? "" : navChatsBtn());
+    return inviteTopBtn() + (state.tab === "matches" ? "" : navChatsBtn());
   }
   function bellBtn() {
     const n = state.notifUnread;
@@ -4064,6 +4094,7 @@
       if (isFriendKind(n.matchKind)) return `You're friends now! Welcome ${who} to your crew.`;
       return `${matchKindLabel(n.matchKind) || "You matched"} with ${who}. Say hi!`;
     }
+    if (n.kind === "friend_request") return `${who} wants to be friends`;
     if (n.kind === "lineup_times") return `Set times are up for <strong>${esc(n.eventName || "a show")}</strong>. See who plays when.`;
     if (n.kind === "post_like") return `${who} liked your post`;
     if (n.kind === "comment") return `${who} commented: “${esc(n.text)}”`;
@@ -4080,6 +4111,7 @@
     if (n.kind === "like" && !n.user) return `data-act="tab" data-id="likes"`;
     if (n.kind === "like") return `data-act="tab" data-id="likes"`;
     if (n.kind === "match") return `data-act="chat" data-id="${n.user.id}"`;
+    if (n.kind === "friend_request") return `data-act="open-invite"`;
     if (n.kind === "lineup_times") return `data-act="event" data-id="${esc(n.eventId || "")}"`;
     if (n.kind === "post_like" || n.kind === "comment") return `data-act="open-comments" data-id="${n.postId}"`;
     if (String(n.kind || "").startsWith("safety_")) return n.checkId ? `data-act="open-safety-alert" data-id="${n.checkId}"` : `data-act="open-safety"`;
@@ -4220,9 +4252,9 @@
       return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${extra}</div></div>`;
     }
     if (title && title !== "Raveheart") {
-      return `<div class="header page-header"><div class="left"><h1 class="page-title">${esc(title)}</h1></div><div class="right">${right || ""}</div></div>`;
+      return `<div class="header page-header"><div class="left"><h1 class="page-title">${esc(title)}</h1></div><div class="right">${inviteTopBtn()}${right || ""}</div></div>`;
     }
-    return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${right || ""}</div></div>`;
+    return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${inviteTopBtn()}${right || ""}</div></div>`;
   }
   function tabbar() {
     if (navV2()) {
@@ -5181,8 +5213,7 @@
       ? ""
       : `<span class="pill">${isPlus() ? "Unlimited likes" : ((state.likesLeft == null ? "" : state.likesLeft + " likes left") || "Likes")}</span>`;
     const v2 = navV2();
-    const right = v2 ? `<button type="button" class="icon-btn" data-act="filters" title="Filters" aria-label="Filters">✺</button>` : `${likePill}
-      ${p ? `<button type="button" class="icon-btn" data-act="rewind" aria-label="Rewind last pass">↺</button>
+    const right = v2 ? `<button type="button" class="icon-btn" data-act="filters" title="Filters" aria-label="Filters">✺</button>` : `${p ? `<button type="button" class="icon-btn" data-act="rewind" aria-label="Rewind last pass">↺</button>
       <button type="button" class="icon-btn more-btn" data-act="report" data-id="${p.id}" aria-label="Report or block" title="Report or block">⋯</button>` : ""}
       <button type="button" class="icon-btn" data-act="filters" title="Filters" aria-label="Filters">✺</button>`;
     const evf = parseEventFilter(state.filters && state.filters.event);
@@ -5190,7 +5221,7 @@
     const likesLeftTxt = hidePurchases() ? "" : (isPlus() ? "Unlimited likes" : (state.likesLeft == null ? "" : state.likesLeft + " likes left"));
     let sameBar = v2
       ? `<div class="same-show-bar v2"><button type="button" class="chip${sameOn ? " on" : ""}" data-act="same-show">Same show</button>${likesLeftTxt ? `<span class="likes-left">${esc(likesLeftTxt)}</span>` : ""}</div>`
-      : `<div class="same-show-bar"><button type="button" class="chip${sameOn ? " on" : ""}" data-act="same-show">Going to the same show</button></div>`;
+      : `<div class="same-show-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px"><button type="button" class="chip${sameOn ? " on" : ""}" data-act="same-show">Going to the same show</button>${likePill}</div>`;
     if (sameOn && isPlus()) {
       sameBar += `<div class="same-show-picks" style="padding:0 16px 8px">${showPickerField("filter")}</div>`;
     }
@@ -5393,6 +5424,7 @@
 
   function viewMatches() {
     let html = header("Chats", bellBtn()) + `<div class="scroll pad">`;
+    html += `<button type="button" class="btn sm ghost chats-add" style="margin:0 0 12px;width:100%" data-act="open-invite" data-focus="friends">${kIcon("users")} Add a friend or invite someone to a show</button>`;
     if (!state.matches.length) return html + `<div class="empty"><div style="font-size:40px;margin-bottom:8px">✉</div><h2 class="h2" style="font-size:22px">${esc((meetCopy().chatsEmptyTitle && meetCopy().chatsEmptyTitle()) || "No chats yet")}</h2><p class="sub">${esc((meetCopy().chatsEmptyBody && meetCopy().chatsEmptyBody()) || "When you and another raver connect, you can chat here. Friends and dates show up in this list.")}</p>
       <button class="btn primary" style="margin-top:16px" data-act="tab" data-id="discover">Find people in Discover</button>
       <button class="btn ghost" style="margin-top:8px" data-act="tab" data-id="likes">See who liked you</button></div></div>`;
@@ -5805,6 +5837,77 @@
     if (r && typeof r.qualified === "number") return r.qualified + " of " + (r.goal || 10) + " sign-ups";
     return "Share your invite link or code";
   }
+  // ---- Friends on Raveheart (Invite screen) ----
+  function setFriendState(userId, st) {
+    const id = Number(userId);
+    ((state.friendSearch && state.friendSearch.people) || []).forEach((p) => { if (Number(p.id) === id) p.state = st; });
+    if (state.profileFriend && Number(state.profileFriend.id) === id) state.profileFriend.state = st;
+  }
+  function friendActionBtn(p) {
+    if (p.state === "matched") return `<button type="button" class="btn sm primary" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>`;
+    if (p.state === "pending_in") return `<button type="button" class="btn sm primary" data-act="friend-accept" data-id="${p.id}">Accept</button>`;
+    if (p.state === "pending_out") return `<span class="tiny friend-sent">Requested</span>`;
+    return `<button type="button" class="btn sm primary" data-act="friend-add" data-id="${p.id}">Add friend</button>`;
+  }
+  function friendRow(p, actionHtml, sub, wrap) {
+    return `<div class="friend-row${wrap ? " wrap" : ""}" data-friend="${p.id}">
+      <button type="button" class="friend-main" data-act="open-profile" data-id="${p.id}" aria-label="View ${esc(p.name)}'s profile">${personAvatar(p, "av sm")}
+        <span class="grow"><span class="friend-name">${esc(p.name)}${p.age ? ", " + esc(p.age) : ""}</span><span class="tiny friend-sub">${sub != null ? sub : "@" + esc(p.username || "")}</span></span></button>
+      <span class="friend-act">${actionHtml}</span></div>`;
+  }
+  function friendsSectionHtml() {
+    const fr = state.friendReqs || { incoming: [], outgoing: [] };
+    const fs = state.friendSearch || { q: "", people: [], done: false };
+    let html = `<div class="friends-sec" id="friends-on-raveheart"><h2 class="h2 friends-title">Friends on Raveheart</h2>`;
+    if ((fr.incoming || []).length) {
+      html += `<div class="label">Friend requests</div>` + fr.incoming.map((r) => friendRow(r.from,
+        `<button type="button" class="btn sm primary" data-act="friend-accept" data-id="${r.from.id}">Accept</button><button type="button" class="btn sm ghost" data-act="friend-decline" data-id="${r.from.id}">Not now</button>`, undefined, true)).join("");
+    }
+    html += `<div class="label">Add a friend</div>
+      <div class="row friend-search"><input type="search" data-field="friendSearch" enterkeyhint="search" aria-label="Find a friend" placeholder="Name or exact @username" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" value="${esc(state.drafts.friendSearch || "")}" />
+        <button type="button" class="btn sm primary" data-act="friend-search">Search</button></div>`;
+    if (state.friendErr) html += `<div class="err">${esc(state.friendErr)}</div>`;
+    if (fs.done) {
+      html += (fs.people || []).length
+        ? `<div class="friend-results">${fs.people.map((p) => friendRow(p, friendActionBtn(p))).join("")}</div>`
+        : `<p class="muted friend-none">No one found. Friends have to be added by their exact @username, or from a profile link they share.</p>`;
+    } else {
+      html += `<p class="tiny friend-hint">Type someone's exact @username to add them. They have to accept before you're friends.</p>`;
+    }
+    const people = (state.matches || []).filter((m) => m && m.user);
+    if (people.length) {
+      html += `<div class="label">Your people</div><div class="friend-list">${people.map((m) => friendRow(m.user,
+        `<button type="button" class="btn sm primary" data-act="invite-person-show" data-id="${m.user.id}">Invite to a show</button>`,
+        esc(matchKindLabel(m.matchKind) || "Match") + " · @" + esc(m.user.username || ""))).join("")}</div>`;
+    } else {
+      html += `<p class="tiny friend-hint" style="margin-top:12px">${esc((meetCopy().inviteEmpty && meetCopy().inviteEmpty()) || "When you connect with someone, you can invite them to a show here.")}</p>`;
+    }
+    if ((fr.outgoing || []).length) {
+      html += `<div class="label">Requests you sent</div>` + fr.outgoing.map((r) => friendRow(r.to,
+        `<button type="button" class="btn sm ghost" data-act="friend-cancel" data-id="${r.to.id}">Cancel</button>`)).join("");
+    }
+    return html + `</div><div class="label friends-ext">Invite someone who isn't on Raveheart yet</div>`;
+  }
+  function invitePersonSheetHtml(o) {
+    const person = (state.matches || []).map((m) => m.user).find((u) => u && Number(u.id) === Number(o.userId)) || o.person || { name: "them" };
+    const shows = pickableEvents();
+    const goingFirst = shows.slice().sort((a, b) => Number(Boolean(b.imGoing)) - Number(Boolean(a.imGoing)));
+    const sent = o.sent || {};
+    const list = goingFirst.slice(0, 40).map((e) => {
+      const meta = [showDayLabel(e), e.venue].filter(Boolean).join(" · ");
+      const done = sent[String(e.id)];
+      return `<button type="button" class="show-opt${done ? " on" : ""}" data-act="invite-person-send" data-id="${esc(e.id)}" ${done ? "disabled" : ""}>
+        <span class="show-opt-text"><span class="show-opt-name">${e.emoji ? esc(e.emoji) + " " : ""}${esc(e.name)}${e.imGoing ? ` <span class="tiny">you're going</span>` : ""}</span><span class="show-opt-meta">${esc(meta)}</span></span>
+        <span class="tiny">${done ? "Invited" : "Invite"}</span></button>`;
+    }).join("");
+    return `<div class="sheet-bg"><div class="sheet show-pick" data-stop="1" role="dialog" aria-modal="true" aria-label="Invite ${esc(person.name)} to a show"><div class="grab"></div>
+      <div class="show-pick-head"><h2 class="h2">Invite ${esc(person.name)} to a show</h2><button type="button" class="icon-btn" data-act="invite-person-close" aria-label="Close">✕</button></div>
+      <p class="muted" style="margin:0 0 8px">Pick a show. They get an invite in your chat and can say they're in.</p>
+      ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+      <div class="show-pick-list">${list || `<p class="muted">No upcoming shows are listed right now.</p>`}</div>
+      <div class="show-pick-foot"><button type="button" class="btn ghost" data-act="invite-person-close">Done</button></div>
+    </div></div>`;
+  }
   function viewInvite() {
     const r = state.referral || {};
     const qualified = Number(r.qualified) || 0;
@@ -5829,6 +5932,7 @@
       const headline = r.ambassador ? "You're an Ambassador." : (ios ? "Invite 10 friends, unlock Ambassador." : "Invite 10 friends, get a year of Plus.");
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Invite friends</span></div></div>
       <div class="scroll pad">
+        ${friendsSectionHtml()}
         <div class="invite-card v2">
           ${r.ambassador ? `<div class="ambassador-badge lg">Ambassador</div>` : ""}
           <h2 class="invite-headline">${esc(headline)}</h2>
@@ -5846,6 +5950,7 @@
     }
     return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Invite friends</span></div></div>
       <div class="scroll pad">
+        ${friendsSectionHtml()}
         <div class="invite-card">
           ${r.ambassador ? `<div class="ambassador-badge lg">Ambassador</div>` : ""}
           <p class="sub">${esc(reward)}</p>
@@ -6670,6 +6775,7 @@
     if (o.type === "invite") {
       return viewInvite();
     }
+    if (o.type === "invitePersonShow") return invitePersonSheetHtml(o);
     if (o.type === "ambassadorNotice") {
       return viewAmbassadorNotice();
     }
@@ -6696,7 +6802,7 @@
         : `<button type="button" class="btn ghost" data-act="report" data-id="${u.id}">Report / block</button>`;
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button><span style="font-weight:600">${esc(u.name)}</span></div><div class="right">${followBtn}</div></div>
         <div class="scroll pad">
-          ${profilePreview(u, data.posts || [], { isMe: Boolean(u.isMe), counts: { followerCount: u.followerCount, followingCount: u.followingCount }, actionsHtml: u.isMe ? "" : goerActions(u) })}
+          ${profilePreview(u, data.posts || [], { isMe: Boolean(u.isMe), counts: { followerCount: u.followerCount, followingCount: u.followingCount }, actionsHtml: u.isMe ? "" : profileActions(u) })}
           ${extra ? `<div class="pf-foot">${extra}</div>` : ""}
         </div></div>`;
     }
@@ -6723,6 +6829,7 @@
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-act="show-invite-share" data-id="${esc(o.id || "")}">Share link</button>
         ${list}
+        <button type="button" class="btn ghost" style="margin-top:10px" data-act="open-invite" data-focus="friends">Add a friend on Raveheart</button>
         <button type="button" class="btn ghost" style="margin-top:10px" data-act="show-invite-close">Close</button>
       </div></div>`;
     }
@@ -6973,7 +7080,7 @@
           <button class="icon-btn" data-act="chat-menu" data-id="${p.id}" aria-label="More options">⋯</button>
         </div></div>
         ${bothGoingLine(state.chatShared, state.chatMeetPlan)}
-        ${state.chatShared && state.chatShared.length ? `<div style="padding:0 16px 8px"><button type="button" class="btn sm ghost" data-act="pick-meet" data-id="${p.id}">${state.chatMeetPlan && (state.chatMeetPlan.spot || state.chatMeetPlan.time) ? "Edit meet spot" : "Pick a meet spot"}</button></div>` : ""}
+        <div class="chat-quick" style="padding:0 16px 8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>${state.chatShared && state.chatShared.length ? `<button type="button" class="btn sm ghost" data-act="pick-meet" data-id="${p.id}">${state.chatMeetPlan && (state.chatMeetPlan.spot || state.chatMeetPlan.time) ? "Edit meet spot" : "Pick a meet spot"}</button>` : ""}</div>
         ${ghostOn ? `<div class="tiny" style="text-align:center;padding:0 16px 8px;color:var(--muted)">Disappearing messages are on. Screenshots are still possible.</div>` : ""}
         <div class="notice warn" style="margin:0 16px 8px">Consent reminder: be direct, accept a no, and don't pressure anyone to meet or hook up.</div>
         <div class="scroll chat-log">${state.chat.map(chatBubble).join("") || chatEmptyHint()}</div>
@@ -6994,6 +7101,7 @@
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2" style="font-size:22px">${esc(p.name)}</h2>
         <button class="btn ghost" style="margin-top:14px" data-act="open-profile" data-id="${p.id}">View profile</button>
+        <button class="btn ghost" style="margin-top:10px" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>
         <div class="card" style="margin-top:10px"><div style="font-weight:700">Did you two meet up?</div>
           <p class="tiny" style="margin:4px 0 10px">Private — only helps Raveheart get better at connecting people. They won't see your answer.</p>
           <div class="row"><button class="btn sm ${met === "yes" ? "primary" : "ghost"}" data-act="we-met" data-id="${p.id}" data-t="yes">We met 🎉</button>
@@ -8446,13 +8554,89 @@
         return;
       }
       if (act === "open-invite") {
-        const returnTo = state.overlay && state.overlay.type === "settings" ? state.overlay : null;
+        const prev = state.overlay;
+        const returnTo = prev && ["invitePersonShow", "inviteShow"].includes(prev.type) ? (prev.returnTo || null)
+          : (prev && !["invite", "paywall", "safetyNotice"].includes(prev.type) ? prev : null);
+        state.friendErr = "";
+        state.friendSearch = { q: "", people: [], done: false, busy: false };
+        state.drafts.friendSearch = "";
         state.overlay = { type: "invite", returnTo, loading: true };
         render();
-        await loadReferral();
+        await Promise.all([loadReferral(), loadFriendReqs(), (state.matches || []).length ? null : loadMatches().catch(() => {})]);
         if (state.overlay && state.overlay.type === "invite") state.overlay.loading = false;
         render();
+        if (el && el.getAttribute && el.getAttribute("data-focus") === "friends") {
+          const sec = document.getElementById("friends-on-raveheart");
+          if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: "start" });
+        }
         return;
+      }
+      if (act === "friend-search") {
+        const q = (state.drafts.friendSearch || "").trim();
+        state.friendErr = "";
+        if (q.replace(/^@/, "").length < 2) {
+          state.friendSearch = { q, people: [], done: false, busy: false };
+          state.friendErr = "Type at least 2 letters.";
+          render(); return;
+        }
+        try {
+          const data = await api("/api/friends/search?q=" + encodeURIComponent(q));
+          state.friendSearch = { q, people: data.people || [], done: true, busy: false };
+        } catch (e) { state.friendErr = (e && e.message) || "Couldn't search right now."; }
+        render(); return;
+      }
+      if (act === "friend-add" || act === "friend-accept") {
+        state.friendErr = "";
+        try {
+          let data;
+          if (act === "friend-add") data = await api("/api/friends/request", { method: "POST", body: { userId: Number(id) } });
+          else data = await api("/api/friends/requests/" + encodeURIComponent(id) + "/respond", { method: "POST", body: { accept: true } });
+          setFriendState(id, data.state);
+          if (data.state === "matched") toast("You're friends now");
+          else toast("Friend request sent. They have to accept before you're friends.");
+          await Promise.all([loadFriendReqs(), data.state === "matched" ? loadMatches() : null]);
+        } catch (e) { state.friendErr = (e && e.message) || "Couldn't do that."; toast(state.friendErr, "err"); }
+        render(); return;
+      }
+      if (act === "friend-decline") {
+        try { await api("/api/friends/requests/" + encodeURIComponent(id) + "/respond", { method: "POST", body: { accept: false } }); } catch (_) {}
+        await loadFriendReqs();
+        render(); return;
+      }
+      if (act === "friend-cancel") {
+        try { await api("/api/friends/request/" + encodeURIComponent(id), { method: "DELETE", body: {} }); } catch (_) {}
+        setFriendState(id, "can_add");
+        await loadFriendReqs();
+        render(); return;
+      }
+      if (act === "invite-person-show") {
+        const prev = state.overlay;
+        const returnTo = prev && prev.type !== "invitePersonShow" ? prev : null;
+        const person = (state.matches || []).map((m) => m.user).find((u) => u && Number(u.id) === Number(id)) || null;
+        state.err = "";
+        state.overlay = { type: "invitePersonShow", userId: Number(id), person, returnTo, sent: {} };
+        render();
+        if (!state.eventsLoaded) { try { await loadEvents(); } catch (_) {} render(); }
+        return;
+      }
+      if (act === "invite-person-send") {
+        const o = state.overlay;
+        if (!o || o.type !== "invitePersonShow") return;
+        state.err = "";
+        try {
+          const data = await api("/api/events/" + encodeURIComponent(id) + "/invite", { method: "POST", body: { userId: Number(o.userId) } });
+          o.sent[String(id)] = true;
+          toast("Invite sent to " + ((data.to && data.to.name) || "your friend"));
+        } catch (e) {
+          if (e && e.status === 409) o.sent[String(id)] = true;
+          state.err = (e && e.message) || "Couldn't send that invite.";
+        }
+        render(); return;
+      }
+      if (act === "invite-person-close") {
+        state.err = "";
+        state.overlay = (state.overlay && state.overlay.returnTo) || null;
+        render(); return;
       }
       if (act === "share-invite") {
         const r = state.referral || {};
@@ -8773,7 +8957,12 @@
         let prev = state.overlay;
         if (prev && prev.type === "chatMenu") prev = prev.returnTo;
         if (prev && prev.type === "profile") prev = prev.returnTo;
+        state.profileFriend = null;
         await loadProfile(id);
+        try {
+          const fs2 = await api("/api/friends/state/" + encodeURIComponent(id));
+          state.profileFriend = { id: Number(id), state: fs2.state || "none" };
+        } catch (_) { state.profileFriend = null; }
         state.profileTab = "posts";
         const ret = prev && (prev.type === "group" || prev.type === "groups")
           ? { type: prev.type }
@@ -9902,7 +10091,7 @@
     "clear-composer-media", "remove-composer-photo", "same-show", "pick-same-event", "meet-event",
     "preview-profile", "edit-back",
     "open-story-composer", "story-close", "story-next", "story-prev", "story-composer-close", "story-event", "story-hide-viewers",
-    "create-group", "pick-crew-emoji", "crew-join-mode", "edit-group", "invite-open", "close-invite",
+    "invite-person-close", "create-group", "pick-crew-emoji", "crew-join-mode", "edit-group", "invite-open", "close-invite",
     "close-genre", "discover-genre", "open-safety", "open-safety-new", "safety-event", "safety-toggle-buddy", "safety-kind", "safety-interval", "safety-toggle-gps", "safety-help-confirm"]);
   root.addEventListener("click", (e) => {
     const t = e.target;
@@ -10189,6 +10378,10 @@
       e.preventDefault();
       const send = document.querySelector("[data-act=send-crew-chat]");
       if (send) handle("send-crew-chat", send);
+    }
+    if (e.key === "Enter" && e.target.getAttribute("data-field") === "friendSearch") {
+      e.preventDefault();
+      handle("friend-search", e.target);
     }
     if (e.key === "Enter" && e.target.getAttribute("data-field") === "crewSearch") {
       e.preventDefault();

@@ -57,6 +57,7 @@ const followRules = require("./follow-rules");
 const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
 const showCrew = require("./show-crew");
+const { installFriendRequests } = require("./friend-requests");
 const { installSafety } = require("./safety");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
@@ -769,6 +770,7 @@ async function deleteAccountData(user) {
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
   try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   await showCrew.deleteUserCrewData(db, id);
+  try { await friendRequests.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
   try { await billing.cancelStripeForUser(user, billing.getConfig()); } catch (err) {
     console.error("Stripe cancel on account delete failed:", err && err.message);
   }
@@ -2202,7 +2204,7 @@ function broadcastToUser(userId, payload) {
   }
   // Find My Crew "I'm lost" only carries push:true when FIND_MY_CREW_V2 is on.
   const crewLost = payload && payload.type === "show-crew" && payload.kind === "lost" && payload.push === true;
-  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like" || payload.type === "safety" || crewLost)) {
+  if (payload && (payload.type === "message" || payload.type === "crew-message" || payload.type === "match" || payload.type === "like" || payload.type === "friend-request" || payload.type === "safety" || crewLost)) {
     push.notify(userId, payload, { online }).catch(() => {});
   }
 }
@@ -2226,7 +2228,18 @@ installSocialExtras({
   broadcastToUser: (...args) => broadcastToUser(...args),
   extraNotifications: async (meId) => [
     ...(await showCrew.crewNotifications(db, meId, { blockedSet })),
+    ...(await friendRequests.notifications(meId, { blockedSet })),
   ],
+});
+// Friend requests ("Add friend" on the Invite screen and profiles). See src/friend-requests.js.
+const friendRequests = installFriendRequests({
+  app,
+  getDb: () => db,
+  auth,
+  publicUser,
+  blockedSet,
+  broadcastToUser: (...args) => broadcastToUser(...args),
+  blockIfSelfieRequired,
 });
 // Find My Crew (per-show crews). See src/show-crew.js for the reusable API.
 showCrew.installShowCrew({

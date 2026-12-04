@@ -729,3 +729,26 @@ button.photo-strip-item[data-act="photo-view"] {
 .bubble-flag:hover, .bubble-flag:focus-visible { opacity: 1; }
 .media-viewer .mv-report { position: absolute; z-index: 3; top: calc(8px + var(--safe-t, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); background: rgba(0,0,0,.45); color: #fff; }
 .safety-list li { line-height: 1.45; }
+
+/* ---------- Invite screen: Friends on Raveheart ---------- */
+.friends-sec { margin: 0 0 8px; }
+.friends-sec .friends-title { font-size: 22px; margin: 4px 0 4px; }
+.friends-sec .label { margin-top: 16px; }
+.friend-search { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.friend-search input { flex: 1; min-width: 0; }
+.friend-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); }
+.friend-row:last-child { border-bottom: 0; }
+.friend-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; background: none; border: 0; padding: 0; color: inherit; text-align: left; font: inherit; }
+.friend-main .grow { display: flex; flex-direction: column; min-width: 0; }
+.friend-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-act { display: flex; gap: 6px; flex-shrink: 0; }
+.friend-sent { color: var(--text-3, #888); }
+.friend-hint, .friend-none { margin-top: 8px; }
+.friends-ext { margin-top: 22px; }
+.chats-add { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.chats-add .kic { width: 18px; height: 18px; }
+.friend-row.wrap { flex-wrap: wrap; }
+.friend-row.wrap .friend-main { flex: 1 1 100%; }
+.friend-row.wrap .friend-act { flex: 1 1 100%; }
+.friend-row.wrap .friend-act .btn { flex: 1; }
