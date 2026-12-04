@@ -1,6 +1,6 @@
 "use strict";
 
-// App-open intro (lasers, smoke, bass drop, wordmark). Nav v2 gate only, every open, about 2s, no skip.
+// App-open intro (lasers, smoke, bass drop, heart logo). Nav v2 gate only, every open, about 2s, no skip.
 const { test, expect } = require("@playwright/test");
 
 const INTRO = "#rh-intro";
@@ -21,13 +21,14 @@ async function watchIntro(page) {
 }
 
 test.describe("App-open intro", () => {
-  test("plays under the v2 gate, shows the orange wordmark, and removes itself after about 2s", async ({ page }) => {
+  test("plays under the v2 gate, shows the heart logo, and removes itself after about 2s", async ({ page }) => {
     await watchIntro(page);
     await page.goto("/?nav=v2");
     await expect(page.locator(INTRO)).toBeVisible();
-    await expect(page.locator(`${INTRO} .ri-mark span`)).toHaveText("Raveheart");
-    const color = await page.locator(`${INTRO} .ri-mark span`).evaluate((el) => getComputedStyle(el).color);
-    expect(color).toBe("rgb(255, 92, 0)");
+    const logo = page.locator(`${INTRO} .ri-mark img`);
+    await expect(logo).toBeVisible();
+    await expect(logo).toHaveAttribute("src", "/icons/icon-512.png");
+    expect(await page.locator(`${INTRO} .ri-mark`).innerText()).toBe("");
     expect(await page.locator(`${INTRO} .ri-beam`).count()).toBeGreaterThanOrEqual(8);
     // It covers the screen and lives outside the app root (no layout shift when it leaves).
     const box = await page.locator(INTRO).boundingBox();
@@ -92,7 +93,7 @@ test.describe("App-open intro", () => {
     }
   });
 
-  test("opens on the flash, then the wordmark fades in (no scale punch)", async ({ page }) => {
+  test("opens on the flash, then the heart logo fades in (no scale punch)", async ({ page }) => {
     await page.addInitScript(() => {
       const rm = Node.prototype.removeChild;
       Node.prototype.removeChild = function (c) { if (c && c.id === "rh-intro") return c; return rm.call(this, c); };
@@ -103,7 +104,7 @@ test.describe("App-open intro", () => {
       const root = document.getElementById("rh-intro");
       document.getAnimations().forEach((a) => { const el = a.effect && a.effect.target; if (el && root.contains(el)) { a.pause(); a.currentTime = t; } });
       const st = (sel) => getComputedStyle(root.querySelector(sel));
-      return { flash: Number(st(".ri-flash").opacity), mark: Number(st(".ri-mark span").opacity), markTransform: st(".ri-mark span").transform };
+      return { flash: Number(st(".ri-flash").opacity), mark: Number(st(".ri-mark img").opacity), markTransform: st(".ri-mark img").transform };
     }, t);
     const t0 = await at(0);
     expect(t0.flash).toBeGreaterThan(0.8);

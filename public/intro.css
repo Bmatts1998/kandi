@@ -1,4 +1,4 @@
-/* Raveheart app-open intro (nav v2 only): laser beams, haze, a build, then the drop and the wordmark.
+/* Raveheart app-open intro (nav v2 only): laser beams, haze, the drop, then the heart logo.
    About 2 seconds, no skip. Pure CSS transforms/opacity so it holds 60fps on older iPhones.
    Fixed overlay: it never changes layout underneath. */
 #rh-intro {
@@ -37,19 +37,18 @@
 }
 #rh-intro .ri-flash { position: absolute; inset: 0; background: #ffe2c8; opacity: 0; animation: ri-flash 2s linear both; }
 #rh-intro .ri-mark {
-  position: absolute; left: 0; right: 0; top: 50%; text-align: center; margin: 0;
-  padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
-  transform: translateY(-50%);
+  position: absolute; left: 50%; top: 50%; margin: 0;
+  transform: translate(-50%, -50%);
+  /* The official app icon is the striped heart on black; screen blend hides the black so lasers show through. */
+  mix-blend-mode: screen;
+  pointer-events: none;
 }
-#rh-intro .ri-mark span {
-  display: inline-block; opacity: 0; will-change: opacity;
-  font-family: var(--font, -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Helvetica Neue", Arial, sans-serif);
-  font-weight: 800; text-transform: uppercase; white-space: nowrap;
-  font-size: clamp(28px, 10vw, 48px); letter-spacing: .26em; padding-left: .26em;
-  color: #ff5c00; text-shadow: 0 0 22px rgba(255, 92, 0, .75), 0 0 60px rgba(255, 92, 0, .35);
+#rh-intro .ri-mark img {
+  display: block; opacity: 0; will-change: opacity;
+  width: min(52vw, 200px); height: auto;
   animation: ri-mark 2s ease-in-out both;
 }
-/* Timeline (2000ms): 0 the drop (flash + shake + bass hit), 150-750 the wordmark fades in, hold, 1650-2000 fade into the app. */
+/* Timeline (2000ms): 0 the drop (flash + shake + bass hit), 150-750 the heart logo fades in, hold, 1650-2000 fade into the app. */
 @keyframes ri-sweep { from { transform: rotate(var(--a0)); } 50% { transform: rotate(var(--am)); } to { transform: rotate(var(--a1)); } }
 @keyframes ri-beams {
   0% { opacity: 1; } 20% { opacity: .75; } 60% { opacity: .5; } 100% { opacity: .3; }

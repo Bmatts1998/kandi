@@ -1,5 +1,5 @@
 /* Raveheart app-open intro (nav v2 only). A dark stage, sweeping lasers, smoke,
-   opening on the flash and the bass drop, then the orange wordmark fades in. About 2 seconds, plays on every app open, can't be skipped.
+   opening on the flash and the bass drop, then the heart logo fades in. About 2 seconds, plays on every app open, can't be skipped.
    The sound is synthesized here with Web Audio (original, no samples). If the browser or app
    doesn't allow audio to start without a tap, the visuals still play and the sound is skipped.
    app.js calls KandiIntro.play() once the nav v2 gate is known. */
@@ -27,7 +27,7 @@
     });
     el.innerHTML = `<div class="ri-stage"><div class="ri-haze h1"></div><div class="ri-haze h2"></div><div class="ri-haze h3"></div>`
       + `<div class="ri-beams">${beams}</div><div class="ri-burst"></div><div class="ri-flash"></div>`
-      + `<h1 class="ri-mark"><span>Raveheart</span></h1></div>`;
+      + `<div class="ri-mark"><img src="/icons/icon-512.png" alt="" width="512" height="512"></div></div>`;
     return el;
   }
 
