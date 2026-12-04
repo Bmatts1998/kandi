@@ -413,6 +413,26 @@ describe("venue zone maps", () => {
     assert.strictEqual(Z.get("kilby-court"), null, "venues without a map keep the plain card");
     assert.strictEqual(Z.zoneFromNote(c, "meet by the rail"), null, "ordinary notes aren't zones");
   });
+  test("plans face the way the real venue does (stage ends, doors, patios)", () => {
+    // compass bearing from the building's center to a zone's center
+    const bearing = (id, zid) => {
+      const v = Z.get(id), r = Z.all(v).find((z) => z.id === zid).rect, a = -v.rotate;
+      const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
+      const x = cx * Math.cos(a) - cy * Math.sin(a), y = cx * Math.sin(a) + cy * Math.cos(a);
+      return ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+    };
+    const near = (b, want, tol = 50) => Math.abs(((b - want + 540) % 360) - 180) <= tol;
+    for (const [id, zid, want] of [
+      ["the-depot", "main-stage", 0], ["the-depot", "entry", 180], // north wing; lobby by the Grand Hall
+      ["the-complex", "outside-back", 0], ["the-complex", "entry", 180], // The Lot north, door on 100 S
+      ["delta-center", "stage", 225], // arena's "south end" faces SW
+      ["soundwell", "entry", 180], ["eve-slc", "entry", 270], ["urban-lounge", "entry", 270],
+      ["urban-lounge", "outside-back", 90], ["metro-music-hall", "entry", 0], ["metro-music-hall", "outside-back", 180],
+      ["sky-slc", "entry", 0], ["the-marquis", "entry", 67], ["downstairs-park-city", "entry", 53], ["fairpark", "entry", 90],
+    ]) assert.ok(near(bearing(id, zid), want), `${id}/${zid} faces ${want}° (got ${Math.round(bearing(id, zid))}°)`);
+    assert.ok(Z.get("the-depot").trimmed, "the Depot outline is cut down to the north wing");
+    assert.ok(Z.get("the-depot").size[1] < 60, "not the whole depot building");
+  });
   test("is hidden with the flag off: the zone file is only loaded by the Map tab", () => {
     const fs = require("fs"), path = require("path");
     const html = fs.readFileSync(path.join(__dirname, "../public/index.html"), "utf8");

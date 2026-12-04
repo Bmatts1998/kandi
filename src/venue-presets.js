@@ -48,7 +48,7 @@ const VENUES = [
     [/maverik center/i], [/3200 s(outh)?\.? decker lake/i], null),
   V("soundwell", "Soundwell", "149 W 200 S, Salt Lake City, UT 84101", 40.7645, -111.8957, 60,
     [/soundwell/i], [/149 w(est)?\.? 200 s/i], SLC),
-  V("sky-slc", "Sky SLC", "149 W Pierpont Ave, Salt Lake City, UT 84101", 40.7638, -111.8954, 60,
+  V("sky-slc", "Sky SLC", "149 W Pierpont Ave, Salt Lake City, UT 84101", 40.76366, -111.89574, 60,
     [/\bsky slc\b/i], [/149 w(est)?\.? pierpont/i], SLC),
   V("bardoof", "BarDoof", "145 W Pierpont Ave, Salt Lake City, UT 84101", 40.7637, -111.8956, 50,
     [/bardoof/i], [], SLC),
@@ -81,7 +81,7 @@ const VENUES = [
   V("yamila", "Yamila Event Center", "916 S Main St, Salt Lake City, UT 84111", 40.7491, -111.8915, 60,
     [/yamila/i], [/916 s(outh)?\.? main/i], SLC),
   // Park City
-  V("downstairs-park-city", "Downstairs Park City", "625 Main St, Park City, UT 84060", 40.6464, -111.4975, 40,
+  V("downstairs-park-city", "Downstairs Park City", "625 Main St, Park City, UT 84060", 40.64609, -111.49748, 40,
     [/downstairs/i], [/625 main st.*park city/i], /park city/i),
   V("the-marquis", "The Marquis", "427 Main St, Park City, UT 84060", 40.6436, -111.4962, 40,
     [/the marquis/i], [/427 main st.*park city/i], /park city/i),

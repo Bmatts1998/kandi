@@ -81,23 +81,40 @@ never guess a zone for them. Venues without a map keep the plain venue card.
   - Zones are boxes we drew. They are not from any venue map.
   - Every map shows "Rough zones" and "Rough zones we drew, not the venue's official map".
 - The Complex highlights the room of the show ("Rockwell at The Complex" → Rockwell).
-- Tests check that every zone is inside its building, zones don't overlap, labels are unique, and a
-  zone tap round-trips through the note.
-- **Venues (10, by show count):** The Complex, Soundwell, Delta Center, EVE SLC, The Depot,
-  Urban Lounge, The Marquis, The Great Saltair, Metro Music Hall, Utah State Fairpark.
-- **Not drawn yet:**
-  - Sky SLC: OSM has no matching building at 149 W Pierpont.
-  - Downstairs: no building at 625 Main St.
-  - Yamila, Four Sound Bar, BarDoof: unnamed or too-small outlines.
-  - Maverik Center and America First Field have good outlines but no shows in our data; they're
-    easy to add.
-- **Ask Boston (or the venue) to sanity-check:** which end the stage is at (we always draw it at the
-  top of the long side), especially:
-  - Delta Center: the stage end and the floor size.
-  - The Complex: which half is Rockwell vs The Grand, and where The Lot is.
-  - The Depot: the outline is the whole Union Pacific Depot building, and the venue uses part of it.
-  - Utah State Fairpark: the festival layout changes per event.
-  - Saltair: the entry wing.
+- Each venue sets `up` (compass direction of the plan's top, where the stage is drawn), so stage
+  ends, doors and patios face the real way. `back` adds a second outside band above the building
+  (back patio, The Lot). The Depot's outline is the OSM depot building cut down by us to its north
+  wing (`trimmed`, noted in the panel credit).
+- Tests check that every zone is inside its building, zones don't overlap, labels are unique, a
+  zone tap round-trips through the note, and that key stages, doors and patios face the researched
+  direction.
+- **Venues (12):** The Complex, Soundwell, Delta Center, EVE SLC, The Depot, Urban Lounge,
+  The Marquis, The Great Saltair, Metro Music Hall, Utah State Fairpark, Sky SLC, Downstairs Park City.
+- **Not drawn yet:** Yamila, Four Sound Bar, BarDoof (unnamed or too-small outlines). Maverik Center
+  and America First Field have good outlines but no shows in our data.
+
+#### Layout research (Dec 2026), used as reference only
+
+We read venue sites, FAQs, rental pages, news, event listings and aerial imagery, and drew our own
+rough boxes. No venue map is copied into the app.
+
+| Venue | Layout we drew | Confidence | Sources |
+| --- | --- | --- | --- |
+| The Depot | North wing only (not the whole depot or hotel). Stage at the north end, center bar, back bar and lobby at the south end by the Grand Hall, balcony upstairs. | Wing high; stage end med-high | utahrails.net, KSL (2024), Deseret News (2006: 75 ft wide, 67 ft stage to back bar), Live Nation floor plan (reference), aerial |
+| The Complex | Lobby/entry on 100 S, Rockwell (big room) behind it, The Grand off the lobby, The Lot outside to the north. | Lot and entry med; which part is Rockwell vs The Grand low | thecomplexslc.com rental/venue pages, Cvent, aerial |
+| Delta Center | Arena sits diagonally; end-stage concerts at its "south end" (faces SW), GA floor in front, seats on three sides. | Med | deltacenter.com seating maps, ticketing seat guides, aerial |
+| The Great Saltair | Stage at the SW end, mezzanine (21+, Saltair Sky bar) at the back, entry wing on the SE (lot) side, lake terrace/amphitheater outside. | Building/entry high; stage end low | thesaltair.com, LNE Presents, aerial |
+| Soundwell | Entry on 200 S, bar near the door, stage at the north end. | Med-low | venue listings, aerial |
+| EVE SLC | Entry from State St, long bar, DJ mid-floor, VIP along the side, stage tables at the back, rooftop upstairs. | Med-low | eveinslc.com venue map (reference), aerial |
+| Urban Lounge | Front door on 500 E (west), stage at the back (east), back patio. | Med | theurbanloungeslc.com FAQ |
+| Metro Music Hall | Front door on 100 S (north), stage at the back, back patio (the cut corner). | Med-low | metromusichall.com FAQ, aerial |
+| The Marquis | Upstairs over ChefDance; GA floor at the stage, VIP Sky Deck upstairs, box office at the Main St door. | Med-low | themarquispc.com venue info |
+| Utah State Fairpark | Last EDM festival there: Get Freaky 2025 (Oct 24-26). No public stage map found; generic stages plus silent disco, gate on 1000 W. | Low | V2 Presents, Get Freaky listings |
+| Sky SLC | Building confirmed on aerial (glass roof, Pierpont Ave). Door on Pierpont, rooftop on the 3rd floor. | Building high; inside low | skyslc.com, aerial, OSM way 227710676 |
+| Downstairs Park City | Basement under the Main & Heber corner building (OSM bar and Sotheby's points inside it), stairs from Main. | Building med; inside low | downstairspc.com, OSM way 227957991 |
+
+**Ask Boston (or the venue) to sanity-check:** Saltair's stage end, Rockwell vs The Grand inside
+The Complex, Soundwell's and Metro's stage ends, and the Fairpark festival layout for each event.
 
 ## Background (closed app) path
 

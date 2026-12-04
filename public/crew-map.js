@@ -232,9 +232,10 @@
     if (!plan) return "";
     const here = people().filter((p) => p.eventId === v.eventId);
     const g = zoneGroups(v, plan, here);
-    const all = plan.zones.concat([plan.outside]);
-    const xs = plan.outline.map((q) => q[0]).concat([plan.outside.rect[0], plan.outside.rect[2]]);
-    const ys = plan.outline.map((q) => q[1]).concat([plan.outside.rect[1], plan.outside.rect[3]]);
+    const all = window.KandiVenueZones.all(plan);
+    const outs = all.filter((z) => z.kind === "out");
+    const xs = plan.outline.map((q) => q[0]).concat(...outs.map((z) => [z.rect[0], z.rect[2]]));
+    const ys = plan.outline.map((q) => q[1]).concat(...outs.map((z) => [z.rect[1], z.rect[3]]));
     const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     const pad = span * 0.03, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
     const W = x1 - x0, H = y1 - y0;
@@ -283,7 +284,7 @@
       pins.push(`<span class="vz-you" style="left:${(((r[0] + (sideLabel.get(mine.id) || 0) + r[2]) / 2 - x0) / W * 100).toFixed(2)}%;top:${((y1 - (r[1] + (r[3] - r[1]) * (busy ? 0.12 : 0.45))) / H * 100).toFixed(2)}%">You</span>`);
     }
     const tray = (title, list, hint) => list.length ? `<div class="vz-tray"><div class="tiny"><strong>${esc(title)}</strong> · ${esc(hint)}</div><div class="vz-row">${list.map((p) => `<button type="button" class="vz-chip-p" data-cm="vz-pick" data-i="${here.indexOf(p)}">${avatar(p.user, "av xs")}${esc(firstName(p.user))}</button>`).join("")}</div></div>` : "";
-    const chips = plan.zones.concat([plan.outside]).map((z) => `<button type="button" class="vz-chip${mine && mine.id === z.id ? " on" : ""}" data-cm="vz-set" data-z="${esc(z.id)}">${esc(z.label)}</button>`).join("");
+    const chips = all.map((z) => `<button type="button" class="vz-chip${mine && mine.id === z.id ? " on" : ""}" data-cm="vz-set" data-z="${esc(z.id)}">${esc(z.label)}</button>`).join("");
     return `<div class="cm-vz" role="dialog" aria-label="Inside ${esc(v.name)}">
       <div class="vz-head"><button type="button" class="cm-chip cm-btn" data-cm="vz-close" aria-label="Back to map">‹ Map</button>
         <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")}${room ? ` · in ${esc(room.label)}` : ""} · ${here.length} in your crew here</div></div>
@@ -297,7 +298,7 @@
       ${tray("Near the venue", g.near, "phone GPS, not on a zone")}
       <div class="vz-me"><div class="tiny"><strong>Where are you?</strong> Tap a zone to tell your crew${mine ? ` · you're at ${esc(mine.label)}` : ""}</div>
         <div class="vz-row">${chips}${mine ? `<button type="button" class="vz-chip ghost" data-cm="vz-set" data-z="">Clear</button>` : ""}</div></div>
-      <div class="vz-foot tiny">Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</div>
+      <div class="vz-foot tiny">Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.</div>
     </div>`;
   }
   async function setZone(zid) {
@@ -306,7 +307,7 @@
     m.zoneSaving = true;
     const btn = m.host.querySelector(`[data-cm="vz-set"][data-z="${zid}"]`);
     if (btn) btn.classList.add("saving");
-    const z = plan.zones.concat([plan.outside]).find((x) => x.id === zid);
+    const z = window.KandiVenueZones.all(plan).find((x) => x.id === zid);
     try {
       await ctx.api("/api/show-crew/" + enc(v.eventId) + "/note", { method: "POST", body: JSON.stringify({ note: z ? window.KandiVenueZones.noteFor(z) : "" }) });
       await load(true);
