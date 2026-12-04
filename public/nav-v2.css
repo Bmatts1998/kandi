@@ -1,13 +1,13 @@
 /* Nav v2 + visual cleanup. Everything is scoped to body.nav-v2, which app.js sets only for
    iOS build 13+ (1.3 TestFlight), NAV_V2=1 on the server, or a ?nav=v2 browser preview. */
 
-/* ---------- Tab bar: six evenly spaced tabs ---------- */
+/* ---------- Tab bar: evenly spaced tabs, including Messages ---------- */
 .nav-v2 .tabbar-v2 { padding-left: max(2px, env(safe-area-inset-left, 0px)); padding-right: max(2px, env(safe-area-inset-right, 0px)); }
 .nav-v2 .tabbar-v2 .tab {
   flex: 1 1 0; min-width: 0;
-  font-size: 10px; font-weight: 500; letter-spacing: -.02em;
+  font-size: 10px; font-weight: 500; letter-spacing: -.03em;
   min-height: 52px; gap: 3px; padding: 6px 0;
-  white-space: nowrap;
+  white-space: nowrap; overflow: hidden;
 }
 .nav-v2 .tabbar-v2 .tab .kic { width: 24px; height: 24px; }
 .nav-v2 .tabbar-v2 .badge { right: calc(50% - 18px); }
@@ -15,6 +15,7 @@
 /* ---------- Top bar ---------- */
 .nav-v2 .header .right { gap: 0; }
 .nav-v2 .header .icon-btn { position: relative; }
+.nav-v2 .header .nav-chats .kic { color: #ff5c00; }
 .nav-v2 .header .badge.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 9px; right: 9px; }
 .nav-v2 .header .nav-back { margin-left: -10px; }
 .nav-v2 .header.page-header .left { gap: 2px; }

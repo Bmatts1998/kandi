@@ -4016,8 +4016,8 @@
     if (src === "match") return "Match";
     return "Buddy";
   }
-  // ---- Nav v2: five tabs (Home, Discover, Likes, Shows, Profile), Chats + Invite in the top bar,
-  // Find My Crew map from Shows, and the lighter visual pass. On for the iOS app from build 13
+  // ---- Nav v2: Home, Discover, Likes, Shows, Map, Messages, Profile in the tab bar,
+  // with Chats + Invite also in the top bar, and the lighter visual pass. On for the iOS app from build 13
   // (the 1.3 TestFlight line), or for everyone once the server sets NAV_V2=1.
   // In a browser, ?nav=v2 previews it and ?nav=v1 turns the preview off.
   const NAV_V2_MIN_IOS_BUILD = 13;
@@ -4244,10 +4244,8 @@
   function header(title, right) {
     if (navV2()) {
       const extra = navTopBtns() + (right || "");
-      const sub = state.tab === "matches";
       if (title && title !== "Raveheart") {
-        const back = sub ? `<button type="button" class="icon-btn nav-back" data-act="tab" data-id="${esc(state.navReturn || "home")}" aria-label="Back">${kIcon("back")}</button>` : "";
-        return `<div class="header page-header"><div class="left">${back}<h1 class="page-title">${esc(title)}</h1></div><div class="right">${extra}</div></div>`;
+        return `<div class="header page-header"><div class="left"><h1 class="page-title">${esc(title)}</h1></div><div class="right">${extra}</div></div>`;
       }
       return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${extra}</div></div>`;
     }
@@ -4264,11 +4262,15 @@
         ["likes", kIcon("heart"), "Likes"],
         ["events", kIcon("events"), "Shows"],
         ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
+        ["matches", kIcon("chat"), "Messages"],
         ["you", kIcon("user"), "Profile"],
       ];
       return `<nav class="tabbar tabbar-v2" aria-label="Main">${v2.map((t) => {
         const on = state.tab === t[0];
-        const badge = t[0] === "likes" && state.inbound.count ? `<span class="badge">${state.inbound.count}</span>` : "";
+        let badge = "";
+        if (t[0] === "likes" && state.inbound.count) badge = `<span class="badge">${state.inbound.count}</span>`;
+        if (t[0] === "matches" && state.unreadMsgs) badge = `<span class="badge" aria-label="${state.unreadMsgs} unread">${state.unreadMsgs > 99 ? "99+" : state.unreadMsgs}</span>`;
+        else if (t[0] === "matches" && (state.matches || []).some((m) => !m.lastMessage)) badge = `<span class="badge dot" aria-label="${esc((meetCopy().newChatAria && meetCopy().newChatAria()) || "New chat")}"></span>`;
         return `<button class="tab${on ? " on" : ""}" data-act="tab" data-id="${t[0]}" aria-label="${t[2]}"${on ? ' aria-current="page"' : ""}><span class="ic" aria-hidden="true">${t[1]}</span>${t[2]}${badge}</button>`;
       }).join("")}</nav>`;
     }

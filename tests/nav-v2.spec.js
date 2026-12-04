@@ -1,6 +1,6 @@
 "use strict";
 
-// Six-tab navigation (1.3 build 13+). Classic bar stays for older native
+// V2 navigation (1.3 build 13+). Classic bar stays for older native
 // builds and web until NAV_V2 is on, so both are covered here.
 const { test, expect } = require("@playwright/test");
 const { clearNotices } = require("./notices");
@@ -31,13 +31,37 @@ async function login(page, query = "") {
 }
 
 test.describe("Nav v2 (iPhone WebKit)", () => {
-  test("six tabs: Home, Discover, Likes, Shows, Map, Profile", async ({ page }) => {
+  test("tabs: Home, Discover, Likes, Shows, Map, Messages, Profile", async ({ page }) => {
     await login(page, "?nav=v2");
     await expect(page.locator("body")).toHaveClass(/nav-v2/);
     const tabs = page.locator(".tabbar .tab");
-    await expect(tabs).toHaveCount(6);
-    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Map/, /Profile/]);
-    await expect(page.locator('.tabbar [data-id="matches"]')).toHaveCount(0);
+    await expect(tabs).toHaveCount(7);
+    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Map/, /Messages/, /Profile/]);
+    await expect(page.locator('.tabbar [data-id="matches"]')).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 667 });
+    const bar = page.locator(".tabbar");
+    const overflow = await bar.evaluate((el) => {
+      const tabs = [...el.querySelectorAll(".tab")];
+      return {
+        barOverflow: el.scrollWidth > el.clientWidth + 1,
+        truncated: tabs.map((t) => ({ label: t.innerText.trim(), overflow: t.scrollWidth > t.clientWidth + 1 })),
+      };
+    });
+    expect(overflow.barOverflow, "tab bar overflowed at 375px").toBe(false);
+    const cut = overflow.truncated.filter((t) => t.overflow).map((t) => t.label);
+    expect(cut, "truncated tab labels at 375px: " + cut.join(", ")).toEqual([]);
+  });
+
+  test("Messages tab opens chats and keeps the top-bar Chats icon", async ({ page }) => {
+    await login(page, "?nav=v2");
+    const chats = page.locator(".nav-chats");
+    await expect(chats).toBeVisible();
+    const iconColor = await chats.locator(".kic").evaluate((el) => getComputedStyle(el).color);
+    expect(iconColor).toBe("rgb(255, 92, 0)");
+    await page.locator('.tabbar [data-id="matches"]').click();
+    await expect(page.locator('.tabbar [data-id="matches"]')).toHaveClass(/on/);
+    await expect(page.locator(".page-title")).toHaveText(/Chats/i);
+    await expect(page.locator(".nav-back")).toHaveCount(0);
   });
 
   test("Invite and Chats live in the top bar; Home has an invite card", async ({ page }) => {
@@ -46,8 +70,10 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
     await page.locator('.tab[data-id="discover"]').click();
     await expect(page.locator(".nav-invite")).toBeVisible();
     await page.locator(".nav-chats").click();
-    await expect(page.locator(".nav-back")).toBeVisible();
-    await page.locator(".nav-back").click();
+    await expect(page.locator(".page-title")).toHaveText(/Chats/i);
+    await expect(page.locator('.tabbar [data-id="matches"]')).toHaveClass(/on/);
+    await expect(page.locator(".nav-back")).toHaveCount(0);
+    await page.locator('.tab[data-id="discover"]').click();
     await expect(page.locator('.tab[data-id="discover"]')).toHaveClass(/on/);
     await page.locator(".nav-invite").click();
     await expect(page.getByRole("button", { name: /Share invite/ })).toBeVisible();
