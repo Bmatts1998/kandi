@@ -2825,7 +2825,11 @@
       return;
     }
     loadAuthConfig();
+    // App-open intro (nav v2 only, every open, no skip). Browser preview (?nav=v2) is known right away;
+    // the iOS build gate is known once the App plugin answers.
+    if (navV2() && window.KandiIntro) window.KandiIntro.play();
     await detectNavV2Native();
+    if (navV2() && window.KandiIntro) window.KandiIntro.play();
     const showLink = await loadShowFromUrl();
     if (showLink === "signed-out" || showLink === "invalid") {
       let meOk = false;

@@ -1,0 +1,82 @@
+/* Raveheart app-open intro (nav v2 only): laser beams, haze, a build, then the drop and the wordmark.
+   About 2 seconds, no skip. Pure CSS transforms/opacity so it holds 60fps on older iPhones.
+   Fixed overlay: it never changes layout underneath. */
+#rh-intro {
+  position: fixed; inset: 0; z-index: 2147483000; overflow: hidden;
+  background: #000; touch-action: none; user-select: none; -webkit-user-select: none;
+  animation: ri-out 2s linear both;
+  contain: strict;
+}
+#rh-intro .ri-stage {
+  position: absolute; inset: 0; will-change: transform;
+  background:
+    radial-gradient(120% 55% at 50% 100%, rgba(255, 92, 0, .22), rgba(0, 0, 0, 0) 70%),
+    radial-gradient(90% 40% at 50% 0%, rgba(120, 30, 200, .16), rgba(0, 0, 0, 0) 70%),
+    #000;
+  animation: ri-shake 2s linear both;
+}
+#rh-intro .ri-beams { position: absolute; inset: 0; opacity: 0; animation: ri-beams 2s linear both; }
+#rh-intro .ri-beam {
+  position: absolute; bottom: -6%; left: var(--x); width: 34px; margin-left: -17px; height: 125vh;
+  transform-origin: 50% 100%; will-change: transform;
+  background: linear-gradient(90deg,
+    rgba(var(--rgb), 0) 0%, rgba(var(--rgb), .30) 38%, rgba(255, 255, 255, .95) 50%,
+    rgba(var(--rgb), .30) 62%, rgba(var(--rgb), 0) 100%);
+  transform: rotate(var(--a0));
+  animation: ri-sweep 2s cubic-bezier(.45, .05, .35, 1) both;
+}
+#rh-intro .ri-beam.top { bottom: auto; top: -6%; transform-origin: 50% 0; }
+#rh-intro .ri-haze { position: absolute; left: -30%; width: 160%; will-change: transform, opacity; opacity: 0; }
+#rh-intro .ri-haze.h1 { bottom: -12%; height: 62%; background: radial-gradient(closest-side, rgba(255, 140, 70, .30), rgba(255, 92, 0, 0)); animation: ri-haze1 2s ease-out both; }
+#rh-intro .ri-haze.h2 { bottom: 8%; height: 48%; background: radial-gradient(closest-side, rgba(170, 90, 255, .20), rgba(120, 40, 220, 0)); animation: ri-haze2 2s ease-out both; }
+#rh-intro .ri-haze.h3 { bottom: -4%; height: 40%; background: radial-gradient(closest-side, rgba(255, 190, 140, .22), rgba(255, 120, 40, 0)); animation: ri-haze3 2s ease-out both; }
+#rh-intro .ri-burst {
+  position: absolute; left: 50%; top: 50%; width: 120vmax; height: 120vmax; margin: -60vmax 0 0 -60vmax; opacity: 0;
+  background: radial-gradient(closest-side, rgba(255, 150, 80, .55), rgba(255, 92, 0, .18) 45%, rgba(255, 92, 0, 0));
+  will-change: transform, opacity; animation: ri-burst 2s ease-out both;
+}
+#rh-intro .ri-flash { position: absolute; inset: 0; background: #ffe2c8; opacity: 0; animation: ri-flash 2s linear both; }
+#rh-intro .ri-mark {
+  position: absolute; left: 0; right: 0; top: 50%; text-align: center; margin: 0;
+  padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+  transform: translateY(-50%);
+}
+#rh-intro .ri-mark span {
+  display: inline-block; opacity: 0; will-change: transform, opacity;
+  font-family: var(--font, -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Helvetica Neue", Arial, sans-serif);
+  font-weight: 800; text-transform: uppercase; white-space: nowrap;
+  font-size: clamp(28px, 10vw, 48px); letter-spacing: .26em; padding-left: .26em;
+  color: #ff5c00; text-shadow: 0 0 22px rgba(255, 92, 0, .75), 0 0 60px rgba(255, 92, 0, .35);
+  animation: ri-mark 2s linear both;
+}
+/* Timeline (2000ms): 0-1000 build, 1000 drop (flash + shake + wordmark), 1000-1650 hold, 1650-2000 fade into the app. */
+@keyframes ri-sweep { from { transform: rotate(var(--a0)); } 50% { transform: rotate(var(--am)); } to { transform: rotate(var(--a1)); } }
+@keyframes ri-beams {
+  0% { opacity: 0; } 12% { opacity: .35; } 49% { opacity: .85; } 50% { opacity: 1; }
+  62% { opacity: .62; } 82% { opacity: .38; } 100% { opacity: .18; }
+}
+@keyframes ri-haze1 { from { opacity: 0; transform: translateX(-8%); } 40% { opacity: 1; } to { opacity: .8; transform: translateX(8%); } }
+@keyframes ri-haze2 { from { opacity: 0; transform: translateX(10%); } 50% { opacity: .9; } to { opacity: .6; transform: translateX(-10%); } }
+@keyframes ri-haze3 { from { opacity: 0; transform: translateX(-4%) scale(.9); } 55% { opacity: .9; } to { opacity: .7; transform: translateX(6%) scale(1.1); } }
+@keyframes ri-burst { 0%, 49.9% { opacity: 0; transform: scale(.15); } 50% { opacity: 1; transform: scale(.15); } 80% { opacity: .35; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.1); } }
+@keyframes ri-flash { 0%, 49.9% { opacity: 0; } 50% { opacity: .95; } 54% { opacity: .35; } 60% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes ri-shake {
+  0%, 49.9% { transform: translate3d(0, 0, 0); }
+  51% { transform: translate3d(-7px, 5px, 0); } 52.5% { transform: translate3d(6px, -6px, 0); }
+  54% { transform: translate3d(-5px, 3px, 0); } 56% { transform: translate3d(4px, -3px, 0); }
+  58% { transform: translate3d(-2px, 2px, 0); } 60%, 100% { transform: translate3d(0, 0, 0); }
+}
+@keyframes ri-mark {
+  0%, 49.9% { opacity: 0; transform: scale(2.7); }
+  50% { opacity: 1; transform: scale(2.2); }
+  54% { opacity: 1; transform: scale(.94); }
+  58% { opacity: 1; transform: scale(1.03); }
+  62%, 100% { opacity: 1; transform: scale(1); }
+}
+@keyframes ri-out { 0%, 82.4% { opacity: 1; } 100% { opacity: 0; } }
+/* Reduced motion: still plays the full 2s, but no screen shake and a softer flash. */
+@media (prefers-reduced-motion: reduce) {
+  #rh-intro .ri-stage { animation: none; }
+  #rh-intro .ri-flash { background: #ff5c00; animation-name: ri-flash-soft; }
+}
+@keyframes ri-flash-soft { 0%, 49.9% { opacity: 0; } 50% { opacity: .35; } 62%, 100% { opacity: 0; } }
