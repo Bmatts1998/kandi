@@ -2,6 +2,7 @@
 
 // Likes You: "Pass" removes the card, persists on the server, and updates the badge.
 const { test, expect } = require("@playwright/test");
+const { clearNotices } = require("./notices");
 
 test("Likes You: Pass removes the card, drops the badge, and stays gone after reload", async ({ page }) => {
   const username = "pass_t_" + (Date.now() % 1000000);
@@ -15,6 +16,7 @@ test("Likes You: Pass removes the card, drops the badge, and stays gone after re
 
   await page.goto("/");
   await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+  await clearNotices(page);
   await page.locator('.tabbar [data-id="likes"], .tabbar [data-act="tab"][data-id="likes"]').first().click();
   const passBtns = page.locator('button[data-act="pass"]');
   await expect(passBtns).toHaveCount(2);
@@ -28,6 +30,7 @@ test("Likes You: Pass removes the card, drops the badge, and stays gone after re
 
   await page.reload();
   await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+  await clearNotices(page);
   await page.locator('.tabbar [data-id="likes"]').first().click();
   await expect(page.locator('button[data-act="pass"]')).toHaveCount(1);
 

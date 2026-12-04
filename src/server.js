@@ -803,6 +803,8 @@ app.get("/api/me", auth, async (req, res) => {
     locationShare: share ? { with: share.share_with, event: share.event_label, at: share.created_at } : null,
     upcomingShows: upcoming.shows,
     genreCatalog: genreCatalog(),
+    // Five-tab nav + visual cleanup for everyone (default off: only iOS build 13+ gets it).
+    navV2: process.env.NAV_V2 === "1",
   });
 });
 

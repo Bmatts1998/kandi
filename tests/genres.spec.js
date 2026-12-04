@@ -1,6 +1,7 @@
 "use strict";
 
 const { test, expect } = require("@playwright/test");
+const { clearNotices } = require("./notices");
 
 async function login(page, username, password) {
   await page.goto("/");
@@ -9,6 +10,7 @@ async function login(page, username, password) {
   await page.locator('[data-field="pass"]').fill(password);
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+  await clearNotices(page);
 }
 
 test.describe("Genre badges (iPhone WebKit)", () => {

@@ -1,6 +1,7 @@
 "use strict";
 
 const { test, expect } = require("@playwright/test");
+const { clearNotices } = require("./notices");
 const sharp = require("sharp");
 
 async function login(page, username, password) {
@@ -10,6 +11,7 @@ async function login(page, username, password) {
   await page.locator('[data-field="pass"]').fill(password);
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+  await clearNotices(page);
 }
 
 function minimalMp4() {
@@ -94,6 +96,7 @@ test.describe("Photo variants, cache, and thumbs (iPhone WebKit)", () => {
 
     await page.reload();
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(page);
     await page.locator('[data-act="tab"][data-id="you"]').click();
     await expect(page.getByRole("button", { name: "Edit Profile" })).toBeVisible({ timeout: 20_000 });
     const html = await page.content();

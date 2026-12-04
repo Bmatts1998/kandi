@@ -5,6 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const { test, expect } = require("@playwright/test");
+const { clearNotices } = require("./notices");
 
 async function signup(page, username, name) {
   const res = await page.request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true } });
@@ -20,6 +21,7 @@ test.describe("QA pass regressions (iPhone WebKit)", () => {
     expect(me.prompts[0].a.length).toBe(300);
     await page.goto("/");
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   });
 
@@ -38,6 +40,8 @@ test.describe("QA pass regressions (iPhone WebKit)", () => {
     for (let i = 0; i < 6; i++) await pb.request.post("/api/chats/" + ua.id, { data: { text: "message " + i + " " + "w".repeat(200) } });
 
     await pa.goto("/");
+    await expect(pa.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(pa);
     await pa.locator('[data-act="tab"][data-id="matches"]').click();
     await pa.locator('[data-act="chat"]').first().click();
     const bubble = pa.locator(".bubble.photo").first();
@@ -65,6 +69,8 @@ test.describe("QA pass regressions (iPhone WebKit)", () => {
     await expect(page.locator(".ios-tip")).toHaveCount(0);
     await signup(page, "qa_ios_" + Date.now() % 100000, "iOS Tester");
     await page.goto("/");
+    await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(page);
     await page.locator('[data-act="tab"][data-id="you"]').click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const body = page.locator(".overlay");
@@ -116,6 +122,8 @@ test.describe("Instagram and Facebook on profiles (iPhone WebKit)", () => {
     const bad2 = await page.request.put("/api/me", { data: { facebook: "https://evil.com/me" } });
     expect(bad2.status()).toBe(400);
     await page.goto("/");
+    await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(page);
     await page.locator('[data-act="tab"][data-id="you"]').click();
     await page.getByRole("button", { name: "Edit Profile" }).click();
     await page.locator('[data-field="editInstagram"]').fill("https://www.instagram.com/Rave.Girl_1/?hl=en");

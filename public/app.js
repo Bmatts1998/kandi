@@ -1594,9 +1594,21 @@
     ].join("");
     let html = "";
     if (p.bio) html += `<p class="prof-bio">${esc(p.bio)}</p>`;
-    else if (isMe) html += `<p class="muted prof-bio">No bio yet. Tap Edit profile to add one.</p>`;
+    else if (isMe) html += `<p class="muted prof-bio">${navV2() ? "No bio yet." : "No bio yet. Tap Edit profile to add one."}</p>`;
+    if (navV2()) {
+      // One list of short lines instead of a grid of tiny uppercase labels.
+      const lines = [
+        ["Looking for", p.meetIntent === "both" ? "Friends and dating" : (meetIntentLabel(p.meetIntent) || "")],
+        ["Interested in", interested], ["Open to", looking], ["Raving", years], ["Kandi", trades], ["Totem", p.raveTotem],
+        ["Artists", p.favoriteArtists], ["Favorite show", p.favoriteFestival], ["Venue", p.favoriteVenue], ["Hangout", p.favoriteHangout],
+      ].filter((x) => x[1]);
+      if (chips.length) html += `<div class="chips prof-chips">${chips.join("")}</div>`;
+      if (lines.length) html += `<div class="pf-lines prof-facts">${lines.map((x) => `<div class="pf-line"><span class="pf-line-k">${esc(x[0])}</span><span class="pf-line-v">${esc(x[1])}</span></div>`).join("")}</div>`;
+      html += socialLinksHtml(p);
+    } else {
     if (chips.length) html += `<div class="chips prof-chips">${chips.join("")}</div>`;
     if (facts) html += `<div class="prof-facts">${facts}</div>`;
+    }
     (p.prompts || []).forEach((pr) => {
       if (!pr || !pr.q || !pr.a) return;
       html += `<div class="prompt pf-prompt"><div class="q">${esc(pr.q)}</div><div class="a">${esc(pr.a)}</div></div>`;
@@ -1619,7 +1631,7 @@
         <div class="pf-actions-row">
           <button type="button" class="btn sm ghost" data-act="open-composer" data-id="you">New post</button>
           <button type="button" class="btn sm ghost" data-act="trade-open">Trade kandi</button>
-          ${hidePurchases() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">Raveheart Plus</button>`}
+          ${hidePurchases() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">${navV2() ? "Plus" : "Raveheart Plus"}</button>`}
         </div></div>`;
     } else if (opts.actionsHtml) {
       actions = `<div class="pf-actions"><div class="pf-actions-row">${opts.actionsHtml}</div></div>`;
@@ -1653,7 +1665,7 @@
       </div>
       <div class="pf-hero-body">
         ${genreRow(p)}
-        ${socialLinksHtml(p)}
+        ${navV2() ? "" : socialLinksHtml(p)}
         <div class="counts pf-stats">
           <span><strong>${followerCount}</strong><span class="tiny">followers</span></span>
           <span><strong>${followingCount}</strong><span class="tiny">following</span></span>
@@ -1704,7 +1716,7 @@
 
   function profileAccountLinks() {
     const me = state.me || {};
-    const row = (act, title, sub, attrs) => `<button type="button" class="set-row" data-act="${act}" ${attrs || ""}><div class="grow"><div>${title}</div><div class="tiny">${sub}</div></div><span aria-hidden="true">›</span></button>`;
+    const row = (act, title, sub, attrs) => `<button type="button" class="set-row" data-act="${act}" ${attrs || ""}><div class="grow"><div>${title}</div>${navV2() ? "" : `<div class="tiny">${sub}</div>`}</div><span aria-hidden="true">›</span></button>`;
     const verifiedSub = me.verified
       ? "Selfie-verified badge is on your profile"
       : (me.verificationStatus === "pending" ? "Selfie submitted — we're reviewing it" : "Take a live selfie so people know you're real");
@@ -1715,7 +1727,7 @@
         ${safetyOn ? "" : row("open-safety", "Safety Buddy", "Pick someone to look out for you at a show")}
         ${row("open-get-verified", me.verified ? "You're verified" : "Get verified", verifiedSub)}
         ${row("open-groups", "Rave groups", "Form a crew or join one")}
-        ${row("open-settings", "Settings", "Account, privacy, email, log out, delete account")}
+        ${navV2() ? "" : row("open-settings", "Settings", "Account, privacy, email, log out, delete account")}
       </div>
     </section>`;
   }
@@ -2752,6 +2764,7 @@
       return;
     }
     loadAuthConfig();
+    await detectNavV2Native();
     const showLink = await loadShowFromUrl();
     if (showLink === "signed-out" || showLink === "invalid") {
       let meOk = false;
@@ -2876,6 +2889,7 @@
   }
   function applyMe(data) {
     state.me = data.user;
+    if (data.navV2 !== undefined) state.navV2Server = Boolean(data.navV2);
     if (state.me && Array.isArray(data.upcomingShows)) state.me.upcomingShows = data.upcomingShows;
     if (state.me && Array.isArray(data.events)) state.me.events = data.events.map(String);
     state.likesLeft = data.likesLeft == null ? null : data.likesLeft;
@@ -2990,7 +3004,7 @@
     let hidden = 0;
     try { hidden = Number(localStorage.getItem("rh-hide-dob-banner") || 0); } catch (_) {}
     if (hidden && Date.now() - hidden < 3 * 24 * 3600 * 1000) return "";
-    return `<div class="nudge selfie-nudge"><div class="grow"><strong>Add your date of birth</strong><p>Raveheart is 18+. Please confirm your birthday so we can keep the community safe. You can keep using the app in the meantime.</p></div>
+    return `<div class="nudge selfie-nudge"><div class="grow"><strong>Add your date of birth</strong><p>${navV2() ? "Raveheart is 18+." : "Raveheart is 18+. Please confirm your birthday so we can keep the community safe. You can keep using the app in the meantime."}</p></div>
       <button type="button" class="btn sm primary" data-act="open-dob-prompt">Add</button>
       <button type="button" class="icon-btn" data-act="dismiss-dob-banner" aria-label="Dismiss">✕</button></div>`;
   }
@@ -3000,7 +3014,7 @@
     let hidden = 0;
     try { hidden = Number(localStorage.getItem("rh-hide-email-nudge") || 0); } catch (_) {}
     if (hidden && Date.now() - hidden < 3 * 24 * 3600 * 1000) return "";
-    return `<div class="nudge selfie-nudge"><div class="grow"><strong>Confirm your email</strong><p>Add a confirmation so we can reach you about your account. You can keep using Raveheart without it.</p></div>
+    return `<div class="nudge selfie-nudge"><div class="grow"><strong>Confirm your email</strong><p>${navV2() ? "So we can reach you about your account." : "Add a confirmation so we can reach you about your account. You can keep using Raveheart without it."}</p></div>
       <button type="button" class="btn sm primary" data-act="open-email">Confirm</button>
       <button type="button" class="icon-btn" data-act="dismiss-email-nudge" aria-label="Dismiss">✕</button></div>`;
   }
@@ -3690,6 +3704,7 @@
       tab === "popular" ? api("/api/feed/top-ravers") : Promise.resolve({ people: state.topRavers || [] }),
       loadStories(),
       SC ? SC.loadToday() : null,
+      navV2() && !state.referral ? loadReferral() : null,
     ]);
     state.homePosts = feed.posts || [];
     if (tab === "popular") state.topRavers = top.people || [];
@@ -3924,6 +3939,40 @@
     if (src === "match") return "Match";
     return "Buddy";
   }
+  // ---- Nav v2: five tabs (Home, Discover, Likes, Shows, Profile), Chats + Invite in the top bar,
+  // Find My Crew map from Shows, and the lighter visual pass. On for the iOS app from build 13
+  // (the 1.3 TestFlight line), or for everyone once the server sets NAV_V2=1.
+  // In a browser, ?nav=v2 previews it and ?nav=v1 turns the preview off.
+  const NAV_V2_MIN_IOS_BUILD = 13;
+  try {
+    const q = new URLSearchParams(location.search).get("nav");
+    if (q === "v2") localStorage.setItem("rh-nav-v2", "1");
+    else if (q === "v1") localStorage.removeItem("rh-nav-v2");
+  } catch (_) { /* ignore */ }
+  function navV2() {
+    if (state.navV2Native || state.navV2Server) return true;
+    try { return localStorage.getItem("rh-nav-v2") === "1"; } catch (_) { return false; }
+  }
+  async function detectNavV2Native() {
+    try {
+      if (!isNativeIos()) return;
+      const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (!App || typeof App.getInfo !== "function") return;
+      const info = await App.getInfo();
+      const build = parseInt(info && info.build, 10);
+      state.navV2Native = Number.isFinite(build) && build >= NAV_V2_MIN_IOS_BUILD;
+    } catch (_) { /* older shells without the App plugin keep the classic layout */ }
+  }
+  function navChatsBtn() {
+    const n = state.unreadMsgs || 0;
+    const fresh = !n && (state.matches || []).some((m) => !m.lastMessage);
+    const badge = n ? `<span class="badge" aria-hidden="true">${n > 99 ? "99+" : n}</span>` : (fresh ? `<span class="badge dot" aria-hidden="true"></span>` : "");
+    return `<button type="button" class="icon-btn nav-chats" data-act="tab" data-id="matches" aria-label="Chats${n ? ", " + n + " unread" : ""}">${kIcon("chat")}${badge}</button>`;
+  }
+  function navTopBtns() {
+    const invite = `<button type="button" class="icon-btn nav-invite" data-act="open-invite" aria-label="Invite friends">${kIcon("users")}</button>`;
+    return invite + (state.tab === "matches" ? "" : navChatsBtn());
+  }
   function bellBtn() {
     const n = state.notifUnread;
     return `<button class="icon-btn bell" data-act="open-notifs" aria-label="Notifications${n ? ", " + n + " new" : ""}">🔔${n ? `<span class="badge">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
@@ -4084,12 +4133,35 @@
   }
 
   function header(title, right) {
+    if (navV2()) {
+      const extra = navTopBtns() + (right || "");
+      const sub = state.tab === "matches" || state.tab === "map";
+      if (title && title !== "Raveheart") {
+        const back = sub ? `<button type="button" class="icon-btn nav-back" data-act="tab" data-id="${esc(state.navReturn || (state.tab === "map" ? "events" : "home"))}" aria-label="Back">${kIcon("back")}</button>` : "";
+        return `<div class="header page-header"><div class="left">${back}<h1 class="page-title">${esc(title)}</h1></div><div class="right">${extra}</div></div>`;
+      }
+      return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${extra}</div></div>`;
+    }
     if (title && title !== "Raveheart") {
       return `<div class="header page-header"><div class="left"><h1 class="page-title">${esc(title)}</h1></div><div class="right">${right || ""}</div></div>`;
     }
     return `<div class="header"><div class="left">${beads(5, "sm")}<span class="wordmark grad" style="font-size:15px">Raveheart</span></div><div class="right">${right || ""}</div></div>`;
   }
   function tabbar() {
+    if (navV2()) {
+      const v2 = [
+        ["home", kIcon("home"), "Home"],
+        ["discover", kIcon("discover"), "Discover"],
+        ["likes", kIcon("heart"), "Likes"],
+        ["events", kIcon("events"), "Shows"],
+        ["you", kIcon("user"), "Profile"],
+      ];
+      return `<nav class="tabbar tabbar-v2" aria-label="Main">${v2.map((t) => {
+        const on = state.tab === t[0] || (t[0] === "events" && state.tab === "map");
+        const badge = t[0] === "likes" && state.inbound.count ? `<span class="badge">${state.inbound.count}</span>` : "";
+        return `<button class="tab${on ? " on" : ""}" data-act="tab" data-id="${t[0]}" aria-label="${t[2]}"${on ? ' aria-current="page"' : ""}><span class="ic" aria-hidden="true">${t[1]}</span>${t[2]}${badge}</button>`;
+      }).join("")}</nav>`;
+    }
     const items = [
       ["home", kIcon("home"), "Home"],
       ["discover", kIcon("discover"), "Discover"],
@@ -5030,13 +5102,17 @@
     const likePill = hidePurchases()
       ? ""
       : `<span class="pill">${isPlus() ? "Unlimited likes" : ((state.likesLeft == null ? "" : state.likesLeft + " likes left") || "Likes")}</span>`;
-    const right = `${likePill}
+    const v2 = navV2();
+    const right = v2 ? `<button type="button" class="icon-btn" data-act="filters" title="Filters" aria-label="Filters">✺</button>` : `${likePill}
       ${p ? `<button type="button" class="icon-btn" data-act="rewind" aria-label="Rewind last pass">↺</button>
       <button type="button" class="icon-btn more-btn" data-act="report" data-id="${p.id}" aria-label="Report or block" title="Report or block">⋯</button>` : ""}
       <button type="button" class="icon-btn" data-act="filters" title="Filters" aria-label="Filters">✺</button>`;
     const evf = parseEventFilter(state.filters && state.filters.event);
     const sameOn = evf.type !== "all";
-    let sameBar = `<div class="same-show-bar"><button type="button" class="chip${sameOn ? " on" : ""}" data-act="same-show">Going to the same show</button></div>`;
+    const likesLeftTxt = hidePurchases() ? "" : (isPlus() ? "Unlimited likes" : (state.likesLeft == null ? "" : state.likesLeft + " likes left"));
+    let sameBar = v2
+      ? `<div class="same-show-bar v2"><button type="button" class="chip${sameOn ? " on" : ""}" data-act="same-show">Same show</button>${likesLeftTxt ? `<span class="likes-left">${esc(likesLeftTxt)}</span>` : ""}</div>`
+      : `<div class="same-show-bar"><button type="button" class="chip${sameOn ? " on" : ""}" data-act="same-show">Going to the same show</button></div>`;
     if (sameOn && isPlus()) {
       sameBar += `<div class="same-show-picks" style="padding:0 16px 8px">${showPickerField("filter")}</div>`;
     }
@@ -5046,7 +5122,7 @@
       : "";
     const mode = discoverMode();
     if (!p) {
-      return header("Raveheart", right) + `<div class="scroll pad">${dobBannerHtml()}${emailNudgeHtml()}${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
+      return header("Raveheart", right) + `<div class="scroll pad">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
           ? (allowedDiscoverModes(state.me).includes("friends") ? "No one in Dating mode right now. Try Friends, or check back when more ravers join." : "No one in Dating mode right now. Check back when more ravers join, or rewind a pass.")
           : (allowedDiscoverModes(state.me).includes("dating") ? "No one in Friends mode right now. Try Dating, or check back when more ravers join." : "No one in Friends mode right now. Check back when more ravers join, or rewind a pass."))}</p>
         ${trustNote()}
@@ -5083,17 +5159,20 @@
       ${p.favoriteFestival ? `<div class="tiny" style="margin-top:6px">Favorite show: ${esc(p.favoriteFestival)}</div>` : ""}
       ${crewBadgesHtml(p.id)}
       ${upcomingBlock(shows, { hidden: showsHidden })}
-      <div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>
+      ${v2 && !p.isDemo ? "" : `<div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>`}
       <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
-    return header("Raveheart", right) + `<div class="scroll">${dobBannerHtml()}${emailNudgeHtml()}${selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
+    return header("Raveheart", right) + `<div class="scroll">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
+        ${v2 ? `<button type="button" class="round mini" data-act="rewind" aria-label="Rewind last pass">↺</button>` : ""}
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
         <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="${esc((meetCopy().likeButtonLabel && meetCopy().likeButtonLabel(mode, p.name)) || (mode === "friends" ? "Add friend" : ("Like " + p.name)))}">${mode === "friends" ? "✓" : "♥"}</button>
+        ${v2 ? `<button type="button" class="round mini more-btn" data-act="report" data-id="${p.id}" aria-label="Report or block">⋯</button>` : ""}
       </div>`;
   }
 
   function viewLikes() {
-    const head = header("Likes You", `<span class="pill">${state.inbound.count || 0}</span>`);
+    const v2 = navV2();
+    const head = v2 ? header("Likes", "") : header("Likes You", `<span class="pill">${state.inbound.count || 0}</span>`);
     if (state.inbound.locked) {
       const preview = state.inbound.people || [];
       return head + `<div class="scroll pad"><p class="sub" style="margin-bottom:14px">People who liked you. ${hidePurchases() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Raveheart+ when it launches." : "Unlock Raveheart+ to see who they are.")}</p>
@@ -5113,9 +5192,10 @@
       const info = p.liked || {};
       return `<div class="card" style="margin-bottom:10px"><div class="row">
         <button class="av-btn" data-act="open-profile" data-id="${p.id}" aria-label="View ${esc(p.name)}'s profile">${personAvatar(p, "av md")}</button>
-        <div class="grow"><div style="font-weight:600">${personName(p)}</div>${genreRow(p, { compact: true, max: 2 })}
-          <div class="muted">Liked you</div>
-          ${info.comment ? `<div class="muted" style="margin-top:4px">“${esc(info.comment)}”</div>` : ""}</div></div>
+        <div class="grow"><div class="like-nm" style="font-weight:600">${personName(p)}</div>${v2 ? "" : genreRow(p, { compact: true, max: 2 })}
+          ${v2 ? "" : `<div class="muted">Liked you</div>`}
+          ${info.comment ? `<div class="muted like-quote" style="margin-top:4px">“${esc(info.comment)}”</div>` : ""}</div>
+        ${v2 ? `<button type="button" class="icon-btn more-btn" data-act="report" data-id="${p.id}" aria-label="Report or block">⋯</button>` : ""}</div>
         ${(() => {
           const err = state.likeBackError && Number(state.likeBackError.id) === Number(p.id) ? state.likeBackError : null;
           if (!err) return "";
@@ -5128,16 +5208,69 @@
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
           <button class="btn sm primary" data-act="like-back" data-id="${p.id}">${esc((meetCopy().likeBackLabel && meetCopy().likeBackLabel(discoverMode())) || (discoverMode() === "friends" ? "Add back" : "Like back"))}</button>
           <button class="btn sm ghost" data-act="pass" data-id="${p.id}">Pass</button>
-          <button class="btn sm ghost" data-act="report" data-id="${p.id}">Report / block</button>
+          ${v2 ? "" : `<button class="btn sm ghost" data-act="report" data-id="${p.id}">Report / block</button>`}
         </div></div>`;
     }).join("")}</div>`;
   }
 
+  function showsCrewCardHtml() {
+    const today = SC && (state.showCrewToday || []).filter((c) => !c.left);
+    const c = today && today[0];
+    if (c) {
+      return `<div class="crew-cta">
+        <span class="crew-cta-ico" aria-hidden="true">${kIcon("map")}</span>
+        <button type="button" class="crew-cta-hit" data-act="screw-open" data-id="${esc(c.event.id)}"><span class="crew-cta-ttl">Find My Crew</span><span class="crew-cta-meta">${esc(c.event.name)} · tonight</span></button>
+        ${CM && CM.enabled() ? `<button type="button" class="btn sm primary" data-act="tab" data-id="map">Open map</button>` : `<button type="button" class="btn sm primary" data-act="screw-open" data-id="${esc(c.event.id)}">Open</button>`}
+      </div>`;
+    }
+    if (CM && CM.enabled()) {
+      return `<div class="crew-cta">
+        <span class="crew-cta-ico" aria-hidden="true">${kIcon("map")}</span>
+        <div class="crew-cta-hit"><span class="crew-cta-ttl">Find My Crew</span><span class="crew-cta-meta">See friends at shows</span></div>
+        <button type="button" class="btn sm primary" data-act="tab" data-id="map">Open map</button>
+      </div>`;
+    }
+    return "";
+  }
+  function showsSafetyRowHtml() {
+    if (state.safetyCheck) return safetyEventsCard();
+    return `<button type="button" class="shows-safety-row" data-act="open-safety" aria-label="Start Safety Buddy">${kIcon("shield")}<span class="grow">Safety Buddy</span><span class="shows-safety-go">Start</span></button>`;
+  }
+  function viewShowsV2(list, cat, liveBtn) {
+    const mapBtn = CM && CM.enabled() ? `<button type="button" class="icon-btn" data-act="tab" data-id="map" aria-label="Find My Crew map">${kIcon("map")}</button>` : "";
+    const live = state.live && state.live.on ? liveBtn : "";
+    let html = header("Shows", mapBtn + live) + `<div class="scroll pad shows-v2">`;
+    html += showsCrewCardHtml();
+    html += `<div class="seg event-cats">
+        <button class="${cat === "all" ? "on" : ""}" data-act="event-cat" data-id="all">All</button>
+        <button class="${cat === "rave" ? "on" : ""}" data-act="event-cat" data-id="rave">Raves</button>
+        <button class="${cat === "concert" ? "on" : ""}" data-act="event-cat" data-id="concert">Concerts</button>
+      </div>`;
+    html += showPickerField("events");
+    html += showsSafetyRowHtml();
+    if (!list.length) {
+      html += `<div class="empty"><p>No ${cat === "rave" ? "raves" : cat === "concert" ? "concerts" : "shows"} yet. Check back soon.</p></div>`;
+    }
+    list.forEach((e) => {
+      const goingN = e.goingCount != null ? e.goingCount : (e.going || []).length;
+      html += `<div class="event event-v2">
+        <button type="button" class="event-main" data-act="event" data-id="${esc(e.id)}">
+          <div class="thumb" style="background:${esc(e.color || "#1a0a00")}">${eventThumb(e)}</div>
+          <div class="grow"><div class="event-nm">${esc(e.name)}</div>
+          <div class="muted">${esc(eventWhen(e))}${e.venue ? " · " + esc(e.venue) : ""}</div>
+          <div class="event-sub">${goingN ? avatarStack(e.going, 3) + `<span>${goingN} going</span>` : ""}${e.imOpenToMeet ? `<span class="chip soft">Open to meet</span>` : ""}</div></div>
+        </button>
+        ${eventIsOver(e) && !e.imGoing ? "" : `<button type="button" class="go-btn${e.imGoing ? " on" : ""}" data-act="toggle-going" data-id="${esc(e.id)}" aria-pressed="${e.imGoing ? "true" : "false"}" aria-label="I'm going">${e.imGoing ? "Going" : "Go"}</button>`}
+      </div>`;
+    });
+    return html + "</div>";
+  }
   function viewEvents() {
     const liveBtn = `<button class="btn sm ${state.live.on ? "primary" : "ghost"}" data-act="open-live">${state.live.on ? "Live · on" : "At the show"}</button>`;
     const cat = state.eventCategory || "all";
     const list = liveEvents(state.events).filter((e) => cat === "all" || e.category === cat);
     const updated = formatUpdatedAgo(state.eventsUpdatedAt);
+    if (navV2()) return viewShowsV2(list, cat, liveBtn);
     let html = header("Events", liveBtn) + `<div class="scroll pad">`;
     if (updated) html += `<p class="event-updated">${esc(updated)}</p>`;
     html += `<div class="seg event-cats" style="margin-bottom:12px">
@@ -5444,18 +5577,54 @@
     </div></div>`;
   }
 
+  // v2 Home: show the single most important nudge instead of stacking three.
+  function oneNudgeHtml() {
+    const order = [dobBannerHtml, selfieBannerHtml, emailNudgeHtml];
+    for (const fn of order) { const h = fn(); if (h) return h; }
+    if (state.me && !state.me.isDemo && !hasRealPhoto(state.me.photos) && !localStorage.getItem("kandi-hide-photo-nudge")) {
+      return `<div class="nudge"><div class="grow"><strong>Add a profile photo</strong><p>People recognize you faster.</p></div>
+        <button class="btn sm primary" data-act="edit-profile">Add</button>
+        <button class="icon-btn" data-act="dismiss-photo-nudge" aria-label="Dismiss">✕</button></div>`;
+    }
+    return "";
+  }
+  function homeInviteCardHtml() {
+    if (!state.me) return "";
+    const r = state.referral || {};
+    const goal = Number(r.goal) || 10;
+    const q = Math.max(0, Number(r.qualified) || 0);
+    const pct = Math.max(0, Math.min(100, Math.round((q / goal) * 100)));
+    const reward = hidePurchases() ? "unlock Ambassador" : "a year of Plus";
+    const meta = r.ambassador ? "You're an Ambassador" : `${q} of ${goal} sign-ups · ${reward}`;
+    const shareAct = r.code ? "share-invite" : "open-invite";
+    return `<div class="invite-home">
+      <button type="button" class="invite-home-hit" data-act="open-invite" aria-label="Invite friends, ${esc(meta)}">
+        <span class="invite-home-ttl">Invite friends</span>
+        <span class="invite-home-meta">${esc(meta)}</span>
+        ${r.ambassador ? "" : `<span class="invite-home-bar" aria-hidden="true"><b style="width:${pct}%"></b></span>`}
+      </button>
+      <button type="button" class="btn sm primary" data-act="${shareAct}">Share</button>
+    </div>`;
+  }
   function viewHome() {
     const following = state.feedTab !== "popular";
-    let html = header("Raveheart", `<button class="icon-btn" data-act="open-composer" title="New post" aria-label="New post">＋</button>${bellBtn()}`);
+    const v2 = navV2();
+    let html = header("Raveheart", v2 ? bellBtn() : `<button class="icon-btn" data-act="open-composer" title="New post" aria-label="New post">＋</button>${bellBtn()}`);
     html += `<div class="feed-tabs">
       <button class="${following ? "on" : ""}" data-act="feed-tab" data-id="following">Following</button>
       <button class="${!following ? "on" : ""}" data-act="feed-tab" data-id="popular">Popular</button>
     </div>`;
     html += `<div class="scroll">`;
     html += storyBarHtml();
-    html += dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml();
-    if (SC) html += SC.homeBannerHtml();
-    if (state.me && !state.me.isDemo && !hasRealPhoto(state.me.photos) && !localStorage.getItem("kandi-hide-photo-nudge")) {
+    if (v2) {
+      html += oneNudgeHtml();
+      html += homeInviteCardHtml();
+      if (SC) html += SC.homeBannerHtml();
+    } else {
+      html += dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml();
+      if (SC) html += SC.homeBannerHtml();
+    }
+    if (!v2 && state.me && !state.me.isDemo && !hasRealPhoto(state.me.photos) && !localStorage.getItem("kandi-hide-photo-nudge")) {
       html += `<div class="nudge"><div class="grow"><strong>Add a profile photo</strong><p>Ravers recognize you faster in the feed, in Discover, and in chat.</p></div>
         <button class="btn sm primary" data-act="edit-profile">Add photo</button>
         <button class="icon-btn" data-act="dismiss-photo-nudge" aria-label="Dismiss">✕</button></div>`;
@@ -5541,7 +5710,9 @@
     const soc = state.profile && state.profile.user && state.profile.user.id === p.id ? state.profile : null;
     const posts = (soc && soc.posts) || [];
     const counts = soc && soc.user ? { followerCount: soc.user.followerCount, followingCount: soc.user.followingCount } : {};
-    let html = header("You", `<button type="button" class="icon-btn" data-act="share-profile" data-id="${p.id}" aria-label="Share my profile">↗</button>${bellBtn()}<button type="button" class="icon-btn" data-act="open-settings" aria-label="Settings">⚙︎</button>`);
+    let html = navV2()
+      ? header("Profile", `<button type="button" class="icon-btn" data-act="open-settings" aria-label="Settings">⚙︎</button>`)
+      : header("You", `<button type="button" class="icon-btn" data-act="share-profile" data-id="${p.id}" aria-label="Share my profile">↗</button>${bellBtn()}<button type="button" class="icon-btn" data-act="open-settings" aria-label="Settings">⚙︎</button>`);
     html += `<div class="scroll pad pf-scroll">`;
     // An active safety check stays pinned to the top; otherwise it lives under Safety & account.
     if (state.safetyCheck) html += safetyEventsCard();
@@ -5576,6 +5747,25 @@
       reward = "Reach 10 qualifying sign-ups to get 12 months of Raveheart Plus and an Ambassador badge. Sign-ups count after a new friend finishes their profile with a photo and is 18+.";
     }
     const progressLabel = qualified + " of " + goal + " sign-ups";
+    if (navV2()) {
+      const headline = r.ambassador ? "You're an Ambassador." : (ios ? "Invite 10 friends, unlock Ambassador." : "Invite 10 friends, get a year of Plus.");
+      return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Invite friends</span></div></div>
+      <div class="scroll pad">
+        <div class="invite-card v2">
+          ${r.ambassador ? `<div class="ambassador-badge lg">Ambassador</div>` : ""}
+          <h2 class="invite-headline">${esc(headline)}</h2>
+          ${r.ambassador ? "" : `<p class="sub">They count once they finish a profile with a photo.</p>`}
+          <div class="invite-progress" role="img" aria-label="${esc(progressLabel)}">
+            <div class="invite-progress-bar"><span style="width:${pct}%"></span></div>
+            <div class="nm" style="margin-top:10px">${esc(progressLabel)}</div>
+          </div>
+          ${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}
+          ${code ? `<div class="invite-code-wrap"><div class="invite-code" aria-label="Your invite code">${esc(code)}</div></div>` : `<p class="muted">Loading your invite…</p>`}
+          <button type="button" class="btn primary" style="margin-top:18px" data-act="share-invite" ${code ? "" : "disabled"}>Share invite</button>
+          <button type="button" class="btn link-btn" style="margin-top:6px" data-act="copy-invite-code" ${code ? "" : "disabled"}>Copy code</button>
+        </div>
+      </div></div>`;
+    }
     return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Invite friends</span></div></div>
       <div class="scroll pad">
         <div class="invite-card">
@@ -5614,7 +5804,13 @@
   function settingsBody() {
     const p = state.me || {};
     const plan = p.subscription ? (p.subscription === "vip" ? "Raveheart VIP" : "Raveheart+") : "Free";
-    const row = (act, label, sub, extra) => `<button type="button" class="set-row" data-act="${act}" ${extra || ""}><div class="grow"><div>${label}</div>${sub ? `<div class="tiny">${sub}</div>` : ""}</div><span aria-hidden="true">›</span></button>`;
+    // Static helper lines are hidden in nav v2 (CSS .set-hint); live status lines stay.
+    const STATIC_SUBS = new Set(["Name, bio, photos and prompts", "See what other ravers see", "Send your link — it's how people follow you without matching first",
+      "Old links you've sent stop working", "Form a crew or join one", "Swap a digital bracelet when you meet", "Report violence, a scam, or anyone who broke the rules",
+      "Online dating safety, hotlines, and how we handle reports", "Pick someone to look out for you at a show", "View plans", "Review reports: dismiss, warn, or ban",
+      "Approve or reject selfie checks", "Top referrers", "Add, edit, or approve set times", "Used for account recovery and password resets", "Take a live selfie so people know you're real",
+      "Share your invite link or code", "View your plan", "View plans or manage your membership", "View your founding status", "Likes, friends, dates, comments and follows"]);
+    const row = (act, label, sub, extra) => `<button type="button" class="set-row" data-act="${act}" ${extra || ""}><div class="grow"><div>${label}</div>${sub ? `<div class="tiny${STATIC_SUBS.has(sub) || (meetCopy().activitySub && sub === meetCopy().activitySub()) ? " set-hint" : ""}">${sub}</div>` : ""}</div><span aria-hidden="true">›</span></button>`;
     const billingFlags = p.billing || {};
     const cap = (state.founding && state.founding.cap) || 500;
     let plusRow;
@@ -5629,11 +5825,19 @@
     } else {
       plusRow = row("upgrade", "Upgrade to Raveheart Plus", "View plans", 'data-reason="upgrade"');
     }
+    const LEGAL_LINKS = `<a class="set-row" href="/privacy"><div class="grow">Privacy policy</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/terms"><div class="grow">Terms of service</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/acceptable-use"><div class="grow">Acceptable use</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/pricing"><div class="grow">Pricing</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/refund-policy"><div class="grow">Refund policy</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/law-enforcement"><div class="grow">Law enforcement protocols</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/contact"><div class="grow">Contact</div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/support"><div class="grow">Support</div><span aria-hidden="true">›</span></a>`;
     let html = `<div class="label">Account</div><div class="set-group">
         ${row("edit-profile", "Edit profile", "Name, bio, photos and prompts")}
         ${row("preview-profile", "Preview my profile", "See what other ravers see")}
         ${row("share-profile", "Share my profile", "Send your link — it's how people follow you without matching first", `data-id="${p.id}"`)}
-        <div class="set-row static"><div class="grow"><div>Allow follows from my share link</div><div class="tiny">Off: your link stops letting new people follow you. Matches can still follow.</div></div>
+        <div class="set-row static"><div class="grow"><div>Allow follows from my share link</div><div class="tiny set-hint">Off: your link stops letting new people follow you. Matches can still follow.</div></div>
           <button type="button" class="toggle${p.allowLinkFollows !== false ? " on" : ""}" data-act="toggle-share-follow" aria-pressed="${p.allowLinkFollows !== false ? "true" : "false"}" aria-label="Allow follows from my share link"><i></i></button></div>
         ${row("share-reset", "Reset my share link", "Old links you've sent stop working")}
         <div class="set-row static"><div class="grow"><div>Username</div><div class="tiny">@${esc(p.username || "")}</div></div></div>
@@ -5649,7 +5853,7 @@
       </div>
       <div class="label">Notifications</div><div class="set-group">
         ${row("open-notifs", "Activity", (meetCopy().activitySub && meetCopy().activitySub()) || "Likes, friends, dates, comments and follows")}
-        ${pushPlugin() ? `<div class="set-row static"><div class="grow"><div>Push notifications</div><div class="tiny">New messages, matches and likes on this phone</div></div>
+        ${pushPlugin() ? `<div class="set-row static"><div class="grow"><div>Push notifications</div><div class="tiny set-hint">New messages, matches and likes on this phone</div></div>
           <button type="button" class="toggle${p.pushEnabled !== false ? " on" : ""}" data-act="toggle-push" aria-pressed="${p.pushEnabled !== false ? "true" : "false"}" aria-label="Push notifications"><i></i></button></div>` : ""}
       </div>
       <div class="label">Safety &amp; privacy</div><div class="set-group">
@@ -5661,19 +5865,12 @@
         ${p.isAdmin ? row("open-admin-verify", "Review verifications", "Approve or reject selfie checks") : ""}
         ${p.isAdmin ? row("open-admin-invites", "Invite leaderboard", "Top referrers") : ""}
         ${p.isAdmin ? row("open-admin-lineups", "Show lineups", "Re-sync artists from listings") : ""}
-        <div class="set-row static"><div class="grow"><div>Show upcoming shows on my profile</div><div class="tiny">Turn off to keep your RSVPs private.</div></div>
+        <div class="set-row static"><div class="grow"><div>Show upcoming shows on my profile</div><div class="tiny set-hint">Turn off to keep your RSVPs private.</div></div>
           <button type="button" class="toggle${p.showUpcoming !== false ? " on" : ""}" data-act="toggle-show-upcoming" aria-pressed="${p.showUpcoming !== false ? "true" : "false"}" aria-label="Show upcoming shows on my profile"><i></i></button></div>
-        <div class="set-row static"><div class="grow"><div>Hide the sets I'm catching</div><div class="tiny">Turn on to keep your starred sets private. You can still star them for yourself.</div></div>
+        <div class="set-row static"><div class="grow"><div>Hide the sets I'm catching</div><div class="tiny set-hint">Turn on to keep your starred sets private. You can still star them for yourself.</div></div>
           <button type="button" class="toggle${p.hideSets ? " on" : ""}" data-act="toggle-hide-sets" aria-pressed="${p.hideSets ? "true" : "false"}" aria-label="Hide the sets I'm catching"><i></i></button></div>
         ${(state.blocked || []).length ? state.blocked.map((b) => `<div class="set-row static"><div class="grow">Blocked: ${esc(b.name)}</div><button type="button" class="btn sm ghost" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join("") : `<div class="set-row static"><div class="grow"><div>Blocked people</div><div class="tiny">No one blocked</div></div></div>`}
-        <a class="set-row" href="/privacy"><div class="grow">Privacy policy</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/terms"><div class="grow">Terms of service</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/acceptable-use"><div class="grow">Acceptable use</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/pricing"><div class="grow">Pricing</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/refund-policy"><div class="grow">Refund policy</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/law-enforcement"><div class="grow">Law enforcement protocols</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/contact"><div class="grow">Contact</div><span aria-hidden="true">›</span></a>
-        <a class="set-row" href="/support"><div class="grow">Support</div><span aria-hidden="true">›</span></a>
+        ${navV2() ? `<details class="set-legal"><summary class="set-row"><div class="grow">Legal &amp; support</div><span aria-hidden="true">›</span></summary>${LEGAL_LINKS}</details>` : LEGAL_LINKS}
       </div>
       <div class="notice warn" style="margin-bottom:18px"><strong>Consent first.</strong> Ask, wait for a yes, and look out for each other. You never owe anyone a dance, a meetup, or a hookup.</div>`;
     html += iosTip();
@@ -5681,7 +5878,7 @@
         ${row("ask-logout", "Log out", "")}
         <button type="button" class="set-row danger-row" data-act="delete-account"><div class="grow">Delete account</div><span aria-hidden="true">›</span></button>
       </div>
-      <p class="tiny" style="text-align:center;margin-top:16px">Raveheart v1.2</p>`;
+      <p class="tiny" style="text-align:center;margin-top:16px">Raveheart ${navV2() && state.navV2Native ? "v1.3" : "v1.2"}</p>`;
 
     return html;
   }
@@ -7092,6 +7289,7 @@
     }
     if (state.view === "app" && !state.overlay) { const pn = pendingNoticeOverlay(); if (pn) state.overlay = pn; }
     if (state.view === "app" && state.pendingShare && !state.pendingShare.shown && !state.overlay) { state.pendingShare.shown = true; state.overlay = { type: "shareCard" }; }
+    try { document.body.classList.toggle("nav-v2", navV2()); } catch (_) {}
     try {
       renderScreen();
       renderFailures = 0;
@@ -8304,6 +8502,7 @@
         if (state.storyViewer) { stopStoryPlayback(); state.storyViewer = null; }
         if (state.overlay && state.overlay.type === "chat") leaveOpenChat();
         state.chatSheet = null; state.chatLightbox = null; state.photoViewer = null;
+        if ((id === "matches" || id === "map") && state.tab !== "matches" && state.tab !== "map") state.navReturn = state.tab;
         state.tab = id; state.overlay = null; state.badgeSheet = null;
         render();
         const scroller = document.querySelector(".screen > .scroll");

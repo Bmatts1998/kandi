@@ -78,7 +78,7 @@ describe("the web app hides purchase surfaces in the Android shell", () => {
   });
 
   test("upgrade entry points and Stripe checkout go through hidePurchases", () => {
-    assert.match(appJs, /hidePurchases\(\) \? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">Raveheart Plus/);
+    assert.match(appJs, /hidePurchases\(\) \? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">(Raveheart Plus|\$\{navV2\(\) \? "Plus" : "Raveheart Plus"\})/);
     assert.match(appJs, /function paymentsEnabled\(\) \{\s*if \(hidePurchases\(\)\) return false;/);
     assert.match(appJs, /function viewUpgrade\(\) \{\s*if \(hidePurchases\(\)\) \{/);
     assert.match(appJs, /if \(hidePurchases\(\)\) \{\s*plusRow = "";/);

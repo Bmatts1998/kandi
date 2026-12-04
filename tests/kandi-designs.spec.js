@@ -3,6 +3,7 @@
 const path = require("path");
 const fs = require("fs");
 const { test, expect } = require("@playwright/test");
+const { clearNotices } = require("./notices");
 
 const shotDir = process.env.KANDI_DESIGN_SHOTS || path.join(__dirname, "..", "..", "kandi-designs-shots");
 fs.mkdirSync(shotDir, { recursive: true });
@@ -32,6 +33,7 @@ test.describe("Kandi designer + My designs (iPhone WebKit)", () => {
     await signup(page, "kd_a_" + tag, "Ava Bead");
     await page.goto("/");
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(page);
     await page.locator('[data-act="tab"][data-id="you"]').click();
     await expect(page.locator("#kandi-collection")).toBeVisible();
     await expect(page.locator("#kandi-collection [data-act='kd-open']")).toBeVisible();
@@ -125,6 +127,7 @@ test.describe("Kandi designer + My designs (iPhone WebKit)", () => {
     await signup(pb, "kd_b_" + tag, "Beau Cuff");
     await pb.goto("/");
     await expect(pb.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(pb);
     await pb.locator('[data-act="tab"][data-id="you"]').click();
     await pb.locator('[data-act="trade-open"]').first().click();
     await pb.locator('[data-act="trade-open-join"]').click();
@@ -185,6 +188,7 @@ test.describe("Kandi designer + My designs (iPhone WebKit)", () => {
     await signup(ip, "kd_ios_" + tag, "Ivy iOS");
     await ip.goto("/");
     await expect(ip.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(ip);
     await ip.locator('[data-act="tab"][data-id="you"]').click();
     await ip.locator("#kandi-collection [data-act='kd-open']").click();
     await expect(ip.locator(".trade-overlay")).toContainText("My designs");
