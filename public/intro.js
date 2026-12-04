@@ -1,12 +1,12 @@
-/* Raveheart app-open intro (nav v2 only). A dark stage, sweeping lasers, smoke, a short build,
-   then the drop and the orange wordmark. About 2 seconds, plays on every app open, can't be skipped.
+/* Raveheart app-open intro (nav v2 only). A dark stage, sweeping lasers, smoke,
+   opening on the flash and the bass drop, then the orange wordmark fades in. About 2 seconds, plays on every app open, can't be skipped.
    The sound is synthesized here with Web Audio (original, no samples). If the browser or app
    doesn't allow audio to start without a tap, the visuals still play and the sound is skipped.
    app.js calls KandiIntro.play() once the nav v2 gate is known. */
 (function () {
   "use strict";
   const DURATION_MS = 2000;
-  const DROP_S = 1.0;
+  const DROP_S = 0; // the drop hits with the opening flash
   // Orange (#ff5c00) is the prominent laser color; the rest are the brand genre colors.
   const O = "255,92,0", M = "255,61,154", V = "180,74,255", C = "46,240,255", A = "255,138,26";
   // x (% across), start / middle / end angles (deg), color, top-hung?
@@ -31,7 +31,7 @@
     return el;
   }
 
-  // ---- Sound: a riser, a beat of silence, then a sub-bass drop. All synthesized, original. ----
+  // ---- Sound: a sub-bass drop on the opening flash. All synthesized, original. ----
   // Works on any BaseAudioContext (real or offline) so it can be tested and rendered offline.
   function noiseBuffer(ctx, seconds) {
     const n = Math.max(1, Math.floor(ctx.sampleRate * seconds));
@@ -45,7 +45,7 @@
     const T = t0 == null ? ctx.currentTime + 0.02 : t0;
     const D = T + DROP_S;
     const master = ctx.createGain();
-    master.gain.value = 0.62;
+    master.gain.value = 0.87;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 8; comp.ratio.value = 10; comp.attack.value = 0.003; comp.release.value = 0.18;
     comp.connect(master); master.connect(dest || ctx.destination);
@@ -54,24 +54,6 @@
       g.gain.exponentialRampToValueAtTime(peak, at + rise);
       g.gain.exponentialRampToValueAtTime(0.0001, endAt);
     };
-    // Riser: a saw climbing in pitch through an opening low-pass, plus rising filtered noise.
-    const saw = ctx.createOscillator(); saw.type = "sawtooth";
-    saw.frequency.setValueAtTime(70, T); saw.frequency.exponentialRampToValueAtTime(880, D - 0.06);
-    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 5;
-    lp.frequency.setValueAtTime(160, T); lp.frequency.exponentialRampToValueAtTime(5200, D - 0.06);
-    const rg = ctx.createGain();
-    rg.gain.setValueAtTime(0.0001, T); rg.gain.exponentialRampToValueAtTime(0.2, D - 0.08);
-    rg.gain.setValueAtTime(0.0001, D - 0.045); // silence just before the drop
-    saw.connect(lp); lp.connect(rg); rg.connect(comp);
-    saw.start(T); saw.stop(D);
-    const nz = ctx.createBufferSource(); nz.buffer = noiseBuffer(ctx, DROP_S + 0.1);
-    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.Q.value = 1.2;
-    hp.frequency.setValueAtTime(500, T); hp.frequency.exponentialRampToValueAtTime(7000, D - 0.06);
-    const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.0001, T); ng.gain.exponentialRampToValueAtTime(0.16, D - 0.08);
-    ng.gain.setValueAtTime(0.0001, D - 0.045);
-    nz.connect(hp); hp.connect(ng); ng.connect(comp);
-    nz.start(T); nz.stop(D);
     // Drop: sub sine falling from 150Hz to 48Hz, a gritty growl for small speakers, a short impact hiss.
     const sub = ctx.createOscillator(); sub.type = "sine";
     sub.frequency.setValueAtTime(150, D); sub.frequency.exponentialRampToValueAtTime(48, D + 0.14);

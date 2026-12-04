@@ -42,36 +42,32 @@
   transform: translateY(-50%);
 }
 #rh-intro .ri-mark span {
-  display: inline-block; opacity: 0; will-change: transform, opacity;
+  display: inline-block; opacity: 0; will-change: opacity;
   font-family: var(--font, -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Helvetica Neue", Arial, sans-serif);
   font-weight: 800; text-transform: uppercase; white-space: nowrap;
   font-size: clamp(28px, 10vw, 48px); letter-spacing: .26em; padding-left: .26em;
   color: #ff5c00; text-shadow: 0 0 22px rgba(255, 92, 0, .75), 0 0 60px rgba(255, 92, 0, .35);
-  animation: ri-mark 2s linear both;
+  animation: ri-mark 2s ease-in-out both;
 }
-/* Timeline (2000ms): 0-1000 build, 1000 drop (flash + shake + wordmark), 1000-1650 hold, 1650-2000 fade into the app. */
+/* Timeline (2000ms): 0 the drop (flash + shake + bass hit), 150-750 the wordmark fades in, hold, 1650-2000 fade into the app. */
 @keyframes ri-sweep { from { transform: rotate(var(--a0)); } 50% { transform: rotate(var(--am)); } to { transform: rotate(var(--a1)); } }
 @keyframes ri-beams {
-  0% { opacity: 0; } 12% { opacity: .35; } 49% { opacity: .85; } 50% { opacity: 1; }
-  62% { opacity: .62; } 82% { opacity: .38; } 100% { opacity: .18; }
+  0% { opacity: 1; } 20% { opacity: .75; } 60% { opacity: .5; } 100% { opacity: .3; }
 }
-@keyframes ri-haze1 { from { opacity: 0; transform: translateX(-8%); } 40% { opacity: 1; } to { opacity: .8; transform: translateX(8%); } }
-@keyframes ri-haze2 { from { opacity: 0; transform: translateX(10%); } 50% { opacity: .9; } to { opacity: .6; transform: translateX(-10%); } }
-@keyframes ri-haze3 { from { opacity: 0; transform: translateX(-4%) scale(.9); } 55% { opacity: .9; } to { opacity: .7; transform: translateX(6%) scale(1.1); } }
-@keyframes ri-burst { 0%, 49.9% { opacity: 0; transform: scale(.15); } 50% { opacity: 1; transform: scale(.15); } 80% { opacity: .35; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.1); } }
-@keyframes ri-flash { 0%, 49.9% { opacity: 0; } 50% { opacity: .95; } 54% { opacity: .35; } 60% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes ri-haze1 { from { opacity: .6; transform: translateX(-8%); } 30% { opacity: 1; } to { opacity: .8; transform: translateX(8%); } }
+@keyframes ri-haze2 { from { opacity: .5; transform: translateX(10%); } 35% { opacity: .9; } to { opacity: .6; transform: translateX(-10%); } }
+@keyframes ri-haze3 { from { opacity: .5; transform: translateX(-4%) scale(.9); } 40% { opacity: .9; } to { opacity: .7; transform: translateX(6%) scale(1.1); } }
+@keyframes ri-burst { 0% { opacity: 1; transform: scale(.15); } 30% { opacity: .35; transform: scale(.9); } 60%, 100% { opacity: 0; transform: scale(1.1); } }
+@keyframes ri-flash { 0% { opacity: .95; } 4% { opacity: .35; } 10%, 100% { opacity: 0; } }
 @keyframes ri-shake {
-  0%, 49.9% { transform: translate3d(0, 0, 0); }
-  51% { transform: translate3d(-7px, 5px, 0); } 52.5% { transform: translate3d(6px, -6px, 0); }
-  54% { transform: translate3d(-5px, 3px, 0); } 56% { transform: translate3d(4px, -3px, 0); }
-  58% { transform: translate3d(-2px, 2px, 0); } 60%, 100% { transform: translate3d(0, 0, 0); }
+  0% { transform: translate3d(0, 0, 0); }
+  1% { transform: translate3d(-7px, 5px, 0); } 2.5% { transform: translate3d(6px, -6px, 0); }
+  4% { transform: translate3d(-5px, 3px, 0); } 6% { transform: translate3d(4px, -3px, 0); }
+  8% { transform: translate3d(-2px, 2px, 0); } 10%, 100% { transform: translate3d(0, 0, 0); }
 }
 @keyframes ri-mark {
-  0%, 49.9% { opacity: 0; transform: scale(2.7); }
-  50% { opacity: 1; transform: scale(2.2); }
-  54% { opacity: 1; transform: scale(.94); }
-  58% { opacity: 1; transform: scale(1.03); }
-  62%, 100% { opacity: 1; transform: scale(1); }
+  0%, 7.5% { opacity: 0; }
+  37.5%, 100% { opacity: 1; }
 }
 @keyframes ri-out { 0%, 82.4% { opacity: 1; } 100% { opacity: 0; } }
 /* Reduced motion: still plays the full 2s, but no screen shake and a softer flash. */
@@ -79,4 +75,4 @@
   #rh-intro .ri-stage { animation: none; }
   #rh-intro .ri-flash { background: #ff5c00; animation-name: ri-flash-soft; }
 }
-@keyframes ri-flash-soft { 0%, 49.9% { opacity: 0; } 50% { opacity: .35; } 62%, 100% { opacity: 0; } }
+@keyframes ri-flash-soft { 0% { opacity: .35; } 12%, 100% { opacity: 0; } }

@@ -92,19 +92,45 @@ test.describe("App-open intro", () => {
     }
   });
 
-  test("sound is synthesized (no audio files) and stays quiet", async ({ page }) => {
+  test("opens on the flash, then the wordmark fades in (no scale punch)", async ({ page }) => {
+    await page.addInitScript(() => {
+      const rm = Node.prototype.removeChild;
+      Node.prototype.removeChild = function (c) { if (c && c.id === "rh-intro") return c; return rm.call(this, c); };
+    });
+    await page.goto("/?nav=v2");
+    await expect(page.locator(INTRO)).toBeAttached();
+    const at = (t) => page.evaluate((t) => {
+      const root = document.getElementById("rh-intro");
+      document.getAnimations().forEach((a) => { const el = a.effect && a.effect.target; if (el && root.contains(el)) { a.pause(); a.currentTime = t; } });
+      const st = (sel) => getComputedStyle(root.querySelector(sel));
+      return { flash: Number(st(".ri-flash").opacity), mark: Number(st(".ri-mark span").opacity), markTransform: st(".ri-mark span").transform };
+    }, t);
+    const t0 = await at(0);
+    expect(t0.flash).toBeGreaterThan(0.8);
+    expect(t0.mark).toBe(0);
+    const mid = await at(450);
+    expect(mid.flash).toBe(0);
+    expect(mid.mark).toBeGreaterThan(0.05);
+    expect(mid.mark).toBeLessThan(0.95);
+    expect(mid.markTransform).toBe("none");
+    const shown = await at(1000);
+    expect(shown.mark).toBe(1);
+  });
+
+  test("sound is synthesized (no audio files), hits on the opening flash, and stays quiet", async ({ page }) => {
     await page.goto("/?nav=v1");
     const stats = await page.evaluate(async () => {
       const sr = 22050;
       const oc = new OfflineAudioContext(1, sr * 2, sr);
       window.KandiIntro.buildSound(oc, oc.destination, 0);
       const d = (await oc.startRendering()).getChannelData(0);
-      let peak = 0; let late = 0;
-      for (let i = 0; i < d.length; i++) { peak = Math.max(peak, Math.abs(d[i])); if (i < sr * 0.95) late = Math.max(late, Math.abs(d[i])); }
-      return { peak, beforeDrop: late, atDrop: Math.max(...Array.from(d.slice(Math.floor(sr * 1.0), Math.floor(sr * 1.2))).map(Math.abs)) };
+      let peak = 0, head = 0, tail = 0;
+      for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); peak = Math.max(peak, v); if (i < sr * 0.2) head = Math.max(head, v); else if (i > sr * 0.8) tail = Math.max(tail, v); }
+      return { peak, head, tail };
     });
     expect(stats.peak).toBeGreaterThan(0.2); // audible
     expect(stats.peak).toBeLessThan(0.6);    // not ear-splitting (about -4.4 dBFS or lower)
-    expect(stats.atDrop).toBeGreaterThan(stats.beforeDrop); // the drop is the loudest part
+    expect(stats.head).toBe(stats.peak);     // the drop is right at the start, with the flash
+    expect(stats.tail).toBeLessThan(stats.peak / 4);
   });
 });
