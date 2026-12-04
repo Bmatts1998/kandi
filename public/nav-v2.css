@@ -110,3 +110,10 @@
 .nav-v2 .pf-actions-row .btn, .nav-v2 .pf-actions-row .btn.sm { flex: 1 1 0; min-width: 0; padding: 0 8px; white-space: nowrap; }
 .nav-v2 .pf-cover { height: 200px; }
 .nav-v2 .pf-sec .pf-lines.prof-facts { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; }
+
+/* ---------- Find My Crew: I'm lost matches other full-width actions ---------- */
+.nav-v2 .btn.sc-lost, .nav-v2 .btn.sc-found {
+  width: 100%; height: var(--btn-h, 52px); min-height: var(--btn-h, 52px);
+  font-size: var(--fs-headline, 1.0625rem); font-weight: var(--fw-semi, 600); letter-spacing: -.01em;
+  border-radius: var(--r-md, 14px); box-shadow: none;
+}
