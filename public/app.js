@@ -5284,7 +5284,7 @@
     const head = v2 ? header("Likes", "") : header("Likes You", `<span class="pill">${state.inbound.count || 0}</span>`);
     if (state.inbound.locked) {
       const preview = state.inbound.people || [];
-      return head + `<div class="scroll pad"><p class="sub" style="margin-bottom:14px">People who liked you. ${hidePurchases() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Raveheart+ when it launches." : "Unlock Raveheart+ to see who they are.")}</p>
+      return head + `<div class="scroll pad">${v2 ? `<h2 class="np-lead">${preview.length ? preview.length + (preview.length === 1 ? " person likes you." : " people like you.") : "Likes land here."}</h2>` : `<p class="sub" style="margin-bottom:14px">People who liked you. ${hidePurchases() ? "" : (!paymentsEnabled() ? "Seeing who likes you will be part of Raveheart+ when it launches." : "Unlock Raveheart+ to see who they are.")}</p>`}
         <div class="lock-grid">${preview.map((p, i) => `<div style="position:relative;overflow:hidden;border-radius:16px;height:180px;background:#111111">
           <div class="lock-card blurred" style="height:100%"></div>
           <div style="position:absolute;inset:0;display:grid;place-items:center;font-size:28px">🔒</div></div>`).join("")}</div>
@@ -5349,7 +5349,9 @@
     const mapBtn = CM && CM.enabled() ? `<button type="button" class="icon-btn" data-act="tab" data-id="map" aria-label="Find My Crew map">${kIcon("map")}</button>` : "";
     const live = state.live && state.live.on ? liveBtn : "";
     let html = header("Shows", mapBtn + live) + `<div class="scroll pad shows-v2">`;
-    html += showsCrewCardHtml();
+    const tonight = KP ? KP.tonightHtml("shows") : "";
+    html += tonight;
+    if (tonight.indexOf("np-night") < 0) html += showsCrewCardHtml();
     html += `<div class="seg event-cats">
         <button class="${cat === "all" ? "on" : ""}" data-act="event-cat" data-id="all">All</button>
         <button class="${cat === "rave" ? "on" : ""}" data-act="event-cat" data-id="rave">Raves</button>
@@ -5373,6 +5375,44 @@
       </div>`;
     });
     return html + "</div>";
+  }
+  // Nav v2 show page: cinematic hero (public/nav-polish.js) over the same blocks as the classic page.
+  function eventPageV2(e) {
+    const meetNote = e.imOpenToMeet ? `<div class="meet-note-box"><div class="tiny" style="margin-bottom:8px">Your meetup note</div>
+          <div class="chips">${["down to rail", "looking for a crew", "date"].map((n) =>
+            `<button type="button" class="chip${(e.meetNote || "") === n ? " on" : ""}" data-act="meet-note" data-id="${esc(e.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+          <div class="row" style="margin-top:8px;gap:8px"><input data-field="meetNote" aria-label="Meetup note" placeholder="Or write your own" value="${esc(state.drafts.meetNote != null && state.drafts.meetNote !== "" ? state.drafts.meetNote : (e.meetNote || ""))}" />
+          <button type="button" class="btn sm primary" data-act="save-meet-note" data-id="${esc(e.id)}">Save</button></div></div>` : "";
+    const ep = state.eventPosts && state.eventPosts.id === e.id ? state.eventPosts : null;
+    const photos = `<div class="np-sec-head"><h3>Photos</h3><button type="button" class="btn sm np-ghost" data-act="open-composer" data-event="${esc(e.id)}">Add</button></div>` + (ep
+      ? ((ep.posts || []).length
+        ? `<div class="post-grid">${ep.posts.map((post) => post.photoUrl
+            ? `<button ${lazyBg(post.photoUrl, 320)} data-act="open-post" data-id="${post.id}" aria-label="Photo by ${esc(post.author.name)}">${(post.photoUrls || []).length > 1 ? `<span class="multi">▣ ${post.photoUrls.length}</span>` : ""}</button>`
+            : `<button data-act="open-post" data-id="${post.id}"><span class="txt">${esc((post.caption || "").slice(0, 80))}</span></button>`).join("")}</div>`
+        : `<p class="muted">No photos yet.</p>`)
+      : `<div class="post-grid np-sk-grid" aria-busy="true"><i class="np-sk"></i><i class="np-sk"></i><i class="np-sk"></i></div>`);
+    const goingN = e.goingCount != null ? e.goingCount : (e.going || []).length;
+    const goers = `<div class="np-sec-head"><h3>Going</h3><span class="muted">${goingN || ""}</span></div>`
+      + ((e.going || []).length ? e.going.map((p) => goerRow(p)).join("") : `<p class="muted">Be the first.</p>`)
+      + ((e.openToMeet || []).length ? `<div class="np-sec-head" style="margin-top:20px"><h3>Open to meet</h3><span class="muted">${e.openCount != null ? e.openCount : e.openToMeet.length}</span></div>` + e.openToMeet.map((p) => goerRow(p)).join("") : "");
+    const admin = state.me && state.me.isAdmin ? `<div class="suggest-set np-sec"><div class="label" style="margin:0 0 6px">Show end time</div>
+          <div class="row" style="gap:8px"><input type="datetime-local" data-field="adminEndsAt" value="${esc(denverLocalInput(e.endsAt || ""))}" />
+            <button type="button" class="btn sm primary" data-act="admin-save-ends" data-id="${esc(e.id)}">Save</button></div></div>` : "";
+    return KP.showPageHtml(e, {
+      when: eventWhen(e),
+      overNote: eventIsOver(e) ? `<div class="notice" style="margin:0 0 12px">This show has ended.</div>` : "",
+      rsvp: rsvpToggles(e),
+      crew: SC ? SC.eventEntryHtml(e) : "",
+      actions: eventActions(e),
+      meetNote,
+      lineup: lineupBlock(e),
+      address: eventAddressLine(e),
+      tickets: eventTicketLine(e),
+      admin,
+      goers,
+      photos,
+      upsell: hidePurchases() || isVip() ? "" : `<button class="btn link-btn" style="margin-top:4px" data-act="paywall" data-reason="priority">Priority at shows with VIP</button>`,
+    });
   }
   function viewEvents() {
     const liveBtn = `<button class="btn sm ${state.live.on ? "primary" : "ghost"}" data-act="open-live">${state.live.on ? "Live · on" : "At the show"}</button>`;
@@ -5725,11 +5765,13 @@
       <button class="${!following ? "on" : ""}" data-act="feed-tab" data-id="popular">Popular</button>
     </div>`;
     html += `<div class="scroll">`;
+    const tonight = v2 && KP ? KP.tonightHtml("home") : "";
+    if (tonight) html += tonight;
     html += storyBarHtml();
     if (v2) {
       html += oneNudgeHtml();
       html += homeInviteCardHtml();
-      if (SC) html += SC.homeBannerHtml();
+      if (SC && tonight.indexOf("np-night") < 0) html += SC.homeBannerHtml();
     } else {
       html += dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml();
       if (SC) html += SC.homeBannerHtml();
@@ -6953,6 +6995,7 @@
     if (o.type === "event") {
       const e = findEvent(o.id);
       if (!e) return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button></div></div><div class="empty">Couldn't load this event.</div></div>`;
+      if (navV2() && KP) return eventPageV2(e);
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span style="font-weight:600">${esc(e.name)}</span></div></div>
         <div class="scroll pad"><div class="photo" style="background:${esc(e.color)};height:180px">${e.imageUrl ? `<img src="${esc(e.imageUrl)}" alt="" style="width:100%;height:100%;object-fit:cover" loading="lazy" decoding="async">` : `<div class="emoji">${e.emoji}</div>`}</div>
         <p class="event-updated" style="margin:12px 0 6px">${e.category === "rave" ? "Rave / EDM" : "Concert"}${e.ageLimit ? " · " + esc(e.ageLimit) : ""}</p>
@@ -7486,6 +7529,7 @@
     try {
       renderScreen();
       renderFailures = 0;
+      if (KP) { try { KP.afterRender(); } catch (_) {} }
       if (songAudio.key && !document.querySelector('[data-song-key="' + songAudio.key.replace(/"/g, "") + '"]')) stopSong();
       else if (songAudio.key) songPaint();
       syncVideo();
@@ -7528,7 +7572,12 @@
     else if (state.me && state.me.selfie && state.me.selfie.blocked) html = viewSelfieGate();
     else {
       let body = "";
-      if (state.tab === "home") body = viewHome();
+      const skel = navV2() && KP && state.tabLoading === state.tab && Date.now() - (state.tabLoadingAt || 0) < 8000 && (
+        (state.tab === "discover" && !(state.feed || []).length) ||
+        (state.tab === "events" && !(state.events || []).length) ||
+        (state.tab === "matches" && !(state.matches || []).length));
+      if (skel) body = header(state.tab === "events" ? "Shows" : state.tab === "matches" ? "Chats" : "Raveheart", "") + `<div class="scroll">${KP.skeletonHtml(state.tab)}</div>`;
+      else if (state.tab === "home") body = viewHome();
       else if (state.tab === "discover") body = viewDiscover();
       else if (state.tab === "likes") body = viewLikes();
       else if (state.tab === "events") body = viewEvents();
@@ -7598,6 +7647,9 @@
   // Find My Crew map tab (public/crew-map.js). Only shown when the server reports v2.
   const CM = window.KandiCrewMap || null;
   if (CM) CM.init({ state, api, render: () => render(), esc, personAvatar, header: (t, r) => header(t, r) });
+  // Nav v2 polish (public/nav-polish.js): show-night card, ticker, show hero, motion, haptics. v2 only.
+  const KP = window.KandiPolish || null;
+  if (KP) KP.init({ state, esc, personAvatar, navV2: () => navV2(), eventIsOver: (e) => eventIsOver(e), crewEnabled: () => Boolean(CM && CM.enabled()), SC });
 
   async function handle(act, el, extra) {
     const id = el && el.getAttribute("data-id");
@@ -8773,6 +8825,7 @@
         state.chatSheet = null; state.chatLightbox = null; state.photoViewer = null;
         if ((id === "matches" || id === "map") && state.tab !== "matches" && state.tab !== "map") state.navReturn = state.tab;
         state.tab = id; state.overlay = null; state.badgeSheet = null;
+        state.tabLoading = id; state.tabLoadingAt = Date.now();
         render();
         const scroller = document.querySelector(".screen > .scroll");
         if (scroller) scroller.scrollTop = 0;
@@ -8782,6 +8835,7 @@
         if (id === "matches") await loadMatches();
         if (id === "events") await loadEvents();
         if (id === "map" && CM) await CM.open();
+        if (state.tabLoading === id) state.tabLoading = null;
         if (id === "you" && state.me) {
           try { applyMe(await api("/api/me")); } catch (_) {}
           try { await loadEvents(); } catch (_) {}

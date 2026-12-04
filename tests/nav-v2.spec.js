@@ -4,6 +4,21 @@
 // builds and web until NAV_V2 is on, so both are covered here.
 const { test, expect } = require("@playwright/test");
 const { clearNotices } = require("./notices");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+
+const SQLITE = process.env.KANDI_SQLITE_PATH || path.join(__dirname, "..", "data", "kandi.sqlite");
+// A show tonight (doors in ~50 min, one set after), inserted straight into the local test DB.
+function insertTonightShow(id, name) {
+  const db = new DatabaseSync(SQLITE);
+  const doors = new Date(Date.now() + 50 * 60e3);
+  const set = new Date(doors.getTime() + 90 * 60e3);
+  db.prepare(`INSERT OR REPLACE INTO events (id, name, city, date_label, venue, starts_at, ends_at, status, is_example, emoji, category, time_tba) VALUES (?,?,?,?,?,?,?,?,0,?,?,0)`)
+    .run(id, name, "Salt Lake City", "Tonight", "The Great Saltair", doors.toISOString(), new Date(doors.getTime() + 6 * 3600e3).toISOString(), "active", "🛸", "rave");
+  db.prepare(`INSERT INTO sets_lineup (event_id, artist, stage, starts_at, ends_at, status, source, import_key, sort_order, role) VALUES (?,?,?,?,?,'approved','demo',?,0,'')`)
+    .run(id, "Wooli", "Main", set.toISOString(), new Date(set.getTime() + 3600e3).toISOString(), "wooli||" + id);
+  db.close();
+}
 
 async function login(page, query = "") {
   await page.goto("/" + query);
@@ -63,5 +78,58 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
     await login(page, "?nav=v1");
     await expect(page.locator("body")).not.toHaveClass(/nav-v2/);
     expect(await page.locator(".tabbar .tab").count()).toBeGreaterThan(5);
+  });
+
+  test("show page is a cinematic hero that keeps the lineup, RSVP and Safety Buddy", async ({ page }) => {
+    await login(page, "?nav=v2");
+    await page.locator('.tab[data-id="events"]').click();
+    await page.locator("button.event-main").first().click();
+    await expect(page.locator(".np-show .np-hero-title")).toBeVisible();
+    await expect(page.locator(".np-show .np-hero-close")).toBeVisible();
+    await expect(page.locator(".np-show").getByRole("button", { name: /Safety Buddy/ })).toBeVisible();
+    await page.locator(".np-show .np-hero-close").click();
+    await expect(page.locator(".np-show")).toHaveCount(0);
+  });
+
+  test("show night: a live countdown card on Home and Shows when you're going tonight", async ({ page }) => {
+    const id = "np-tonight-" + Date.now();
+    insertTonightShow(id, "Subtronics");
+    await login(page, "?nav=v2");
+    const r = await page.request.post(`/api/events/${id}/going`, { data: { going: true } });
+    expect(r.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    await clearNotices(page);
+    const card = page.locator(".np-night");
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await expect(card).toContainText("Subtronics");
+    const num = card.locator(".np-count-num");
+    await expect(num).toHaveText(/^T−\d\d:\d\d:\d\d$/);
+    const first = await num.textContent();
+    await expect.poll(async () => num.textContent(), { timeout: 5000 }).not.toBe(first);
+    await page.locator('.tab[data-id="events"]').click();
+    await expect(page.locator(".shows-v2 .np-night")).toBeVisible();
+    await page.locator(".shows-v2 .np-night-hit").click();
+    await expect(page.locator(".np-show .np-hero-title")).toHaveText("Subtronics");
+    await expect(page.locator(".np-show .np-count-num")).toBeVisible();
+    await page.request.post(`/api/events/${id}/going`, { data: { going: false } });
+  });
+
+  test("liking someone throws a heart burst", async ({ page }) => {
+    await login(page, "?nav=v2");
+    await page.locator('.tab[data-id="discover"]').click();
+    const like = page.locator('.round.like[data-act="want-like"]');
+    if (!(await like.count())) test.skip(true, "no Discover card for this account");
+    await like.first().click();
+    await expect(page.locator(".np-burst").first()).toBeAttached({ timeout: 2000 });
+  });
+
+  test("classic nav shows none of the v2 polish", async ({ page }) => {
+    await login(page, "?nav=v1");
+    await expect(page.locator(".np-night, .np-ticker")).toHaveCount(0);
+    await page.locator('.tab[data-id="events"]').click();
+    await page.locator("button.event-main").first().click();
+    await expect(page.locator(".np-show")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open at-the-show live mode" })).toBeVisible();
   });
 });
