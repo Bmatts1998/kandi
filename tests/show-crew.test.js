@@ -162,7 +162,8 @@ describe("notes, location, pins, pings", () => {
     await as("ava")("POST", "/api/show-crew/tonight/location", { lat: 39.6655, lng: -105.2053 });
   });
   test("meet-up pins: visible to crew, max 3 each, owner can delete", async () => {
-    for (const label of ["Ferris wheel", "Merch tent", "Left speaker", "Water station"]) {
+    // Custom labels still work, including a leftover festival name someone already saved.
+    for (const label of ["Ferris wheel", "Near the bar", "Front rail", "Outside"]) {
       const r = await as("ava")("POST", "/api/show-crew/tonight/pins", { label, lat: 39.66, lng: -105.2 });
       assert.equal(r.status, 200);
     }
@@ -170,13 +171,29 @@ describe("notes, location, pins, pings", () => {
     const labels = b.data.pins.map((p) => p.label);
     assert.equal(labels.length, 3);
     assert.ok(!labels.includes("Ferris wheel"));
-    const mine = (await as("ava")("GET", "/api/show-crew/tonight")).data.pins.find((p) => p.label === "Merch tent");
+    assert.deepEqual(labels.slice().sort(), ["Front rail", "Near the bar", "Outside"]);
+    const mine = (await as("ava")("GET", "/api/show-crew/tonight")).data.pins.find((p) => p.label === "Near the bar");
     const nope = await as("ben")("DELETE", "/api/show-crew/tonight/pins/" + mine.id);
     assert.equal(nope.data.pins.length, 3);
     const del = await as("ava")("DELETE", "/api/show-crew/tonight/pins/" + mine.id);
     assert.equal(del.data.pins.length, 2);
     const f = await as("fay")("GET", "/api/show-crew/tonight");
     assert.equal(f.data.pins.filter((p) => p.by && p.by.username === "ava").length, 0);
+  });
+  test("the app no longer offers festival landmark pin chips", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const crew = fs.readFileSync(path.join(__dirname, "../public/show-crew.js"), "utf8");
+    const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+    for (const label of ["Ferris wheel", "Sound booth", "Merch tent", "Main entrance", "Water station", "Left speaker stack", "Left of main stage", "Totem / meeting flag", "Rideshare / exit"]) {
+      assert.ok(!crew.includes(label), "show-crew.js still mentions " + label);
+      assert.ok(!app.includes(label), "app.js still mentions " + label);
+    }
+    assert.ok(!crew.includes("PIN_CHIPS"));
+    assert.ok(!crew.includes("screw-pin-chip"));
+    assert.ok(!app.includes("const SPOTS"));
+    assert.ok(crew.includes("Name a meet-up spot"));
+    assert.ok(app.includes("Name a meet-up spot"));
   });
   test("I'm lost ping notifies the crew, is rate limited, and shows in notifications", async () => {
     sent.length = 0;

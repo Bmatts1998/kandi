@@ -10,8 +10,6 @@
   let gpsTimer = null;
   let gpsEvent = null;
   const GPS_EVERY_MS = 3 * 60 * 1000;
-  const PIN_CHIPS = ["Ferris wheel", "Sound booth", "Merch tent", "Main entrance", "Water station", "Left speaker stack"];
-
   const S = () => ctx.state;
   const esc = (s) => ctx.esc(s);
   const shareKey = (id) => "kandiCrewShare:" + id;
@@ -648,9 +646,8 @@
             ${p.lat != null ? `<a class="btn sm ghost" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, p.label))}" target="_blank" rel="noopener">Map</a>` : ""}
             ${p.mine ? `<button class="icon-btn" data-act="screw-pin-del" data-id="${esc(ev.id)}" data-pin="${esc(p.id)}" aria-label="Remove pin">✕</button>` : ""}</div>`).join("") : `<p class="tiny">No meet-up spot yet. Drop one so everyone knows where to regroup.</p>`}
         <div class="sc-card" style="margin-top:8px">
-          <div class="row" style="gap:8px"><input data-field="crewPin" maxlength="40" aria-label="Meet-up spot name" placeholder="Meet-up spot (e.g. Ferris wheel)" value="${esc(drafts.crewPin || "")}" />
+          <div class="row" style="gap:8px"><input data-field="crewPin" maxlength="40" aria-label="Meet-up spot name" placeholder="Name a meet-up spot" value="${esc(drafts.crewPin || "")}" />
             <button type="button" class="btn sm primary" data-act="screw-pin-add" data-id="${esc(ev.id)}">Drop pin</button></div>
-          <div class="chips sc-chips">${PIN_CHIPS.map((n) => `<button type="button" class="chip" data-act="screw-pin-chip" data-id="${esc(ev.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
           <div class="tiny" style="margin-top:6px">${sharing && meLoc ? "Pins use your current spot." : "Turn on location to pin your exact spot, or just name it."}</div>
         </div>
         <div class="sc-privacy tiny">${isV2()
@@ -788,8 +785,8 @@
       }
       ctx.render(); ensureGps(); return true;
     }
-    if (act === "screw-pin-chip" || act === "screw-pin-add") {
-      const label = act === "screw-pin-chip" ? el.getAttribute("data-t") : String(st.drafts.crewPin || "").trim();
+    if (act === "screw-pin-add") {
+      const label = String(st.drafts.crewPin || "").trim();
       if (!label) { ctx.toast("Name the meet-up spot first.", "err"); return true; }
       const d = crew() && crew().data;
       const loc = d && d.me && d.me.sharing && d.me.location && d.me.location.fresh ? d.me.location : null;

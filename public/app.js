@@ -74,7 +74,6 @@
   const MAX_POST_PHOTOS = 10;
   const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // after in-app shrinking; the original can be any size
   const MAX_VIDEO_SECONDS = 60;
-  const SPOTS = ["Left of main stage", "Right of main stage", "Water station", "Merch booth", "Back of the floor", "Totem / meeting flag", "Rideshare / exit"];
   const PROMPT_BANK = [
     { id: "goto", q: "My go-to set is..." },
     { id: "moment", q: "Best festival moment..." },
@@ -6817,8 +6816,9 @@
         <div class="label" style="margin-top:16px">You're at</div>
         ${showPickerField("live")}
         ${!state.live.on ? `<div class="empty"><p>Live mode is off. Toggle it on when you arrive.</p></div>` : `
-          <div class="label" style="margin-top:16px">Meet-up spot</div><div class="chips">${SPOTS.map((s) =>
-            `<button class="chip${state.live.meetupSpot === s ? " on" : ""}" data-act="spot" data-id="${esc(s)}">${esc(s)}</button>`).join("")}</div>
+          <div class="label" style="margin-top:16px">Meet-up spot</div>
+          <div class="row" style="gap:8px"><input data-field="liveMeetupSpot" maxlength="40" aria-label="Meet-up spot name" placeholder="Name a meet-up spot" value="${esc(state.drafts.liveMeetupSpot || state.live.meetupSpot || "")}" />
+            <button type="button" class="btn sm primary" data-act="spot-save">Save</button></div>
           ${state.live.meetupSpot ? `<div class="notice" style="margin-top:12px">You're meeting at <strong>${esc(state.live.meetupSpot)}</strong>.</div>` : ""}
           <div class="notice warn" style="margin-top:12px">Stay safe: text a friend where you'll be, agree on a meet-up spot, and keep your phone charged.</div>
           <button type="button" class="btn ${state.safetyCheck ? "ghost" : "primary"}" style="margin-top:12px" data-act="open-safety" data-id="${esc(eid || "")}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
@@ -9145,9 +9145,11 @@
         state.nearby = near.nearby || [];
         render(); return;
       }
-      if (act === "spot") {
-        state.live.meetupSpot = id;
-        if (state.live.on) await api("/api/live", { method: "POST", body: { on: true, eventId: state.live.eventId, meetupSpot: id } });
+      if (act === "spot-save") {
+        const label = String(state.drafts.liveMeetupSpot != null ? state.drafts.liveMeetupSpot : (state.live.meetupSpot || "")).trim();
+        state.live.meetupSpot = label;
+        state.drafts.liveMeetupSpot = label;
+        if (state.live.on) await api("/api/live", { method: "POST", body: { on: true, eventId: state.live.eventId, meetupSpot: label } });
         render(); return;
       }
       if (act === "open-story") {

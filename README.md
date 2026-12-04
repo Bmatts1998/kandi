@@ -11,7 +11,7 @@ A mobile-first dating app for ravers. Installable as a Progressive Web App (Add 
 - Daily free-like limit (8). Raveheart+ / VIP unlocks unlimited likes
 - Likes You is gated behind Raveheart+
 - Mutual matches and realtime chat (WebSocket at `/ws`)
-- Events with “I’m going,” plus At the show live mode and a meetup-spot picker
+- Events with “I’m going,” plus At the show live mode and a named meet-up spot
 - Report and block
 - Safety: in-app meetup note with a friend (demo only — no real GPS or SMS)
 - Raveheart+ on the website uses Stripe Checkout (subscription mode) plus a Customer Portal to manage or cancel, once `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_IDS` are set. Until then, the purchase UI is hidden. Inside the iOS app, Raveheart+ is listed as coming soon and will use Apple In-App Purchase — Stripe is never shown there.

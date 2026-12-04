@@ -107,6 +107,12 @@ the Map tab shows the same spot (including generic-layout picks, which now land 
 instead of "Somewhere inside"). Old free-text notes still show read-only ("Old note: ...") until a
 spot replaces them or Clear is tapped. No "leaving soon" toggle. No server change.
 
+The "Meet-up pins" section no longer offers preset festival landmark chips
+(Ferris wheel, merch tent, sound booth, and the rest). You can still type a
+custom name and drop a pin. Pins already saved, including old landmark names,
+still show and can be deleted by the person who dropped them.
+
+
 #### Layout research (Dec 2026), used as reference only
 
 We read venue sites, FAQs, rental pages, news, event listings and aerial imagery, and drew our own
