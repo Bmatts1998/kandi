@@ -2714,7 +2714,7 @@
     render();
     try {
       const data = await api("/api/admin/referrals");
-      state.adminReferrals = { loading: false, goal: (data && data.goal) || 10, referrers: (data && data.referrers) || [] };
+      state.adminReferrals = { loading: false, goal: (data && data.goal) || 6, referrers: (data && data.referrers) || [] };
     } catch (err) {
       state.adminReferrals = { loading: false, referrers: [], error: err.message || "Couldn't load referrers." };
       toast(err.message || "Couldn't load referrers.", "err");
@@ -4443,7 +4443,7 @@
       <p class="sub tag-sub">Make friends, find a date, go to shows together.</p>
       <div class="invite-banner">
         <div class="nm">${esc(inv.name || "A friend")} invited you</div>
-        <p class="tiny" style="margin-top:6px">Create an account with their code <strong>${esc(inv.code)}</strong> to join them on Raveheart.</p>
+        <p class="tiny" style="margin-top:6px">Create an account with their code <strong>${esc(inv.code)}</strong> to join them on Raveheart.${hidePurchases() ? "" : " When you finish your profile, you both get 1 free month of Raveheart Plus."}</p>
       </div>
       ${trustNote()}
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
@@ -4915,7 +4915,7 @@
         const badge = row.ambassador ? `<span class="ambassador-badge">Ambassador</span>` : "";
         return `<div class="admin-verify-card">
           <div class="nm">${esc(row.name || "")} ${badge} <span class="muted">@${esc(row.username || "")}</span></div>
-          <p class="tiny" style="margin-top:6px">${row.qualified} of ${r.goal || 10} qualifying · ${row.pending} pending · code ${esc(row.code || "—")}${row.plusUntil ? " · Plus through " + esc(formatPlusUntil(row.plusUntil)) : ""}</p>
+          <p class="tiny" style="margin-top:6px">${row.qualified} qualifying · ${row.earnedMonths || 0} of ${r.goal || 6} free months · ${row.pending} pending · code ${esc(row.code || "—")}${row.plusUntil ? " · Plus through " + esc(formatPlusUntil(row.plusUntil)) : ""}</p>
         </div>`;
       }).join("")}</div>`;
       return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Invite leaderboard</span></div></div>
@@ -5789,11 +5789,10 @@
   function homeInviteCardHtml() {
     if (!state.me) return "";
     const r = state.referral || {};
-    const goal = Number(r.goal) || 10;
-    const q = Math.max(0, Number(r.qualified) || 0);
+    const goal = Number(r.maxMonths) || 6;
+    const q = Math.max(0, Math.min(goal, Number(r.earnedMonths) || 0));
     const pct = Math.max(0, Math.min(100, Math.round((q / goal) * 100)));
-    const reward = hidePurchases() ? "unlock Ambassador" : "a year of Plus";
-    const meta = r.ambassador ? "You're an Ambassador" : `${q} of ${goal} sign-ups · ${reward}`;
+    const meta = r.ambassador ? "You're an Ambassador" : (hidePurchases() ? `${q} of ${goal} invite rewards` : `${q} of ${goal} free months of Plus`);
     const shareAct = r.code ? "share-invite" : "open-invite";
     return `<div class="invite-home">
       <button type="button" class="invite-home-hit" data-act="open-invite" aria-label="Invite friends, ${esc(meta)}">
@@ -5924,7 +5923,7 @@
   function inviteSettingsSub(p) {
     if (p && p.ambassador) return "Ambassador";
     const r = state.referral;
-    if (r && typeof r.qualified === "number") return r.qualified + " of " + (r.goal || 10) + " sign-ups";
+    if (r && typeof r.earnedMonths === "number") return hidePurchases() ? r.earnedMonths + " of " + (r.maxMonths || 6) + " invite rewards" : r.earnedMonths + " of " + (r.maxMonths || 6) + " free months";
     return "Share your invite link or code";
   }
   // ---- Friends on Raveheart (Invite screen) ----
@@ -6000,33 +5999,29 @@
   }
   function viewInvite() {
     const r = state.referral || {};
-    const qualified = Number(r.qualified) || 0;
-    const goal = Number(r.goal) || 10;
-    const pct = Math.max(0, Math.min(100, Math.round((qualified / goal) * 100)));
+    const cap = Number(r.maxMonths) || 6;
+    const earned = Math.max(0, Math.min(cap, Number(r.earnedMonths) || 0));
+    const pct = Math.max(0, Math.min(100, Math.round((earned / cap) * 100)));
     const ios = hidePurchases();
     const code = r.code || "";
     const path = r.path || (code ? "/join/" + code : "");
     const url = path ? (location.origin + path) : "";
     let reward;
-    if (r.ambassador) {
-      reward = ios
-        ? "You're an Ambassador. You unlocked the Ambassador reward."
-        : ("You're an Ambassador." + (r.plusUntil ? " Raveheart Plus is on through " + formatPlusUntil(r.plusUntil) + "." : " You have 12 months of Raveheart Plus."));
-    } else if (ios) {
-      reward = "Reach 10 to unlock an Ambassador reward. Sign-ups count after a new friend finishes their profile with a photo and is 18+.";
+    if (ios) {
+      reward = "Invite a friend. When they're 18+ and finish their profile with a photo, you each get a free reward. You can earn up to " + cap + ".";
     } else {
-      reward = "Reach 10 qualifying sign-ups to get 12 months of Raveheart Plus and an Ambassador badge. Sign-ups count after a new friend finishes their profile with a photo and is 18+.";
+      reward = "Invite a friend. When they're 18+ and finish their profile with a photo, you each get 1 free month of Raveheart Plus. You can earn up to " + cap + " free months." + (r.plusUntil && Date.parse(r.plusUntil) > Date.now() ? " Your free Plus runs through " + formatPlusUntil(r.plusUntil) + "." : "");
     }
-    const progressLabel = qualified + " of " + goal + " sign-ups";
+    const progressLabel = ios ? (earned + " of " + cap + " invite rewards earned") : (earned + " of " + cap + " free months earned");
     if (navV2()) {
-      const headline = r.ambassador ? "You're an Ambassador." : (ios ? "Invite 10 friends, unlock Ambassador." : "Invite 10 friends, get a year of Plus.");
+      const headline = r.ambassador ? "You're an Ambassador." : (ios ? "Invite friends, you both get a reward." : "Invite friends, you both get a free month.");
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Back">‹</button><span style="font-weight:600">Invite friends</span></div></div>
       <div class="scroll pad">
         ${friendsSectionHtml()}
         <div class="invite-card v2">
           ${r.ambassador ? `<div class="ambassador-badge lg">Ambassador</div>` : ""}
           <h2 class="invite-headline">${esc(headline)}</h2>
-          ${r.ambassador ? "" : `<p class="sub">They count once they finish a profile with a photo.</p>`}
+          ${r.ambassador ? "" : `<p class="sub">${esc(reward)}</p>`}
           <div class="invite-progress" role="img" aria-label="${esc(progressLabel)}">
             <div class="invite-progress-bar"><span style="width:${pct}%"></span></div>
             <div class="nm" style="margin-top:10px">${esc(progressLabel)}</div>

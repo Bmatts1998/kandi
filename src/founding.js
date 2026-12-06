@@ -149,6 +149,20 @@ async function ensureMeta(db, cap) {
   }
 }
 
+// Free months this person already earned through referrals (as the invited friend or as the
+// inviter). A founding claim adds them on top of the founding months instead of replacing them.
+async function referralMonthsEarned(db, userId, months = 1) {
+  try {
+    const row = await db.prepare(
+      `SELECT (SELECT COUNT(*) FROM referrals WHERE invitee_id=? AND invitee_rewarded_at IS NOT NULL) +
+              (SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND inviter_rewarded_at IS NOT NULL) AS c`
+    ).get(userId, userId);
+    return (row ? Number(row.c) || 0 : 0) * months;
+  } catch (_) {
+    return 0; // referrals table not created yet
+  }
+}
+
 async function claimFounding(db, user, opts = {}) {
   const now = opts.now || new Date();
   const env = opts.env || process.env;
@@ -198,7 +212,8 @@ async function claimFounding(db, user, opts = {}) {
         subscriptionStatus: (existing && existing.subscription_status) || user.subscription_status || null,
       };
     }
-    const grantedUntil = plusUntilFrom(now);
+    const referralMonths = await referralMonthsEarned(tx, user.id);
+    const grantedUntil = referralMonths ? plusUntilFrom(now, FOUNDING_FREE_MONTHS + referralMonths) : plusUntilFrom(now);
     const current = Date.parse((existing && existing.plus_until) || user.plus_until);
     const plusUntil = Number.isFinite(current) && current > Date.parse(grantedUntil)
       ? ((existing && existing.plus_until) || user.plus_until)

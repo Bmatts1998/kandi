@@ -3,6 +3,8 @@
 // Hinge/Instagram-style plumbing: activity notifications, unread chat counts,
 // unmatch, and "We met". Kept separate so the other feature modules stay untouched.
 
+const founding = require("./founding");
+
 function toMs(v) {
   if (!v) return 0;
   let s = String(v).trim();
@@ -130,7 +132,7 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
   app.get("/api/notifications", auth, async (req, res) => {
     await ensureTables();
     const me = Number(req.user.id);
-    const plus = req.user.subscription === "plus" || req.user.subscription === "vip";
+    const plus = req.user.subscription === "plus" || req.user.subscription === "vip" || founding.hasActiveComp(req.user);
     const blocked = await blockedSet(me);
     const items = [];
     const likes = await db().prepare(`SELECT * FROM likes WHERE to_id=? ORDER BY id DESC LIMIT 40`).all(me);

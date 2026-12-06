@@ -709,7 +709,12 @@ app.post("/api/login", async (req, res) => {
 app.post("/api/age-check", auth, async (req, res) => {
   const parsed = ageCheck.resolveSubmission(req.body || {});
   if (parsed.error) return res.status(400).json({ error: parsed.error });
-  const user = await ageCheck.saveAgeCheck(db, req.user.id, parsed);
+  let user = await ageCheck.saveAgeCheck(db, req.user.id, parsed);
+  if (!ageCheck.isUnder18(user)) {
+    // A referral reward waits on the 18+ check and a finished profile, whichever comes last.
+    await referrals.maybeQualifyReferral(db, user);
+    user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
+  }
   const payload = {
     ok: true,
     blocked: ageCheck.isUnder18(user),

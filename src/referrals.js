@@ -3,9 +3,15 @@
 const crypto = require("crypto");
 const founding = require("./founding");
 const { isAdminUser } = require("./verification");
+const ageCheck = require("./age-check");
 
-const QUALIFY_GOAL = 10;
-const REWARD_MONTHS = 12;
+// Referral reward (approved Dec 5, 2026): when an invited friend passes the 18+ check and
+// finishes their profile, the inviter and the friend each get REWARD_MONTHS of free Plus.
+// An inviter can earn at most MAX_REWARD_MONTHS this way. The friend's month is once per person.
+// The time is added to plus_until (the same complimentary field founders and betas use), so it
+// stacks on any existing comp time and never touches Stripe or Apple billing.
+const REWARD_MONTHS = 1;
+const MAX_REWARD_MONTHS = 6;
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const BLOCKED_CODES = new Set([
   "ADMIN", "VERIFY", "INVITE", "JOIN", "KANDI", "PLUS", "AMBASS", "SIGNUP",
@@ -46,6 +52,19 @@ function profileComplete(user) {
   if (!parseList(user.vibes, []).length) return false;
   if (!parseList(user.looking, []).length) return false;
   return true;
+}
+
+function failedAgeCheck(user) {
+  return ageCheck.isUnder18(user);
+}
+
+// The friend counts once the 18+ check hasn't failed AND the profile is finished.
+function rewardEligible(user) {
+  if (!user) return false;
+  if (Number(user.is_demo)) return false;
+  if (user.banned_at) return false;
+  if (failedAgeCheck(user)) return false;
+  return profileComplete(user);
 }
 
 function clientIp(req) {
@@ -115,6 +134,9 @@ async function ensureTables(db) {
       )
     `);
     await db.exec(`CREATE INDEX IF NOT EXISTS referrals_inviter_status ON referrals (inviter_id, status)`);
+    await db.exec(`ALTER TABLE referrals ADD COLUMN IF NOT EXISTS inviter_rewarded_at TEXT`);
+    await db.exec(`ALTER TABLE referrals ADD COLUMN IF NOT EXISTS invitee_rewarded_at TEXT`);
+    await db.exec(`ALTER TABLE referrals ADD COLUMN IF NOT EXISTS reward_note TEXT`);
     await db.exec(`
       CREATE TABLE IF NOT EXISTS user_devices (
         user_id INTEGER NOT NULL,
@@ -147,6 +169,9 @@ async function ensureTables(db) {
       )
     `);
     try { await db.exec(`CREATE INDEX IF NOT EXISTS referrals_inviter_status ON referrals (inviter_id, status)`); } catch (_) {}
+    await add(`ALTER TABLE referrals ADD COLUMN inviter_rewarded_at TEXT`);
+    await add(`ALTER TABLE referrals ADD COLUMN invitee_rewarded_at TEXT`);
+    await add(`ALTER TABLE referrals ADD COLUMN reward_note TEXT`);
     await db.exec(`
       CREATE TABLE IF NOT EXISTS user_devices (
         user_id INTEGER NOT NULL,
@@ -281,51 +306,123 @@ async function qualifiedCount(db, inviterId) {
   return row ? Number(row.c) || 0 : 0;
 }
 
-async function grantAmbassador(db, inviter) {
-  if (!inviter || inviter.ambassador_at) return false;
-  if (Number(inviter.is_demo)) return false;
-  const now = new Date();
-  const current = Date.parse(inviter.plus_until);
-  const startMs = Number.isFinite(current) && current > now.getTime() ? current : now.getTime();
-  const until = founding.plusUntilFrom(new Date(startMs), REWARD_MONTHS);
-  const at = now.toISOString();
-  const r = await db.prepare(`
-    UPDATE users
-    SET plus_until=?,
-        subscription=CASE WHEN subscription='vip' THEN subscription ELSE 'plus' END,
-        ambassador_at=?,
-        ambassador_notice_at=?
-    WHERE id=? AND ambassador_at IS NULL
-  `).run(until, at, at, inviter.id);
-  return Boolean(r && r.changes);
+// Free referral months this person has earned as an inviter. Counts every granted reward,
+// even if the friend later deleted their account, so the cap can't be reset that way.
+async function earnedMonths(db, inviterId) {
+  const row = await db.prepare(`SELECT COUNT(*) AS c FROM referrals WHERE inviter_id=? AND inviter_rewarded_at IS NOT NULL`).get(inviterId);
+  return (row ? Number(row.c) || 0 : 0) * REWARD_MONTHS;
 }
 
+// Adds `months` of complimentary Plus on top of whatever plus_until already holds (or from now
+// if it's empty or past). Only plus_until changes: users.subscription and every Stripe/Apple
+// field are left alone, and Plus is read from plus_until by isPlus() on both server and client.
+async function addPlusMonths(db, userId, months) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const u = await db.prepare(`SELECT plus_until FROM users WHERE id=?`).get(userId);
+    if (!u) return null;
+    const now = Date.now();
+    const current = Date.parse(u.plus_until);
+    const startMs = Number.isFinite(current) && current > now ? current : now;
+    const until = founding.plusUntilFrom(new Date(startMs), months);
+    const r = await db.prepare(`UPDATE users SET plus_until=? WHERE id=? AND COALESCE(plus_until,'')=?`).run(until, userId, u.plus_until || "");
+    if (r && r.changes) return until;
+  }
+  throw new Error("Could not extend Plus time.");
+}
+
+async function userCanReceive(db, userId) {
+  const u = await db.prepare(`SELECT id, is_demo, banned_at FROM users WHERE id=?`).get(userId);
+  return Boolean(u && !Number(u.is_demo) && !u.banned_at);
+}
+
+// Grants both sides' month for a qualified referral. Each side is claimed with a conditional
+// UPDATE first, so running this twice (or two requests racing) can never double-grant.
+async function grantRewards(db, row) {
+  const now = new Date().toISOString();
+  let inviterGranted = false;
+  let inviteeGranted = false;
+  if (!row.invitee_rewarded_at && await userCanReceive(db, row.invitee_id)) {
+    const claim = await db.prepare(`UPDATE referrals SET invitee_rewarded_at=? WHERE id=? AND invitee_rewarded_at IS NULL`).run(now, row.id);
+    if (claim && claim.changes) {
+      try { await addPlusMonths(db, row.invitee_id, REWARD_MONTHS); inviteeGranted = true; }
+      catch (err) {
+        await db.prepare(`UPDATE referrals SET invitee_rewarded_at=NULL WHERE id=?`).run(row.id);
+        throw err;
+      }
+    }
+  }
+  if (!row.inviter_rewarded_at && !row.reward_note && await userCanReceive(db, row.inviter_id)) {
+    const cap = Math.floor(MAX_REWARD_MONTHS / REWARD_MONTHS);
+    const claim = await db.prepare(`
+      UPDATE referrals SET inviter_rewarded_at=?
+      WHERE id=? AND inviter_rewarded_at IS NULL
+        AND (SELECT COUNT(*) FROM referrals r2 WHERE r2.inviter_id=? AND r2.inviter_rewarded_at IS NOT NULL) < ?
+    `).run(now, row.id, row.inviter_id, cap);
+    if (claim && claim.changes) {
+      try { await addPlusMonths(db, row.inviter_id, REWARD_MONTHS); inviterGranted = true; }
+      catch (err) {
+        await db.prepare(`UPDATE referrals SET inviter_rewarded_at=NULL WHERE id=?`).run(row.id);
+        throw err;
+      }
+    } else {
+      // Cap reached: the friend still joined and still got their month.
+      await db.prepare(`UPDATE referrals SET reward_note='inviter_cap' WHERE id=? AND inviter_rewarded_at IS NULL`).run(row.id);
+    }
+  }
+  return { inviterGranted, inviteeGranted };
+}
+
+// Duplicate-account checks beyond the ones made at sign-up: the friend can't share any known
+// device with the inviter, and one device can't earn the invitee-side month twice.
+async function duplicateReason(db, row, invitee) {
+  const shared = await db.prepare(`
+    SELECT a.device_id FROM user_devices a JOIN user_devices b ON a.device_id=b.device_id
+    WHERE a.user_id=? AND b.user_id=? LIMIT 1
+  `).get(row.inviter_id, invitee.id);
+  if (shared) return "same_device";
+  const devices = await db.prepare(`SELECT device_id FROM user_devices WHERE user_id=?`).all(invitee.id);
+  for (const d of devices || []) {
+    const hit = await db.prepare(`
+      SELECT r.id FROM referrals r JOIN user_devices ud ON ud.user_id=r.invitee_id
+      WHERE ud.device_id=? AND r.invitee_id<>? AND r.invitee_rewarded_at IS NOT NULL LIMIT 1
+    `).get(d.device_id, invitee.id);
+    if (hit) return "duplicate_device";
+  }
+  return null;
+}
+
+// Called whenever the friend's profile, photos, or age check changes. It qualifies the referral
+// and grants rewards once everything is true, so whichever step finishes last triggers it.
 async function maybeQualifyReferral(db, invitee) {
   try {
     if (!db || !invitee) return;
     await ensureTables(db);
     const row = await db.prepare(`SELECT * FROM referrals WHERE invitee_id=?`).get(invitee.id);
-    if (!row || row.status !== "pending") {
-      if (row && row.status === "qualified") {
-        // If they later fail the rules (deleted is handled separately), leave as-is.
+    if (!row) return;
+    if (row.status === "qualified") {
+      // Finish any grant that was interrupted. Each side is claimed at most once.
+      if ((!row.invitee_rewarded_at) || (!row.inviter_rewarded_at && !row.reward_note)) {
+        await grantRewards(db, row);
       }
       return;
     }
+    if (row.status !== "pending") return;
     const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(invitee.id);
     if (!fresh) return;
-    if (!profileComplete(fresh)) return;
+    if (!rewardEligible(fresh)) return;
+    const dup = await duplicateReason(db, row, fresh);
+    if (dup) {
+      await db.prepare(`UPDATE referrals SET status='rejected', reason=? WHERE id=? AND status='pending'`).run(dup, row.id);
+      return;
+    }
     const now = new Date().toISOString();
     const upd = await db.prepare(`
       UPDATE referrals SET status='qualified', qualified_at=?, reason=NULL
       WHERE id=? AND status='pending'
     `).run(now, row.id);
     if (!upd || !upd.changes) return;
-    const inviter = await db.prepare(`SELECT * FROM users WHERE id=?`).get(row.inviter_id);
-    if (!inviter) return;
-    const count = await qualifiedCount(db, inviter.id);
-    if (count >= QUALIFY_GOAL && !inviter.ambassador_at) {
-      await grantAmbassador(db, inviter);
-    }
+    const qualified = await db.prepare(`SELECT * FROM referrals WHERE id=?`).get(row.id);
+    await grantRewards(db, qualified);
   } catch (err) {
     console.error("Referral qualify failed:", err && err.message);
   }
@@ -363,13 +460,18 @@ async function statsFor(db, user) {
   const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(user.id);
   const qualified = await qualifiedCount(db, user.id);
   const pendingRow = await db.prepare(`SELECT COUNT(*) AS c FROM referrals WHERE inviter_id=? AND status='pending'`).get(user.id);
+  const mine = await db.prepare(`SELECT invitee_rewarded_at FROM referrals WHERE invitee_id=?`).get(user.id);
   return {
     code,
     path: "/join/" + code,
     qualified,
     pending: pendingRow ? Number(pendingRow.c) || 0 : 0,
-    goal: QUALIFY_GOAL,
+    earnedMonths: await earnedMonths(db, user.id),
+    maxMonths: MAX_REWARD_MONTHS,
     rewardMonths: REWARD_MONTHS,
+    // Kept for older clients: "goal" is now the months cap.
+    goal: MAX_REWARD_MONTHS,
+    joinedBonus: Boolean(mine && mine.invitee_rewarded_at),
     ambassador: Boolean(fresh && fresh.ambassador_at),
     ambassadorAt: (fresh && fresh.ambassador_at) || null,
     plusUntil: (fresh && fresh.plus_until) || null,
@@ -412,7 +514,8 @@ function installReferrals({ app, getDb, auth }) {
     const rows = await db.prepare(`
       SELECT u.id, u.name, u.username, u.referral_code, u.ambassador_at, u.plus_until,
         (SELECT COUNT(*) FROM referrals r WHERE r.inviter_id=u.id AND r.status='qualified') AS qualified,
-        (SELECT COUNT(*) FROM referrals r WHERE r.inviter_id=u.id AND r.status='pending') AS pending
+        (SELECT COUNT(*) FROM referrals r WHERE r.inviter_id=u.id AND r.status='pending') AS pending,
+        (SELECT COUNT(*) FROM referrals r WHERE r.inviter_id=u.id AND r.inviter_rewarded_at IS NOT NULL) AS rewarded
       FROM users u
       WHERE u.referral_code IS NOT NULL
         AND (
@@ -423,7 +526,7 @@ function installReferrals({ app, getDb, auth }) {
       LIMIT 200
     `).all();
     res.json({
-      goal: QUALIFY_GOAL,
+      goal: MAX_REWARD_MONTHS,
       referrers: (rows || []).map((r) => ({
         id: Number(r.id),
         name: r.name || "",
@@ -431,6 +534,7 @@ function installReferrals({ app, getDb, auth }) {
         code: r.referral_code || "",
         qualified: Number(r.qualified) || 0,
         pending: Number(r.pending) || 0,
+        earnedMonths: (Number(r.rewarded) || 0) * REWARD_MONTHS,
         ambassador: Boolean(r.ambassador_at),
         ambassadorAt: r.ambassador_at || null,
         plusUntil: r.plus_until || null,
@@ -440,8 +544,12 @@ function installReferrals({ app, getDb, auth }) {
 }
 
 module.exports = {
-  QUALIFY_GOAL,
   REWARD_MONTHS,
+  MAX_REWARD_MONTHS,
+  rewardEligible,
+  grantRewards,
+  addPlusMonths,
+  earnedMonths,
   normalizeCode,
   appendSetCookie,
   stamp,
