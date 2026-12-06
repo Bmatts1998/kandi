@@ -34,6 +34,23 @@
 	<string>Only if you choose Keep sharing when Raveheart is closed: Find My Crew keeps sending your spot to the friends and matches you picked for that show while your phone is locked. It stops when you tap Stop, when your time limit ends, or at 6 AM after the show, and your spot is deleted then. It is never used for ads.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Raveheart uses your photo library so you can add photos and videos to your profile, posts, stories, and chat.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

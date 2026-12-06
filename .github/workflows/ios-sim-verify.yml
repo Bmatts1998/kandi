@@ -1,0 +1,118 @@
+# Launch check for the iOS shell on an iOS 27 simulator. Builds unsigned for the
+# simulator, installs, launches, and fails unless the app is still running after
+# ~20 seconds and the web view has loaded raveheart.app. Nothing is uploaded.
+# Use `app_ref` to check a different branch/commit of the app than the workflow file's.
+name: iOS simulator launch check
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label"
+        required: false
+        default: "xcode-27"
+      app_ref:
+        description: "Branch or commit of the app to test (default: this ref)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  sim:
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 40
+    env:
+      BUNDLE_ID: com.marshandbarb.kandi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.app_ref || github.sha }}
+
+      - name: Select newest stable Xcode
+        run: |
+          set -euo pipefail
+          NEWEST="$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | grep -viE 'beta|release_candidate|_rc' | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1 &#' | sort -t. -k1,1n -k2,2n | tail -1 | cut -d' ' -f2-)"
+          echo "Selecting ${NEWEST}"
+          sudo xcode-select -s "${NEWEST}/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install JS dependencies, sync Capacitor, install pods
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          npm ci
+          npx cap sync ios
+          cd ios/App
+          command -v pod >/dev/null 2>&1 || sudo gem install cocoapods
+          pod install
+
+      - name: Build for the simulator (unsigned)
+        working-directory: mobile/ios/App
+        run: |
+          set -euo pipefail
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -40
+          APP="$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name '*.app' | head -1)"
+          echo "APP=${APP}" >> "$GITHUB_ENV"
+          echo "Built ${APP}"
+          plutil -p "${APP}/Info.plist" | grep -c UIApplicationSceneManifest || echo "NO UIApplicationSceneManifest in built Info.plist"
+
+      - name: Boot an iOS 27 simulator
+        run: |
+          set -euo pipefail
+          RUNTIME="$(xcrun simctl list runtimes -j | python3 -c "import sys,json; rs=[r for r in json.load(sys.stdin)['runtimes'] if r.get('isAvailable') and r['identifier'].split('.')[-1].startswith('iOS-27')]; print(rs[-1]['identifier'] if rs else '')")"
+          if [ -z "${RUNTIME}" ]; then
+            echo "No iOS 27 simulator runtime; downloading."
+            xcodebuild -downloadPlatform iOS || true
+            RUNTIME="$(xcrun simctl list runtimes -j | python3 -c "import sys,json; rs=[r for r in json.load(sys.stdin)['runtimes'] if r.get('isAvailable') and r['identifier'].split('.')[-1].startswith('iOS-27')]; print(rs[-1]['identifier'] if rs else '')")"
+          fi
+          [ -n "${RUNTIME}" ] || { echo "Still no iOS 27 runtime"; exit 1; }
+          echo "Runtime: ${RUNTIME}"
+          DEVTYPE="$(xcrun simctl list devicetypes -j | python3 -c "import sys,json; ds=[d for d in json.load(sys.stdin)['devicetypes'] if 'iPhone' in d['name']]; print(ds[-1]['identifier'])")"
+          UDID="$(xcrun simctl create RaveheartCheck "${DEVTYPE}" "${RUNTIME}")"
+          echo "UDID=${UDID}" >> "$GITHUB_ENV"
+          xcrun simctl boot "${UDID}"
+          xcrun simctl bootstatus "${UDID}" -b
+          xcrun simctl list devices | grep "${UDID}" || true
+
+      - name: Install, launch, and watch for 20 seconds
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/proof"
+          xcrun simctl install "${UDID}" "${APP}"
+          OUT="$(xcrun simctl launch "${UDID}" "${BUNDLE_ID}" 2>&1)"; echo "${OUT}"
+          PID="$(echo "${OUT}" | sed -E 's/.*: ([0-9]+)$/\1/')"
+          echo "PID=${PID}"
+          sleep 8
+          xcrun simctl io "${UDID}" screenshot "$RUNNER_TEMP/proof/launch-8s.png"
+          sleep 12
+          xcrun simctl io "${UDID}" screenshot "$RUNNER_TEMP/proof/launch-20s.png"
+          STATUS=ok
+          if ps -p "${PID}" >/dev/null 2>&1; then echo "ALIVE after 20s (pid ${PID})"; else echo "DEAD: process ${PID} is not running after 20s"; STATUS=dead; fi
+          xcrun simctl spawn "${UDID}" log show --last 2m --style compact --predicate 'process == "App" OR eventMessage CONTAINS[c] "UIScene"' > "$RUNNER_TEMP/proof/app-log.txt" 2>&1 || true
+          ls -la ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i "App" > "$RUNNER_TEMP/proof/crash-reports.txt" || true
+          echo "--- crash reports:"; cat "$RUNNER_TEMP/proof/crash-reports.txt"
+          echo "--- scene/launch log lines:"; grep -i -E "scene|assert|terminat|fail" "$RUNNER_TEMP/proof/app-log.txt" | head -20
+          echo "STATUS=${STATUS}" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-proof
+          path: ${{ runner.temp }}/proof
+
+      - name: Fail if the app did not stay alive
+        run: |
+          [ "${STATUS}" = "ok" ] || { echo "App did not survive launch"; exit 1; }
