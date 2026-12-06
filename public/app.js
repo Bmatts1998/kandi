@@ -9001,6 +9001,7 @@
         if (state.overlay && state.overlay.type === "chat") leaveOpenChat();
         state.chatSheet = null; state.chatLightbox = null; state.photoViewer = null;
         if ((id === "matches" || id === "map") && state.tab !== "matches" && state.tab !== "map") state.navReturn = state.tab;
+        if (id === "map" && CM && CM.showCityMap) CM.showCityMap();
         state.tab = id; state.overlay = null; state.badgeSheet = null;
         state.tabLoading = id; state.tabLoadingAt = Date.now();
         render();

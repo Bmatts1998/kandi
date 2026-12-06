@@ -348,7 +348,8 @@
     const tray = (title, list, hint) => list.length ? `<div class="vz-tray"><div class="tiny"><strong>${esc(title)}</strong> · ${esc(hint)}</div><div class="vz-row">${list.map((p) => `<button type="button" class="vz-chip-p" data-cm="vz-pick" data-i="${here.indexOf(p)}">${avatar(p.user, "av xs")}${esc(firstName(p.user))}</button>`).join("")}</div></div>` : "";
     const chips = all.map((z) => `<button type="button" class="vz-chip${mine && mine.id === z.id ? " on" : ""}" data-cm="vz-set" data-z="${esc(z.id)}">${esc(z.label)}</button>`).join("");
     return `<div class="cm-vz" role="dialog" aria-label="Inside ${esc(v.name)}">
-      <div class="vz-head"><button type="button" class="cm-chip cm-btn" data-cm="vz-close" aria-label="Back to map">‹ Map</button>
+      <button type="button" class="cm-back" data-cm="vz-close" aria-label="Back to map">← Back to map</button>
+      <div class="vz-head">
         <div class="grow"><div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.eventName || "")}${room ? ` · in ${esc(room.label)}` : ""} · ${here.filter((p) => !p.everyone).length} in your crew here${here.some((p) => p.everyone) ? ` · ${here.filter((p) => p.everyone).length} sharing with everyone` : ""}</div></div>
         <span class="vz-proto">${plan.generic ? "Generic layout" : "Rough zones"}</span></div>
       <div class="vz-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(54vh * ${(W / H).toFixed(3)}))">
@@ -460,7 +461,7 @@
     else if (k === "state") { closeCard(); m.map.fitBounds(homeFrame(m.data).bounds, { padding: 24 }); }
     else if (k === "pick" && m.card && m.card.here) openCard(m.card.here[Number(t.getAttribute("data-i"))]);
     else if (k === "zones" && m.card && m.card.v) openZones(m.card.v);
-    else if (k === "vz-close") { m.zones = null; m.card = null; drawOverlay(); }
+    else if (k === "vz-close") showCityMap();
     else if (k === "vz-pick" && m.zones) { const p = hereList(m.zones.v)[Number(t.getAttribute("data-i"))]; if (p) openCard(p); }
     else if (k === "vz-set") setZone(t.getAttribute("data-z"));
     else if (k === "vz-stop" && m.zones && SC()) SC().clearSpot(m.zones.v.eventId).catch((err) => { m.err = err.message || "Couldn't stop"; drawOverlay(); });
@@ -517,6 +518,14 @@
     if (!m.timer) m.timer = setInterval(() => { if (!document.hidden && S().tab === "map") load(true); }, REFRESH_MS);
   }
   function stopTimer() { if (m.timer) clearInterval(m.timer); m.timer = null; }
+  // Close the venue floor plan and zoom the street map back out to the city/state view.
+  // Does not stop spot sharing or change Going. Used by "← Back to map" and the Map tab.
+  function showCityMap() {
+    m.zones = null;
+    m.card = null;
+    if (m.map && m.data) m.map.fitBounds(homeFrame(m.data).bounds, { padding: 24 });
+    drawOverlay();
+  }
   async function open() {
     await load();
     if (m.map && !m.fitted) { m.map.fitBounds(homeFrame(m.data).bounds, { padding: 24, duration: 0 }); m.fitted = true; }
@@ -531,8 +540,8 @@
   function enabled() { return Boolean(S().showCrewV2); }
 
   window.KandiCrewMap = {
-    init(c) { ctx = c; }, viewHtml, afterRender, open, onWs, enabled,
-    _debug: () => ({ zoom: m.map && m.map.getZoom(), people: people().length, places: places().length, markers: m.markers.length }),
+    init(c) { ctx = c; }, viewHtml, afterRender, open, showCityMap, onWs, enabled,
+    _debug: () => ({ zoom: m.map && m.map.getZoom(), people: people().length, places: places().length, markers: m.markers.length, zones: Boolean(m.zones) }),
     _jump(lng, lat, zoom) { if (m.map) m.map.jumpTo({ center: [lng, lat], zoom }); },
     _openZones(eventId) { const v = venues().find((x) => x.eventId === eventId); if (v) openZones(v); },
     _zoomToVenue(eventId) { const v = venues().find((x) => x.eventId === eventId); if (v && m.map) m.map.jumpTo({ center: [v.lng, v.lat], zoom: VENUE_ZOOM + 3 }); },

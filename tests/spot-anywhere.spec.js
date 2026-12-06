@@ -50,7 +50,18 @@ async function openZones(page) {
   await page.locator('.tabbar [data-id="map"]').click();
   await expect(page.locator(".cm-host")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(window.KandiCrewMap && window.KandiCrewMap._debug().places)), { timeout: 30_000 }).toBeTruthy();
-  await page.evaluate((id) => window.KandiCrewMap._openZones(id), EV);
+  // The test hook keeps one event per venue, so if another show at the same venue is listed first,
+  // open that row's floor plan (same venue map) instead of failing to open anything.
+  await page.evaluate(async (id) => {
+    const CM = window.KandiCrewMap;
+    CM._openZones(id);
+    if (document.querySelector(".cm-vz")) return;
+    const d = await (await fetch("/api/show-crew/map")).json();
+    const ev = (d.shows || []).find((s) => s.event && s.event.id === id);
+    const vid = ev && ev.venue && ev.venue.id;
+    const other = vid && (d.shows || []).find((s) => s.venue && s.venue.id === vid);
+    if (other) CM._openZones(other.event.id);
+  }, EV);
   await expect(page.locator(".cm-vz .vz-z").first()).toBeVisible({ timeout: 20_000 });
 }
 const zone = (page, label) => page.locator(".cm-vz g.vz-z", { hasText: label }).first();
@@ -146,6 +157,26 @@ for (const [mode, query] of [["classic nav", ""], ["Nav v2", "?nav=v2"]]) {
       await expect(spotPill).toContainText("You're at Dance floor");
       await spotPill.getByRole("button", { name: /Stop/ }).click();
       await expect(page.locator(".sc-pill-ask")).toBeVisible();
+    });
+
+    test("Back to map and the Map tab leave the venue floor plan for the city map", async ({ page }) => {
+      seedShowDay();
+      await login(page, "nova", query);
+      await openZones(page);
+      const back = page.getByRole("button", { name: "Back to map" });
+      await expect(back).toBeVisible();
+      await expect(back).toHaveText("← Back to map");
+      await back.click();
+      await expect(page.locator(".cm-vz")).toHaveCount(0);
+      await expect(page.locator(".cm-host")).toBeVisible();
+      expect(await page.evaluate(() => window.KandiCrewMap._debug().zones)).toBeFalsy();
+
+      await openZones(page);
+      await expect(page.locator(".cm-vz")).toBeVisible();
+      await page.locator('.tabbar [data-id="map"]').click();
+      await expect(page.locator(".cm-vz")).toHaveCount(0);
+      await expect(page.locator(".cm-host")).toBeVisible();
+      expect(await page.evaluate(() => window.KandiCrewMap._debug().zones)).toBeFalsy();
     });
   });
 }

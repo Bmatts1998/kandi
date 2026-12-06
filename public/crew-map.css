@@ -61,6 +61,8 @@ body.sc-pill-on .cm-host .maplibregl-ctrl-bottom-left { bottom: 66px; }
 
 /* inside the venue (PROTOTYPE) */
 .cm-vz { position: absolute; inset: 0; z-index: 60; overflow-y: auto; padding: 12px 14px 24px; background: radial-gradient(120% 80% at 50% 0%, #1b0d1f 0%, #07050a 70%); color: #f4e9ef; }
+.cm-back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; cursor: pointer; font: inherit; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: #ff8a3d; background: #07050a; border: 1.5px solid #ff6a1a; border-radius: 999px; padding: 10px 16px; box-shadow: 0 0 14px rgba(255,106,26,.5); white-space: nowrap; }
+.cm-back:active { background: #1a0c08; }
 .vz-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .vz-head .grow { min-width: 0; }
 .vz-proto { font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #ffb27a; border: 1px solid rgba(255,138,61,.5); border-radius: 999px; padding: 3px 8px; }
