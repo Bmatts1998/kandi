@@ -31,14 +31,8 @@ async function login(page, query = "") {
 }
 
 test.describe("Nav v2 (iPhone WebKit)", () => {
-  test("tabs: Home, Discover, Likes, Shows, Map, Messages, Profile", async ({ page }) => {
-    await login(page, "?nav=v2");
-    await expect(page.locator("body")).toHaveClass(/nav-v2/);
-    const tabs = page.locator(".tabbar .tab");
-    await expect(tabs).toHaveCount(7);
-    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Map/, /Messages/, /Profile/]);
-    await expect(page.locator('.tabbar [data-id="matches"]')).toBeVisible();
-    await page.setViewportSize({ width: 375, height: 667 });
+  async function assertTabsFit(page, width) {
+    await page.setViewportSize({ width, height: 667 });
     const bar = page.locator(".tabbar");
     const overflow = await bar.evaluate((el) => {
       const tabs = [...el.querySelectorAll(".tab")];
@@ -47,9 +41,40 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
         truncated: tabs.map((t) => ({ label: t.innerText.trim(), overflow: t.scrollWidth > t.clientWidth + 1 })),
       };
     });
-    expect(overflow.barOverflow, "tab bar overflowed at 375px").toBe(false);
+    expect(overflow.barOverflow, "tab bar overflowed at " + width + "px").toBe(false);
     const cut = overflow.truncated.filter((t) => t.overflow).map((t) => t.label);
-    expect(cut, "truncated tab labels at 375px: " + cut.join(", ")).toEqual([]);
+    expect(cut, "truncated tab labels at " + width + "px: " + cut.join(", ")).toEqual([]);
+  }
+
+  test("tabs: Home, Discover, Likes, Shows, Kandi, Map, Messages, Profile", async ({ page }) => {
+    await login(page, "?nav=v2");
+    await expect(page.locator("body")).toHaveClass(/nav-v2/);
+    const tabs = page.locator(".tabbar .tab");
+    await expect(tabs).toHaveCount(8);
+    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Kandi/, /Map/, /Messages/, /Profile/]);
+    await expect(page.locator('.tabbar [data-id="kandi"]')).toBeVisible();
+    await expect(page.locator('.tabbar [data-id="matches"]')).toBeVisible();
+    await assertTabsFit(page, 320);
+    await assertTabsFit(page, 390);
+    await assertTabsFit(page, 430);
+  });
+
+  test("Kandi tab opens designs and trades and stays highlighted", async ({ page }) => {
+    await login(page, "?nav=v2");
+    await page.locator('.tabbar [data-id="kandi"]').click();
+    await expect(page.locator('.tabbar [data-id="kandi"]')).toHaveClass(/on/);
+    await expect(page.locator(".page-title")).toHaveText(/Kandi/i);
+    await expect(page.locator("#kandi-collection")).toBeVisible();
+    await expect(page.locator("[data-act='trade-open']").first()).toBeVisible();
+    await expect(page.locator(".kd-list")).toBeVisible();
+    // Existing profile entry points still work.
+    await page.locator('.tabbar [data-id="you"]').click();
+    await expect(page.locator("#kandi-collection [data-act='kd-open']")).toBeVisible();
+    await page.locator("#kandi-collection [data-act='kd-open']").click();
+    await expect(page.locator(".trade-overlay")).toContainText("My designs");
+    await page.locator('.trade-overlay [data-act="trade-close"]').click();
+    await expect(page.locator(".trade-overlay")).toHaveCount(0);
+    await expect(page.locator('.tabbar [data-id="you"]')).toHaveClass(/on/);
   });
 
   test("Messages tab opens chats and keeps the top-bar Chats icon", async ({ page }) => {
@@ -103,7 +128,14 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
   test("?nav=v1 restores the classic bar", async ({ page }) => {
     await login(page, "?nav=v1");
     await expect(page.locator("body")).not.toHaveClass(/nav-v2/);
-    expect(await page.locator(".tabbar .tab").count()).toBeGreaterThan(5);
+    const tabs = page.locator(".tabbar .tab");
+    await expect(tabs).toHaveCount(8);
+    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Events/, /Kandi/, /Map/, /Chats/, /You/]);
+    await page.locator('.tabbar [data-id="kandi"]').click();
+    await expect(page.locator('.tabbar [data-id="kandi"]')).toHaveClass(/on/);
+    await expect(page.locator("#kandi-collection")).toBeVisible();
+    await assertTabsFit(page, 320);
+    await assertTabsFit(page, 430);
   });
 
   test("show page is a cinematic hero that keeps the lineup, RSVP and Safety Buddy", async ({ page }) => {

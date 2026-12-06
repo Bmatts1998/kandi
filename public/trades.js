@@ -479,6 +479,18 @@
       ${k.saveOn ? `<input id="kd-name" maxlength="30" autocomplete="off" placeholder="Name this design" value="${esc(k.name || "")}" aria-label="Design name" style="margin-top:8px" />` : ""}`;
   }
 
+  function tabHtml(s) {
+    s = s || state();
+    let html = "";
+    if (s.me) html += collectionHtml(s.me, true, { expanded: true });
+    html += designsListHtml(s, {});
+    return html;
+  }
+
+  async function loadTab() {
+    await Promise.allSettled([loadDesigns(), refreshMine()]);
+  }
+
   async function openDesigns(from) {
     const s = state();
     s.kdDelAsk = "";
@@ -1283,6 +1295,8 @@
     attach,
     INSTANT,
     collectionHtml,
+    tabHtml,
+    loadTab,
     overlayHtml,
     handle,
     afterRender,

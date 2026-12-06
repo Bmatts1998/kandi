@@ -4300,6 +4300,7 @@
         ["discover", kIcon("discover"), "Discover"],
         ["likes", kIcon("heart"), "Likes"],
         ["events", kIcon("events"), "Shows"],
+        ["kandi", kIcon("bead"), "Kandi"],
         ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
         ["matches", kIcon("chat"), "Messages"],
         ["you", kIcon("user"), "Profile"],
@@ -4318,6 +4319,7 @@
       ["discover", kIcon("discover"), "Discover"],
       ["likes", kIcon("heart"), "Likes"],
       ["events", kIcon("events"), "Events"],
+      ["kandi", kIcon("bead"), "Kandi"],
       ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
       ["matches", kIcon("chat"), "Chats"],
       ["you", kIcon("user"), "You"],
@@ -5318,6 +5320,13 @@
         <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="${esc((meetCopy().likeButtonLabel && meetCopy().likeButtonLabel(mode, p.name)) || (mode === "friends" ? "Add friend" : ("Like " + p.name)))}">${mode === "friends" ? "✓" : "♥"}</button>
         ${v2 ? `<button type="button" class="round mini more-btn" data-act="report" data-id="${p.id}" aria-label="Report or block">⋯</button>` : ""}
       </div>`;
+  }
+
+  function viewKandi() {
+    const inner = (window.KandiTrades && KandiTrades.tabHtml)
+      ? KandiTrades.tabHtml(state)
+      : `<div class="empty"><p>Kandi designs and trades will show up here.</p></div>`;
+    return header("Kandi") + `<div class="scroll pad kandi-tab">${inner}</div>`;
   }
 
   function viewLikes() {
@@ -7627,6 +7636,7 @@
       else if (state.tab === "discover") body = viewDiscover();
       else if (state.tab === "likes") body = viewLikes();
       else if (state.tab === "events") body = viewEvents();
+      else if (state.tab === "kandi") body = viewKandi();
       else if (state.tab === "matches") body = viewMatches();
       else if (state.tab === "map" && CM && CM.enabled()) body = CM.viewHtml();
       else body = viewYou();
@@ -8909,6 +8919,7 @@
         if (id === "likes") await loadInbound();
         if (id === "matches") await loadMatches();
         if (id === "events") await loadEvents();
+        if (id === "kandi" && window.KandiTrades && KandiTrades.loadTab) await KandiTrades.loadTab();
         if (id === "map" && CM) await CM.open();
         if (state.tabLoading === id) state.tabLoading = null;
         if (id === "you" && state.me) {
@@ -10737,6 +10748,7 @@
     if (t === "discover") jobs.push(loadFeed());
     if (t === "likes") jobs.push(loadInbound());
     if (t === "events") jobs.push(loadEvents());
+    if (t === "kandi" && window.KandiTrades && KandiTrades.loadTab) jobs.push(KandiTrades.loadTab());
     if (t === "matches") jobs.push(loadMatches());
     if (t === "you" && state.me) jobs.push(loadProfile(state.me.id));
     await Promise.allSettled(jobs);
