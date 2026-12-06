@@ -33,7 +33,7 @@ const {
 const { parseTunes, MAX_TUNES } = require("./tunes");
 const { installStories } = require("./stories");
 const { contentRejected, rejectedFromAll } = require("./content-filter");
-const { acceptedTerms, stampAcceptance, publicTerms } = require("./terms");
+const { acceptedTerms, stampAcceptance, publicTerms, needsTerms, allowedWhileTermsPending, TERMS_REQUIRED_ERROR } = require("./terms");
 
 const { sendBuffer, MAX_VIDEO_BYTES } = require("./media");
 const videoTools = require("./video");
@@ -368,6 +368,9 @@ async function auth(req, res, next) {
     }
     if (mailer.isLocked(user) && !allowedWhileUnverified(req)) {
       return res.status(403).json({ error: "Confirm your email to start using Raveheart.", code: "email_unverified" });
+    }
+    if (needsTerms(user) && !allowedWhileTermsPending(req)) {
+      return res.status(403).json({ error: TERMS_REQUIRED_ERROR, code: "terms_required", needsTerms: true });
     }
     req.user = await expireComplimentaryIfNeeded(user);
     engagement.recordActivity(user.id).catch(() => {});
@@ -793,6 +796,13 @@ app.delete("/api/account", auth, async (req, res) => {
   await deleteAccountData(req.user);
   clearSessionCookie(res);
   res.json({ ok: true });
+});
+
+app.post("/api/terms/accept", auth, async (req, res) => {
+  const terms = stampAcceptance();
+  await db.prepare(`UPDATE users SET terms_accepted_at=?, terms_version=? WHERE id=?`).run(terms.at, terms.version, req.user.id);
+  const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
+  res.json({ ok: true, user: publicUser(fresh, selfBillingExtra(fresh, req)) });
 });
 
 app.get("/api/me", auth, async (req, res) => {
@@ -2389,6 +2399,10 @@ wss.on("connection", (ws, req) => {
     }
     if (mailer.isLocked(user)) {
       ws.close(4003, "email_unverified");
+      return;
+    }
+    if (needsTerms(user)) {
+      ws.close(4004, "terms_required");
       return;
     }
     if (!sockets.has(user.id)) sockets.set(user.id, new Set());

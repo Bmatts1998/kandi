@@ -2209,6 +2209,12 @@
             state.view = "verify"; state.overlay = null; state.err = "";
             render();
           }
+          if (res.status === 403 && data && data.code === "terms_required" && state.me && state.view !== "termsAccept" && state.view !== "verify" && state.view !== "ageBlocked") {
+            if (data.user) state.me = Object.assign({}, state.me, data.user);
+            else state.me.needsTerms = true;
+            state.view = "termsAccept"; state.overlay = null; state.err = "";
+            render();
+          }
           if (res.status === 403 && data && data.code === "selfie_required" && state.me) {
             if (data.selfie) state.me.selfie = data.selfie;
             const note = data.error || "";
@@ -2364,7 +2370,7 @@
   }
   document.addEventListener("visibilitychange", sendVisibility);
   function connectWs() {
-    if (!state.me || state.me.emailLocked || isAgeBlocked(state.me)) return;
+    if (!state.me || state.me.emailLocked || isAgeBlocked(state.me) || needsTermsAccept(state.me)) return;
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
     clearTimeout(wsTimer);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -2377,7 +2383,7 @@
     ws.onopen = () => { wsRetry = 0; if (pushPlugin()) { sendVisibility(); pushInit(); } };
     ws.onclose = (ev) => {
       ws = null;
-      if (!state.me || ev.code === 4001) return;
+      if (!state.me || ev.code === 4001 || ev.code === 4004 || needsTermsAccept(state.me)) return;
       wsRetry = Math.min(wsRetry + 1, 6);
       wsTimer = setTimeout(connectWs, 1000 * Math.pow(2, wsRetry - 1));
     };
@@ -2562,6 +2568,14 @@
   }
   function enterAgeBlocked() {
     state.view = "ageBlocked"; state.overlay = null; state.err = ""; state.info = "";
+    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    render();
+  }
+  function needsTermsAccept(me) {
+    return Boolean(me && me.needsTerms);
+  }
+  function enterTermsAccept() {
+    state.view = "termsAccept"; state.overlay = null; state.err = ""; state.info = "";
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     render();
   }
@@ -2906,8 +2920,10 @@
     applyMe(me);
     if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
     if (state.me && state.me.emailLocked) { enterVerify(); await syncAppleAgeCheck(); return; }
+    if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
     await syncAppleAgeCheck();
     if (isAgeBlocked(state.me)) return;
+    if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
     if (isAdminPath() && state.me && state.me.isAdmin) {
       connectWs();
       await openAdminSection(adminSectionFromPath());
@@ -3096,6 +3112,16 @@
     </div></div>`;
   }
   // Blocking screen for accounts an admin flagged "verification required".
+  function viewTermsAccept() {
+    return `<div class="screen splash top-pad" data-testid="terms-accept"><div class="inner auth-card">
+      <h1 class="wordmark grad">Raveheart</h1>
+      <h2 class="h2" style="margin-top:18px">We updated our Terms</h2>
+      <p class="sub">We added sections on member safety, liability, and how disputes are handled, including arbitration with a 30-day opt-out.</p>
+      <p class="sub" style="margin-top:14px"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
+      ${state.err ? `<div class="err" style="margin-top:12px">${esc(state.err)}</div>` : ""}
+      <button type="button" class="btn primary" data-act="accept-terms" style="margin-top:20px">I agree</button>
+    </div></div>`;
+  }
   function viewSelfieGate() {
     const o = state.overlay;
     if (o && o.type === "getVerified") return viewGetVerified(o, { gate: true });
@@ -7577,11 +7603,13 @@
     else if (state.view === "ageBlocked") html = viewAgeBlocked();
     else if (state.view === "banned") html = viewBanned();
     else if (state.view === "verify") html = viewVerify();
+    else if (state.view === "termsAccept") html = viewTermsAccept();
     else if (state.view === "shareLanding") html = viewShareLanding();
     else if (state.view === "showLanding") html = viewShowLanding();
     else if (state.view === "joinLanding") html = viewJoinLanding();
     else if (state.view === "adminVerify") html = viewAdminVerify();
     else if (state.view === "onboard") { html = viewOnboard(); if (state.showPicker) html = html.replace(/<\/div>\s*$/, viewShowPicker() + "</div>"); }
+    else if (needsTermsAccept(state.me)) html = viewTermsAccept();
     else if (state.me && state.me.selfie && state.me.selfie.blocked) html = viewSelfieGate();
     else {
       let body = "";
@@ -8135,6 +8163,7 @@
         }
         const data = await api("/api/claim", { method: "POST", body: { token: state.claimToken, password, age, acceptedTerms: true } });
         applyMe(data);
+        if (needsTermsAccept(state.me)) { enterTermsAccept(); history.replaceState({}, "", "/"); return; }
         connectWs();
         history.replaceState({}, "", "/");
         if (state.drafts.claimFile) {
@@ -8375,6 +8404,7 @@
           if (!quietCheck) { state.info = ""; state.err = "Not confirmed yet. Tap the link in the email we sent, then try again."; render(); }
           return;
         }
+        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         state.err = ""; state.info = "";
         state.view = needsOnboard(state.me) ? "onboard" : "app";
         if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
@@ -8413,6 +8443,26 @@
         state.err = "";
         render(); return;
       }
+      if (act === "accept-terms") {
+        const data = await api("/api/terms/accept", { method: "POST", body: {} });
+        if (data.user) state.me = Object.assign({}, state.me || {}, data.user);
+        else if (state.me) state.me.needsTerms = false;
+        state.err = ""; state.info = "";
+        if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
+        if (state.me && state.me.emailLocked) { enterVerify(); return; }
+        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
+        state.view = needsOnboard(state.me) ? "onboard" : "app";
+        if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
+        state.overlay = null; state.tab = "home";
+        connectWs();
+        render();
+        if (state.view === "onboard") await loadEvents(); else await refreshAll();
+        await syncAppleAgeCheck();
+        if (isAgeBlocked(state.me)) return;
+        if (await maybeOpenAdmin()) return;
+        maybeShowAmbassadorNotice();
+        render(); return;
+      }
       if (act === "signup") {
         if (!state.drafts.agreeTerms) {
           state.err = "Please agree to the Terms of Service and Privacy Policy to create an account.";
@@ -8433,6 +8483,7 @@
           if (data.emailSent === false) { state.err = "We couldn't send the email just now. Tap Resend email."; render(); }
           return;
         }
+        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         state.view = "onboard"; state.onboardStep = 0; state.overlay = null;
         connectWs();
         await loadEvents();
@@ -8446,6 +8497,7 @@
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
         if (state.me && state.me.emailLocked) { enterVerify(); return; }
+        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         state.view = needsOnboard(state.me) ? "onboard" : "app";
         if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
         state.overlay = null; state.tab = "home";
@@ -8469,6 +8521,7 @@
         state.ageCheckBusy = false;
         if (!isAgeBlocked(state.me)) {
           if (state.me && state.me.emailLocked) { enterVerify(); return; }
+          if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
           state.view = needsOnboard(state.me) ? "onboard" : "app";
           if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
           state.overlay = null;

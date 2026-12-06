@@ -161,4 +161,127 @@ describe("terms acceptance", () => {
     assert.strictEqual(me.data.user.termsVersion, TERMS_VERSION);
     assert.ok(me.data.user.termsAcceptedAt);
   });
+
+  test("GET /api/me flags needsTerms when the stamped version is missing or stale", async () => {
+    const call = client(srv.base);
+    const fresh = await call("POST", "/api/signup", signupBody("termsfresh"));
+    assert.strictEqual(fresh.status, 200, JSON.stringify(fresh.data));
+    assert.strictEqual(fresh.data.user.needsTerms, false);
+    assert.strictEqual(fresh.data.user.currentTermsVersion, TERMS_VERSION);
+    assert.strictEqual(fresh.data.user.termsVersion, TERMS_VERSION);
+
+    const me = await call("GET", "/api/me");
+    assert.strictEqual(me.status, 200);
+    assert.strictEqual(me.data.user.needsTerms, false);
+
+    const db = openDb(srv.dbPath);
+    db.prepare("UPDATE users SET terms_version=?, terms_accepted_at=? WHERE username=?").run("2026-12-03", "2026-12-03T00:00:00.000Z", "termsfresh");
+    db.close();
+
+    const stale = await call("GET", "/api/me");
+    assert.strictEqual(stale.status, 200);
+    assert.strictEqual(stale.data.user.needsTerms, true);
+    assert.strictEqual(stale.data.user.termsVersion, "2026-12-03");
+    assert.strictEqual(stale.data.user.currentTermsVersion, TERMS_VERSION);
+  });
+
+  test("stale terms block liking and discovery until the member agrees", async () => {
+    const targetCall = client(srv.base);
+    const target = await targetCall("POST", "/api/signup", signupBody("termstarget"));
+    assert.strictEqual(target.status, 200, JSON.stringify(target.data));
+
+    const call = client(srv.base);
+    const r = await call("POST", "/api/signup", signupBody("termsstale"));
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    const db = openDb(srv.dbPath);
+    db.prepare("UPDATE users SET terms_version=NULL, terms_accepted_at=NULL WHERE username=?").run("termsstale");
+    db.close();
+
+    const me = await call("GET", "/api/me");
+    assert.strictEqual(me.status, 200);
+    assert.strictEqual(me.data.user.needsTerms, true);
+
+    const like = await call("POST", "/api/like", { userId: target.data.user.id, type: "photo", targetId: "0" });
+    assert.strictEqual(like.status, 403, JSON.stringify(like.data));
+    assert.strictEqual(like.data.code, "terms_required");
+
+    const discover = await call("GET", "/api/discover");
+    assert.strictEqual(discover.status, 403);
+    assert.strictEqual(discover.data.code, "terms_required");
+
+    const logout = await call("POST", "/api/logout", {});
+    assert.strictEqual(logout.status, 200, JSON.stringify(logout.data));
+  });
+
+  test("accepting the current terms stamps the version and lifts the gate", async () => {
+    const targetCall = client(srv.base);
+    const target = await targetCall("POST", "/api/signup", signupBody("termsliketarget"));
+    assert.strictEqual(target.status, 200, JSON.stringify(target.data));
+
+    const before = Date.now() - 1000;
+    const call = client(srv.base);
+    const r = await call("POST", "/api/signup", signupBody("termsaccept"));
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    const db = openDb(srv.dbPath);
+    db.prepare("UPDATE users SET terms_version=?, terms_accepted_at=? WHERE username=?").run("2026-12-03", "2026-12-03T00:00:00.000Z", "termsaccept");
+    db.close();
+
+    const blocked = await call("GET", "/api/discover");
+    assert.strictEqual(blocked.status, 403);
+    assert.strictEqual(blocked.data.code, "terms_required");
+
+    const accept = await call("POST", "/api/terms/accept", {});
+    assert.strictEqual(accept.status, 200, JSON.stringify(accept.data));
+    assert.strictEqual(accept.data.user.needsTerms, false);
+    assert.strictEqual(accept.data.user.termsVersion, TERMS_VERSION);
+    const acceptedAt = Date.parse(accept.data.user.termsAcceptedAt);
+    assert.ok(Number.isFinite(acceptedAt));
+    assert.ok(acceptedAt >= before && acceptedAt <= Date.now() + 1000);
+
+    const me = await call("GET", "/api/me");
+    assert.strictEqual(me.status, 200);
+    assert.strictEqual(me.data.user.needsTerms, false);
+    assert.strictEqual(me.data.user.termsVersion, TERMS_VERSION);
+
+    const discover = await call("GET", "/api/discover");
+    assert.notStrictEqual(discover.status, 403);
+    assert.notStrictEqual((discover.data && discover.data.code) || "", "terms_required");
+
+    const like = await call("POST", "/api/like", { userId: target.data.user.id, type: "photo", targetId: "0" });
+    assert.notStrictEqual(like.data.code, "terms_required");
+  });
+
+  test("demo accounts are not asked to re-accept terms", async () => {
+    const db = openDb(srv.dbPath);
+    db.prepare(
+      "INSERT INTO users (username,password_hash,name,age,email,is_demo) VALUES (?,?,?,?,?,1)"
+    ).run("termsdemo", bcrypt.hashSync("test-pass-123", 10), "Demo", 26, "termsdemo@example.com");
+    db.close();
+
+    const call = client(srv.base);
+    const r = await call("POST", "/api/login", { username: "termsdemo", password: "test-pass-123" });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.strictEqual(r.data.user.needsTerms, false);
+    assert.strictEqual(r.data.user.isDemo, true);
+
+    const discover = await call("GET", "/api/discover");
+    assert.notStrictEqual(discover.status, 403);
+    assert.notStrictEqual((discover.data && discover.data.code) || "", "terms_required");
+  });
+
+  test("account deletion still works while terms are pending", async () => {
+    const call = client(srv.base);
+    const r = await call("POST", "/api/signup", signupBody("termsbye"));
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    const db = openDb(srv.dbPath);
+    db.prepare("UPDATE users SET terms_version=NULL WHERE username=?").run("termsbye");
+    db.close();
+
+    const me = await call("GET", "/api/me");
+    assert.strictEqual(me.status, 200);
+    assert.strictEqual(me.data.user.needsTerms, true);
+
+    const del = await call("DELETE", "/api/account", { username: "termsbye", confirm: "DELETE" });
+    assert.strictEqual(del.status, 200, JSON.stringify(del.data));
+  });
 });
