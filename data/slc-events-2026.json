@@ -591,36 +591,6 @@
       "color": "linear-gradient(160deg,#1a0a00,#ff5c00 55%,#ffc14d)"
     },
     {
-      "id": "eptic-marquis-2026-12-05",
-      "name": "Eptic",
-      "artists": [
-        "Eptic"
-      ],
-      "venue": "The Marquis",
-      "city": "Park City",
-      "startsAt": "2026-12-05T21:00:00-07:00",
-      "dateLabel": "Sat, Dec 5 · 9:00 PM",
-      "category": "rave",
-      "genres": [
-        "Bass"
-      ],
-      "ageLimit": "21+",
-      "ticketUrl": "https://www.tixr.com/groups/v2presents/events/eptic-at-the-marquis-park-city-179090",
-      "ticketSeller": "Tixr",
-      "address": "427 Main St, Park City, UT 84060",
-      "timeTba": false,
-      "endsAt": "",
-      "sourceUrl": "https://electronicslc.com/events/eptic-marquis-2026-12-05/",
-      "imageUrl": "https://electronicslc.com/images/events/eptic-marquis-2026-12-05.webp",
-      "source": "electronicslc",
-      "sources": [
-        "electronicslc",
-        "curated-json"
-      ],
-      "emoji": "🎧",
-      "color": "linear-gradient(160deg,#1a0a00,#ff5c00 55%,#ffc14d)"
-    },
-    {
       "id": "jstjr-rockwell-2026-12-05",
       "name": "JSTJR",
       "artists": [

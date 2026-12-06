@@ -33,6 +33,7 @@ const PRIMARY = {
   "ticketfairy.com": "Ticket Fairy",
   "feverup.com": "Fever",
   "ticketfly.com": "Ticketfly",
+  "eventliveus.com": "EventLive",
 };
 
 // Reputable resale marketplaces. Prices float with demand and fees are added, so they are

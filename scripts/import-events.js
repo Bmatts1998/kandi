@@ -21,6 +21,7 @@ const { eventKey } = require("../src/event-key");
 const { lineupFromSource, syncImportedSets, parseSetDateTime } = require("../src/sets");
 const lineupLib = require("../src/lineup");
 const ticketLinks = require("../src/ticket-links");
+const lineupOverrides = require("../src/lineup-overrides");
 const JSON_PATH = path.join(ROOT, "data", "slc-events-2026.json");
 const USER_AGENT = "KandiEventBot/1.0 (+https://github.com/Bmatts1998/kandi)";
 const FETCH_TIMEOUT_MS = 20000;
@@ -1254,6 +1255,9 @@ async function main() {
   const events = mergeEvents(sourceResults.map((s) => ({ source: s.id, events: s.events || [] })));
   if (!noLive) await enrichVenueSupport(events);
   if (!noLive) await enrichDayOfSetTimes(events);
+  // Approved corrections (data/lineup-overrides.json) go on last so no source can undo them.
+  const overridesApplied = lineupOverrides.applyOverrides(events, lineupOverrides.loadOverrides());
+  for (const line of overridesApplied) console.log("lineup override: " + line);
 
   for (const s of sourceResults) {
     const flag = s.skipped ? "skipped" : (s.ok ? "ok" : "FAIL");
