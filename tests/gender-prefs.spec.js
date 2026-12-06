@@ -46,7 +46,7 @@ test("signup: nothing preselected, Create account waits for both, saves exact va
   await expect(page.locator('[data-act="signup"]')).toBeDisabled();
   await page.locator('[data-act="pick-showme"][data-id="women"]').click();
   await expect(page.locator('[data-act="signup"]')).toBeEnabled();
-  await page.locator(".pick-block").first().scrollIntoViewIfNeeded();
+  await page.locator(".pick-block").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
   await page.screenshot({ path: path.join(SHOTS, "signup-step-390.png") });
   // More options keeps the extra values available
   await page.locator('[data-act="iam-more"]').click();

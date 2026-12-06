@@ -1059,7 +1059,7 @@ body.sp-dock-on #app { padding-bottom: 130px; }
 .pick-block { margin-top: 18px; }
 .pick-block.first { margin-top: 0; }
 .pick-label { margin-top: 0; }
-.pick-big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.pick-big { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
 .pick-btn { min-height: 56px; padding: 8px 6px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--card); color: var(--text, #fff); font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .pick-btn.on { border-color: transparent; background: linear-gradient(90deg, #ff8a1a, #ff5c00); color: #000; }
 .pick-btn:active { transform: scale(.98); }

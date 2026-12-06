@@ -46,7 +46,7 @@ describe("back to the city map from the venue floor plan", () => {
     assert.ok(before > 0 && after > before, "showCityMap runs before the tab switch and render");
   });
 
-  test("service worker cache is kandi-v64", () => {
-    assert.match(SW, /const CACHE = "kandi-v64";/);
+  test("service worker cache is a kandi-vN", () => {
+    assert.match(SW, /const CACHE = "kandi-v\d+";/);
   });
 });

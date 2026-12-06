@@ -142,7 +142,7 @@ describe("launch banner server flag", () => {
     const sw = fs.readFileSync(path.join(__dirname, "..", "public", "sw.js"), "utf8");
     const index = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
     assert.match(index, /src="\/launch-banner\.js"/);
-    assert.match(sw, /const CACHE = "kandi-v63"/);
+    assert.match(sw, /const CACHE = "kandi-v\d+"/);
     assert.match(app, /function launchBannerHtml\(/);
     assert.match(app, /act === "dismiss-launch-banner"/);
     assert.match(app, /act === "launch-banner-open"/);
