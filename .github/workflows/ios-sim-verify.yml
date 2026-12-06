@@ -5,10 +5,6 @@
 name: iOS simulator launch check
 
 on:
-  push:
-    branches:
-      - ios27-scene-lifecycle
-      - ios27-baseline
   workflow_dispatch:
     inputs:
       runner:
