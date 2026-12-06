@@ -116,6 +116,7 @@ const SHARE_MINUTES = new Set([60, 120, 240]);
 const MAX_PICKED = 50;
 function v2FromEnv(env) { return String((env || process.env)[V2_FLAG] || "").trim() === "1"; }
 const { venueFor, listVenues } = require("./venue-presets");
+const { eventLiveWindow, eventIsLive, loadLatestSetEnds } = require("./event-end");
 const zonesLib = require("../public/venue-zones.js");
 
 // ---------- "where I am" spots (a zone tapped on the venue map, saved as the crew note "📍 Rail") ----------
@@ -797,6 +798,29 @@ function installShowCrew(ctx) {
     res.json(isV2() ? { crews, v2: true } : { crews });
   });
 
+  // Live now = start until ends_at / latest set end / start + 8h (src/event-end.js). Listed, real shows only.
+  async function liveShows(now) {
+    const all = await db().prepare(`SELECT * FROM events`).all();
+    const cands = all.filter((e) => !e.is_example && String(e.status || "active") === "active" && eventIsLive(e, now));
+    if (!cands.length) return [];
+    const setEnds = await loadLatestSetEnds(db());
+    const out = [];
+    for (const e of cands) {
+      const setEnd = setEnds.get(String(e.id));
+      if (!eventIsLive(e, now, setEnd)) continue;
+      const venue = venueFor(e);
+      if (!venue) continue;
+      const win = eventLiveWindow(e, setEnd);
+      out.push({
+        event: { id: e.id, name: e.name, venue: e.venue || "", city: e.city || "", startsAt: e.starts_at || "", emoji: e.emoji || "" },
+        venue: { id: venue.id, name: venue.name, address: venue.address, lat: venue.lat, lng: venue.lng },
+        liveFrom: new Date(win.from).toISOString(), liveUntil: new Date(win.until).toISOString(),
+      });
+    }
+    out.sort((a, b) => String(a.liveFrom).localeCompare(String(b.liveFrom)));
+    return out;
+  }
+
   // Map tab (v2 only): everyone the viewer may see across today's crews, for one map.
   // Same crew, block and audience rules as each show's snapshot. A friend who shares
   // "venue area only" is placed on the venue itself (or the ~110 m rounded point when
@@ -841,7 +865,9 @@ function installShowCrew(ctx) {
     const st = home.match(/,\s*([A-Z]{2})\s*$/);
     // Every known Utah venue, so the statewide map shows where shows happen (static, ~3 KB).
     const places = listVenues().map((v) => ({ id: v.id, name: v.name, address: v.address, lat: v.lat, lng: v.lng }));
-    res.json({ v2: true, shows, people: [...people.values()], me, homeState: st ? st[1] : "", places });
+    // Shows live right now (anyone's, not only mine) that sit on a known venue, so the map can light them up.
+    const live = await liveShows(now);
+    res.json({ v2: true, shows, people: [...people.values()], me, homeState: st ? st[1] : "", places, live });
   });
 
   app.get("/api/show-crew/:eventId", auth, async (req, res) => {

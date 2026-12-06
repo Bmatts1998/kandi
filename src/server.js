@@ -25,7 +25,7 @@ const mediaScan = require("./media-scan");
 const objectStore = require("./object-store");
 const { installObjectStoreRoutes } = require("./object-store-routes");
 const { eventKey, chipLabel } = require("./event-key");
-const { eventIsListed, eventIsOver, overAtIso, parseAdminEndsAt } = require("./event-end");
+const { eventIsListed, eventIsOver, eventLiveWindow, eventIsLive, loadLatestSetEnds, overAtIso, parseAdminEndsAt } = require("./event-end");
 const {
   isAdult, loadGoingRows, shapeGoers, resolveEvent, setRsvp,
   listUpcomingForProfile, sharedShows, upcomingByUser, seedDemoMeetups, compactShow, truthy,
@@ -1544,7 +1544,7 @@ function parseJsonList(value) {
   try { const v = JSON.parse(value || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
 }
 
-function publicEventFields(e) {
+function publicEventFields(e, latestSetEndMs) {
   const timeTba = Boolean(Number(e.time_tba));
   const ev = {
     id: e.id,
@@ -1570,6 +1570,11 @@ function publicEventFields(e) {
   };
   ev.overAt = overAtIso(e);
   ev.isPast = eventIsOver(e);
+  // Live now: start until ends_at / latest set end / start + 8h (see src/event-end.js).
+  const liveWin = eventLiveWindow(e, latestSetEndMs);
+  ev.liveFrom = liveWin ? new Date(liveWin.from).toISOString() : "";
+  ev.liveUntil = liveWin ? new Date(liveWin.until).toISOString() : "";
+  ev.isLive = eventIsLive(e, Date.now(), latestSetEndMs);
   ev.googleCalendarUrl = googleCalendarUrl(ev);
   ev.mapsUrl = ev.address
     ? "https://maps.apple.com/?q=" + encodeURIComponent((ev.venue ? ev.venue + ", " : "") + ev.address)
@@ -1589,6 +1594,7 @@ app.get("/api/events", auth, async (req, res) => {
   // One query for everyone going to anything (was 2 queries per event: slow on Neon with 100+ shows).
   const goingRows = await loadGoingRows(db);
   const liked = await likedIdSet(req.user.id);
+  const setEnds = await loadLatestSetEnds(db);
   for (const e of raw) {
     if (String(e.status || "active") === "removed") continue;
     if (e.is_example) continue;
@@ -1603,7 +1609,7 @@ app.get("/api/events", auth, async (req, res) => {
       { vipFirst: req.user.subscription === "vip" }
     ));
     events.push({
-      ...publicEventFields(e),
+      ...publicEventFields(e, setEnds.get(String(e.id))),
       isExample: false,
       imGoing: Boolean(mine),
       imOpenToMeet: Boolean(mine && mine.openToMeet),
@@ -1646,9 +1652,10 @@ app.get("/api/events/:id", auth, async (req, res) => {
   const going = shapeGoers(goingRows, ev, req.user, blocked, publicUser, liked);
   const open = going.filter((u) => u.openToMeet);
   const mine = going.find((u) => Number(u.id) === Number(req.user.id));
+  const evSetEnd = (await loadLatestSetEnds(db, ev.id)).get(String(ev.id));
   res.json({
     event: {
-      ...publicEventFields(ev),
+      ...publicEventFields(ev, evSetEnd),
       isExample: false,
       imGoing: Boolean(mine),
       imOpenToMeet: Boolean(mine && mine.openToMeet),
@@ -1669,7 +1676,8 @@ app.patch("/api/admin/events/:id", auth, async (req, res) => {
   if (!parsed.ok) return res.status(400).json({ error: parsed.error });
   await db.prepare(`UPDATE events SET ends_at=?, updated_at=? WHERE id=?`).run(parsed.value, new Date().toISOString(), ev.id);
   const fresh = await db.prepare(`SELECT * FROM events WHERE id=?`).get(ev.id);
-  res.json({ ok: true, event: { ...publicEventFields(fresh), isExample: false } });
+  const freshSetEnd = (await loadLatestSetEnds(db, fresh.id)).get(String(fresh.id));
+  res.json({ ok: true, event: { ...publicEventFields(fresh, freshSetEnd), isExample: false } });
 });
 
 app.post("/api/events/:id/going", auth, async (req, res) => {

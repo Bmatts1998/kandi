@@ -112,6 +112,22 @@
   }
   function people() { return (m.data && m.data.people) || []; }
   function places() { return (m.data && m.data.places) || []; }
+  // Shows live right now on a known venue (server: /api/show-crew/map `live`). One entry per venue.
+  function liveVenues() {
+    const now = Date.now(), out = new Map();
+    for (const l of (m.data && m.data.live) || []) {
+      const from = Date.parse(l.liveFrom || ""), until = Date.parse(l.liveUntil || "");
+      if (!l.venue || !l.event || (Number.isFinite(from) && now < from) || (Number.isFinite(until) && now >= until)) continue;
+      const key = l.venue.id || l.venue.name;
+      if (!out.has(key)) out.set(key, { ...l.venue, shows: [] });
+      out.get(key).shows.push({ ...l.event, liveUntil: l.liveUntil });
+    }
+    return [...out.values()];
+  }
+  function untilText(iso) {
+    const t = Date.parse(iso || "");
+    return Number.isFinite(t) ? new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  }
   function venues() {
     const out = new Map();
     for (const s of (m.data && m.data.shows) || []) if (s.venue && !out.has(s.venue.id || s.venue.name)) out.set(s.venue.id || s.venue.name, { ...s.venue, eventId: s.event.id, eventName: s.event.name });
@@ -149,6 +165,7 @@
   function drawPlaces(z) {
     // Known venues as small dots (names from z 9); today's show venues get the big pin at venue zoom instead.
     const today = new Set(venues().map((v) => v.id));
+    const liveIds = new Set(liveVenues().map((v) => v.id));
     const boxes = []; // drawn label boxes in screen px; skip a name that would overlap one
     const roomFor = (v) => {
       const pt = m.map.project([v.lng, v.lat]), w = v.name.length * 6 + 14;
@@ -157,10 +174,22 @@
       boxes.push(r); return true;
     };
     for (const v of places()) {
+      if (liveIds.has(v.id)) continue; // a live show lights this venue up instead (drawLive)
       if (z >= VENUE_ZOOM && today.has(v.id)) continue;
       const label = z >= 9 && roomFor(v) ? `<span class="cm-place-name">${esc(v.name)}</span>` : "";
       const mk = addMarker([v.lng, v.lat], `<span class="cm-place-dot${today.has(v.id) ? " today" : ""}" aria-hidden="true"></span>${label}`, "cm-place", () => openPlace(v));
       mk.getElement().setAttribute("aria-label", v.name);
+    }
+  }
+  function liveBadge() { return `<span class="cm-live-badge">LIVE</span>`; }
+  // Live venues that already have today's crew pin (venue zoom) get the glow on that pin instead.
+  function drawLive(z) {
+    const mine = new Set(venues().map((v) => v.id));
+    for (const v of liveVenues()) {
+      if (z >= VENUE_ZOOM && mine.has(v.id)) continue;
+      const label = z >= 9 ? `<span class="cm-venue">${esc(v.name)}</span>` : "";
+      const mk = addMarker([v.lng, v.lat], `<span class="cm-live-pin" aria-hidden="true"><span class="cm-live-ring"></span><span class="cm-live-ring r2"></span><span class="cm-live-dot"></span></span>${liveBadge()}${label}`, "cm-live-mk", () => openLive(v));
+      mk.getElement().setAttribute("aria-label", "Live now: " + v.shows.map((x) => x.name).join(", ") + " at " + v.name);
     }
   }
   function drawMarkers() {
@@ -168,6 +197,7 @@
     clear();
     const z = m.map.getZoom();
     drawPlaces(z);
+    drawLive(z);
     const list = people();
     if (z < VENUE_ZOOM) {
       for (const g of group(list, CLUSTER_PX)) {
@@ -176,6 +206,7 @@
       }
     } else {
       const vs = venues();
+      const liveIds = new Set(liveVenues().map((x) => x.id));
       const atVenue = new Map(vs.map((v) => [v.eventId, []]));
       const loose = [];
       for (const p of list) {
@@ -184,7 +215,8 @@
       }
       for (const v of vs) {
         const here = atVenue.get(v.eventId) || [];
-        addMarker([v.lng, v.lat], `<span class="cm-pin" aria-hidden="true"></span><span class="cm-venue">${esc(v.name)}</span>`, "cm-venue-mk", () => openVenue(v, here));
+        const liveHere = liveIds.has(v.id);
+        addMarker([v.lng, v.lat], `<span class="cm-pin" aria-hidden="true"></span>${liveHere ? liveBadge() : ""}<span class="cm-venue">${esc(v.name)}</span>`, "cm-venue-mk" + (liveHere ? " cm-is-live" : ""), () => openVenue(v, here));
         if (here.length) {
           const mk = addMarker([v.lng, v.lat], here.length === 1 ? personHtml(here[0]) : stackHtml(here, here.length + " here"), here.length === 1 ? "cm-person cm-at" : "cm-cluster cm-at", () => (here.length === 1 ? openCard(here[0]) : openVenue(v, here)));
           mk.setOffset([0, 74]);
@@ -360,6 +392,7 @@
     if (show) return openVenue(show, people().filter((p) => p.eventId === show.eventId));
     m.card = { type: "place", v }; drawOverlay();
   }
+  function openLive(v) { m.card = { type: "live", v }; drawOverlay(); if (m.map.getZoom() < VENUE_ZOOM) m.map.flyTo({ center: [v.lng, v.lat], zoom: VENUE_ZOOM + 1 }); }
   function openVenue(v, here) { m.card = { type: "venue", v, here }; drawOverlay(); if (m.map.getZoom() < VENUE_ZOOM + 2) m.map.flyTo({ center: [v.lng, v.lat], zoom: VENUE_ZOOM + 2.5 }); }
   function closeCard() { m.card = null; drawOverlay(); }
   function mapsHref(lat, lng, label) { return "https://maps.apple.com/?ll=" + lat + "," + lng + "&q=" + enc(label || "Crew"); }
@@ -380,6 +413,15 @@
           ${p.lat != null ? `<a class="btn sm ghost" href="${esc(mapsHref(p.lat, p.lng, p.venueName || firstName(p.user)))}" target="_blank" rel="noopener">Directions</a>` : ""}
           <button type="button" class="btn sm ghost" data-act="open-profile" data-id="${esc(p.user.id)}">Profile</button>
         </div></div>`;
+    }
+    if (c.type === "live") {
+      const v = c.v;
+      const rows = v.shows.map((x) => `<div class="cm-live-row"><span class="grow"><strong>${esc(x.name)}</strong><span class="tiny">${liveBadge()} Live now${untilText(x.liveUntil) ? " · until about " + esc(untilText(x.liveUntil)) : ""}</span></span><button type="button" class="btn sm primary" data-act="event" data-id="${esc(x.id)}">Open show</button></div>`).join("");
+      return `<div class="cm-card" role="dialog" aria-label="${esc(v.name)}">
+        <button type="button" class="cm-x" data-cm="close" aria-label="Close">✕</button>
+        <div class="cm-card-name">${esc(v.name)}</div><div class="tiny">${esc(v.address || "")}</div>
+        <div class="cm-rows">${rows}</div>
+        <div class="cm-actions"><a class="btn sm ghost" href="${esc(mapsHref(v.lat, v.lng, v.name))}" target="_blank" rel="noopener">Directions</a></div></div>`;
     }
     if (c.type === "place") {
       const v = c.v;

@@ -123,6 +123,58 @@ function eventIsListed(ev, now) {
   return !eventIsOver(ev, now);
 }
 
+// ---- "Live now" ----
+// A listed, real show is live from its start until it ends:
+//   1. ends_at (same parsing and past-midnight roll as the over rule), else
+//   2. the latest set end in sets_lineup (pass it as latestSetEndMs), else
+//   3. start + 8 hours (the over rule).
+// Needs a real clock start: Time TBA / date-only starts are never live.
+// Never live once the show is over per eventIsOver, or when it is removed, past or an example.
+function eventLiveWindow(ev, latestSetEndMs) {
+  if (!ev) return null;
+  if (ev.is_example || ev.isExample) return null;
+  const status = String(ev.status || "active");
+  if (status === "removed" || status === "past") return null;
+  const startRaw = ev.starts_at != null && ev.starts_at !== "" ? ev.starts_at : ev.startsAt;
+  const endRaw = ev.ends_at != null && ev.ends_at !== "" ? ev.ends_at : ev.endsAt;
+  const start = parseEventTime(startRaw);
+  if (!Number.isFinite(start.ms) || start.dateOnly || isTimeTba(ev)) return null;
+  const end = parseEventTime(endRaw);
+  let until;
+  if (Number.isFinite(end.ms)) until = eventOverAt(ev);
+  else if (Number.isFinite(latestSetEndMs) && latestSetEndMs > start.ms) until = latestSetEndMs;
+  else until = eventOverAt(ev);
+  if (!Number.isFinite(until) || until <= start.ms) return null;
+  return { from: start.ms, until };
+}
+
+function eventIsLive(ev, now, latestSetEndMs) {
+  const w = eventLiveWindow(ev, latestSetEndMs);
+  if (!w) return false;
+  const t = now != null ? now : Date.now();
+  if (t < w.from || t >= w.until) return false;
+  return !eventIsOver(ev, t);
+}
+
+// Latest approved set end per event, in epoch ms. A set that ends "before" it starts
+// (past midnight stored on the start date) rolls to the next day.
+async function loadLatestSetEnds(db, eventId) {
+  const rows = eventId
+    ? await db.prepare(`SELECT event_id, starts_at, ends_at FROM sets_lineup WHERE status='approved' AND ends_at IS NOT NULL AND ends_at <> '' AND event_id=?`).all(eventId)
+    : await db.prepare(`SELECT event_id, starts_at, ends_at FROM sets_lineup WHERE status='approved' AND ends_at IS NOT NULL AND ends_at <> ''`).all();
+  const out = new Map();
+  for (const r of rows || []) {
+    const end = parseEventTime(r.ends_at);
+    if (!Number.isFinite(end.ms) || end.dateOnly) continue;
+    let ms = end.ms;
+    const st = parseEventTime(r.starts_at);
+    if (Number.isFinite(st.ms) && ms < st.ms && ms + 24 * HOUR > st.ms) ms += 24 * HOUR;
+    const id = String(r.event_id);
+    if (!out.has(id) || out.get(id) < ms) out.set(id, ms);
+  }
+  return out;
+}
+
 function overAtIso(ev) {
   const t = eventOverAt(ev);
   return t == null ? "" : new Date(t).toISOString();
@@ -167,6 +219,9 @@ module.exports = {
   eventOverAt,
   eventIsOver,
   eventIsListed,
+  eventLiveWindow,
+  eventIsLive,
+  loadLatestSetEnds,
   overAtIso,
   filterListedEvents,
   denverInputValue,
