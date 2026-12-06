@@ -1250,7 +1250,7 @@ async function migrateFounding(db) {
   const meta = `CREATE TABLE IF NOT EXISTS founding_meta (
       id INTEGER PRIMARY KEY,
       claimed INTEGER NOT NULL DEFAULT 0,
-      cap INTEGER NOT NULL DEFAULT 500,
+      cap INTEGER NOT NULL DEFAULT 3000,
       offer_version INTEGER NOT NULL DEFAULT 1
     )`;
   if (db.driver === "postgres") {
@@ -1271,7 +1271,7 @@ async function migrateFounding(db) {
     try { await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_founding_number ON users(founding_number)"); } catch (_) {}
   }
   const row = await db.prepare(`SELECT id FROM founding_meta WHERE id=1`).get();
-  if (!row) await db.prepare(`INSERT INTO founding_meta (id, claimed, cap) VALUES (1, 0, 500)`).run();
+  if (!row) await db.prepare(`INSERT INTO founding_meta (id, claimed, cap) VALUES (1, 0, 3000)`).run();
 }
 
 async function migrateBilling(db) {

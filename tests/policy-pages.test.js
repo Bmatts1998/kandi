@@ -82,7 +82,7 @@ describe("Stripe dating-services public policy pages", () => {
     assert.match(html, /\$34\.99/);
     assert.match(html, /\$69\.99\/yr/);
     assert.match(html, /\$4\.99\/mo/);
-    assert.match(html, /first 500 members/);
+    assert.match(html, /first 3,000 members/);
     assert.match(html, /Stripe/);
   });
 

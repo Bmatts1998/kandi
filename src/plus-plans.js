@@ -83,10 +83,10 @@ const PLANS = {
   },
 };
 
-// Founding offer: the first 500 members get 3 months of Plus free, then $4.99/mo locked in.
+// Founding offer: the first 3,000 members get 3 months of Plus free, then $4.99/mo locked in.
 // Beta testers (flagged by an admin) get 1 year of Plus free, then the same $4.99/mo
 // founding rate locked in. That does not use a founding slot or change the counter.
-const FOUNDING_CAP = 500;
+const FOUNDING_CAP = 3000;
 const FOUNDING_FREE_MONTHS = 3;
 const FOUNDING_TRIAL_DAYS = 90;
 const BETA_FREE_MONTHS = 12;

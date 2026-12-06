@@ -3017,7 +3017,7 @@
     if (!person || !person.isFounder) return "";
     const months = person.isBeta ? 12 : 3;
     const n = person.foundingNumber ? "#" + person.foundingNumber : "";
-    const of = " of " + (cap || 500);
+    const of = " of " + (cap || 3000);
     return "Founding member: Plus free for " + months + " months" + (n ? ", " + n + of : "");
   }
   function verifiedBadge(person) {
@@ -3697,7 +3697,7 @@
     try {
       state.founding = await api("/api/plus/founding");
     } catch (_) {
-      if (!state.founding) state.founding = { cap: 500, claimed: 0, left: 500, open: true };
+      if (!state.founding) state.founding = { cap: 3000, claimed: 0, left: 3000, open: true };
     }
   }
 
@@ -3718,7 +3718,7 @@
         </div></div>`;
     }
     const me = state.me || {};
-    const founding = state.founding || { cap: 500, claimed: 0, left: 500, open: true };
+    const founding = state.founding || { cap: 3000, claimed: 0, left: 3000, open: true };
     const catalog = (state.plans && (state.plans.catalog || state.plans)) || {};
     const offers = (catalog.plans && Array.isArray(catalog.plans) ? catalog.plans : (catalog.plus && catalog.plus.offers)) || [
       { key: "plus_monthly", interval: "monthly", name: "Monthly", label: "$7.99/mo", period: "per month", hint: "Billed every month" },
@@ -3731,8 +3731,8 @@
     const pending = state.billing || "monthly";
     const ios = isNativeIos();
     const canBuy = !ios && paymentsEnabled();
-    const left = founding.left != null ? Number(founding.left) : 500;
-    const cap = founding.cap || 500;
+    const left = founding.left != null ? Number(founding.left) : 3000;
+    const cap = founding.cap || 3000;
     const spots = `<div class="founding-spots"><span class="num">${esc(String(left))}</span> of ${esc(String(cap))} founding spots left</div>`;
     let status = "";
     if (me.isFounder) {
@@ -6080,7 +6080,7 @@
       "Share your invite link or code", "View your plan", "View plans or manage your membership", "View your founding status", "Likes, friends, dates, comments and follows"]);
     const row = (act, label, sub, extra) => `<button type="button" class="set-row" data-act="${act}" ${extra || ""}><div class="grow"><div>${label}</div>${sub ? `<div class="tiny${STATIC_SUBS.has(sub) || (meetCopy().activitySub && sub === meetCopy().activitySub()) ? " set-hint" : ""}">${sub}</div>` : ""}</div><span aria-hidden="true">›</span></button>`;
     const billingFlags = p.billing || {};
-    const cap = (state.founding && state.founding.cap) || 500;
+    const cap = (state.founding && state.founding.cap) || 3000;
     let plusRow;
     if (hidePurchases()) {
       plusRow = "";

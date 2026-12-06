@@ -184,12 +184,12 @@ describe("billing catalog for iOS", () => {
   });
 });
 
-describe("offer: 500 founders, 3 months free, beta testers 1 year", () => {
+describe("offer: 3,000 founders, 3 months free, beta testers 1 year", () => {
   test("constants", () => {
-    assert.equal(plusPlans.FOUNDING_CAP, 500);
+    assert.equal(plusPlans.FOUNDING_CAP, 3000);
     assert.equal(plusPlans.FOUNDING_FREE_MONTHS, 3);
     assert.equal(plusPlans.BETA_FREE_MONTHS, 12);
-    assert.equal(plusPlans.foundingCap({}), 500);
+    assert.equal(plusPlans.foundingCap({}), 3000);
     assert.equal(plusPlans.PLANS.founding_monthly.amount, 4.99);
     assert.equal(plusPlans.PLANS.plus_monthly.amount, 7.99);
     assert.equal(plusPlans.PLANS.plus_3mo.amount, 19.99);
