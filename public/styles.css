@@ -1054,3 +1054,19 @@ body.safety-dock-on .toast { bottom: calc(var(--tabbar-h) + 92px + env(safe-area
 .sp-dock-frame { display: block; width: 100%; height: 80px; border: 0; border-radius: 12px; background: #000; }
 body.sp-dock-on #app { padding-bottom: 130px; }
 @media (max-width: 430px) { .sp-dock { max-width: none; } }
+
+/* ---- "I am" / "Show me" pickers + Discover "Showing you" line ---- */
+.pick-block { margin-top: 18px; }
+.pick-block.first { margin-top: 0; }
+.pick-label { margin-top: 0; }
+.pick-big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.pick-btn { min-height: 56px; padding: 8px 6px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--card); color: var(--text, #fff); font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.pick-btn.on { border-color: transparent; background: linear-gradient(90deg, #ff8a1a, #ff5c00); color: #000; }
+.pick-btn:active { transform: scale(.98); }
+.pick-more { margin-top: 10px; }
+.pick-more-link { display: inline-block; margin-top: 8px; padding: 10px 2px; min-height: 44px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+.prefs-card .pick-label { margin-top: 18px; }
+.prefs-card .sub { margin-bottom: 4px; }
+.showing-line { padding: 4px 16px 8px; font-size: 14px; color: var(--muted); }
+.showing-line strong { color: var(--text, #fff); font-weight: 700; }
+.link-btn { background: none; border: 0; padding: 6px 2px; min-height: 32px; color: var(--orange2); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }

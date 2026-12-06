@@ -647,6 +647,7 @@ app.post("/api/signup", async (req, res) => {
   const homeLocation = homeCity.cleanHomeLocation(clipText(req.body.homeLocation || req.body.home_location || "", 80, ""), 80);
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
+  const interestedIn = JSON.stringify(normalizeInterestedIn(req.body.interestedIn));
   const exists = await db.prepare(`SELECT id FROM users WHERE lower(username)=?`).get(username);
   if (exists) return res.status(409).json({ error: "That username is taken." });
   if (await emailTaken(email)) return res.status(409).json({ error: "That email is already on a Raveheart account. Log in instead, or use a different email.", field: "email" });
@@ -657,7 +658,7 @@ app.post("/api/signup", async (req, res) => {
   let info;
   try {
     const terms = stampAcceptance();
-    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, email, mustVerify, meetIntent, gender, selfieGate, terms.at, terms.version);
+    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,interested_in,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, email, mustVerify, meetIntent, gender, interestedIn, selfieGate, terms.at, terms.version);
   } catch (err) {
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });
     throw err;
@@ -858,6 +859,19 @@ function normalizeGender(val) {
   if (g === "man" || g === "m") return "male";
   if (g === "woman" || g === "w") return "female";
   return clipText(g, 40, "");
+}
+// Signup "Show me" answer -> the same JSON-array storage the profile editor uses, e.g. ["men"].
+function normalizeInterestedIn(val) {
+  const list = Array.isArray(val) ? val : (val == null || val === "" ? [] : [val]);
+  const alias = { man: "men", male: "men", woman: "women", female: "women" };
+  const allowed = ["men", "women", "nonbinary", "everyone"];
+  const out = [];
+  for (const raw of list) {
+    const k = String(raw == null ? "" : raw).trim().toLowerCase();
+    const id = alias[k] || k;
+    if (allowed.includes(id) && !out.includes(id)) out.push(id);
+  }
+  return out.includes("everyone") ? ["everyone"] : out;
 }
 function genderMatches(value, wanted) {
   const w = String(wanted || "").trim().toLowerCase();

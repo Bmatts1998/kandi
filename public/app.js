@@ -64,6 +64,19 @@
     { id: "nonbinary", label: "Nonbinary people" },
     { id: "everyone", label: "Everyone" },
   ];
+  // Simple "I am" / "Show me" pickers (signup, profile setup, one-time card, Discover "Change").
+  // They store exactly what the app already stores: gender ids from GENDERS and interested_in as a list like ["men"].
+  const GENDER_MAIN = [
+    { id: "male", label: "Man" },
+    { id: "female", label: "Woman" },
+    { id: "nonbinary", label: "Non-binary" },
+  ];
+  const GENDER_MORE = GENDERS.filter((g) => !GENDER_MAIN.some((m) => m.id === g.id));
+  const SHOW_ME = [
+    { id: "men", label: "Men" },
+    { id: "women", label: "Women" },
+    { id: "everyone", label: "Everyone" },
+  ];
   const KANDI_TRADES = [
     { id: "yes", label: "Always trading" },
     { id: "sometimes", label: "Sometimes" },
@@ -179,6 +192,91 @@
     if (key === "man" || key === "male" || key === "m") return "Male";
     if (key === "woman" || key === "female" || key === "w") return "Female";
     return GENDER_LABEL[id] || GENDER_LABEL[key] || id;
+  }
+  function normGenderId(g) {
+    const k = String(g || "").trim().toLowerCase();
+    if (k === "man" || k === "m") return "male";
+    if (k === "woman" || k === "w") return "female";
+    return k;
+  }
+  // "men" | "women" | "everyone" when the saved list is one of the three simple choices, else "".
+  function showMeOf(list) {
+    const l = (list || []).map((x) => String(x || "").trim().toLowerCase()).filter(Boolean);
+    if (l.includes("everyone")) return "everyone";
+    if (l.length === 1 && (l[0] === "men" || l[0] === "women")) return l[0];
+    return "";
+  }
+  // Blank interested_in means everyone in Discover, so the line says so.
+  function showMeLabel(list) {
+    const l = (list || []).map((x) => String(x || "").trim().toLowerCase()).filter(Boolean);
+    if (!l.length || l.includes("everyone")) return "Everyone";
+    return l.map((id) => (INTERESTED_LABEL[id] || id)).join(", ");
+  }
+  // Signup answers must never carry over to the next person who uses this device or browser.
+  function resetPickDrafts() {
+    state.drafts.gender = "";
+    state.drafts.showMe = "";
+    state.drafts.genderMore = false;
+  }
+  function needsPrefs(me) {
+    return Boolean(me) && !me.isDemo && (!normGenderId(me.gender) || !(me.interestedIn || []).some((x) => String(x || "").trim()));
+  }
+  function iAmHtml(sel, more, ctx) {
+    const open = more || GENDER_MORE.some((g) => g.id === sel);
+    const btn = (g, cls) => `<button type="button" role="radio" aria-checked="${sel === g.id ? "true" : "false"}" class="${cls}${sel === g.id ? " on" : ""}" data-act="pick-iam" data-ctx="${ctx}" data-id="${g.id}">${esc(g.label)}</button>`;
+    return `<div class="label pick-label" id="iam-${ctx}">I am</div>
+      <div class="pick-big" role="radiogroup" aria-labelledby="iam-${ctx}">${GENDER_MAIN.map((g) => btn(g, "pick-btn")).join("")}</div>
+      ${open
+        ? `<div class="chips pick-more" role="radiogroup" aria-label="More options">${GENDER_MORE.map((g) => btn(g, "chip")).join("")}</div>`
+        : `<button type="button" class="pick-more-link" data-act="iam-more" data-ctx="${ctx}">More options</button>`}`;
+  }
+  function showMeHtml(sel, ctx) {
+    return `<div class="label pick-label" id="showme-${ctx}">Show me</div>
+      <div class="pick-big" role="radiogroup" aria-labelledby="showme-${ctx}">${SHOW_ME.map((g) =>
+        `<button type="button" role="radio" aria-checked="${sel === g.id ? "true" : "false"}" class="pick-btn${sel === g.id ? " on" : ""}" data-act="pick-showme" data-ctx="${ctx}" data-id="${g.id}">${esc(g.label)}</button>`
+      ).join("")}</div>`;
+  }
+  function showingLineHtml() {
+    if (!state.me || discoverMode() !== "dating") return "";
+    return `<div class="showing-line" data-testid="showing-line">Showing you: <strong>${esc(showMeLabel(state.me.interestedIn))}</strong> · <button type="button" class="link-btn" data-act="open-showme">Change</button></div>`;
+  }
+  function viewPrefsCard() {
+    const c = state.prefsCard || {};
+    const showme = c.mode === "showme";
+    const ok = Boolean(c.gender && c.showMe);
+    const cur = (state.me && state.me.interestedIn) || [];
+    const curNote = showme && !c.showMe && cur.length ? `<p class="tiny" style="margin-top:8px">Right now: ${esc(showMeLabel(cur))}. Tap one to change it.</p>` : "";
+    return `<div class="sheet-bg" data-act="close"><div class="sheet prefs-card" data-stop="1" role="dialog" aria-modal="true" aria-label="${showme ? "Show me" : "Two quick questions"}" data-testid="prefs-card"><div class="grab"></div>
+      <h2 class="h2">${showme ? "Who do you want to see?" : "Two quick taps"}</h2>
+      <p class="sub">${showme ? "This decides who shows up in Discover when you're looking to date." : "Tell us who you are and who you want to see, so Discover shows you the right people."}</p>
+      ${showme ? "" : iAmHtml(c.gender || "", c.more, "card")}
+      ${showMeHtml(c.showMe || "", "card")}
+      ${curNote}
+      ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+      ${showme ? "" : `<button type="button" class="btn primary" style="margin-top:18px;width:100%" data-act="save-prefs" ${ok ? "" : "disabled"}>Save</button>`}
+      <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="close">${showme ? "Cancel" : "Not now"}</button>
+    </div></div>`;
+  }
+  // One-time card: shows when the app opens while gender or "show me" is still blank. Not for demo users.
+  function maybeShowPrefsCard() {
+    if (!state.me || state.view !== "app" || !needsPrefs(state.me)) return false;
+    if (state.overlay) return false;
+    const me = state.me;
+    state.prefsCard = { mode: "card", gender: normGenderId(me.gender), showMe: showMeOf(me.interestedIn), more: false };
+    state.overlay = { type: "prefsCard" };
+    return true;
+  }
+  async function savePrefsCard() {
+    const c = state.prefsCard;
+    if (!c || !c.showMe || (c.mode !== "showme" && !c.gender)) return;
+    const body = c.mode === "showme" ? { interestedIn: [c.showMe] } : { gender: c.gender, interestedIn: [c.showMe] };
+    const data = await api("/api/me", { method: "PUT", body });
+    if (data && data.user) state.me = Object.assign({}, state.me, data.user);
+    else state.me = Object.assign({}, state.me, c.mode === "showme" ? { interestedIn: [c.showMe] } : { gender: c.gender, interestedIn: [c.showMe] });
+    state.overlay = null; state.prefsCard = null; state.err = "";
+    render();
+    toast("Saved");
+    if (state.tab === "discover") { try { await loadFeed(); } catch (_) {} render(); }
   }
   function formatHeight(inches) {
     if (inches == null || inches === "") return "";
@@ -1794,7 +1892,7 @@
     crewBadges: {},
     profileCrews: [],
     crewPeople: [],
-    drafts: { user: "", pass: "", name: "", age: "", dateOfBirth: "", email: "", gender: "", forgotLogin: "", verifyEmail: "", setEmail: "", comment: "", chat: "", promptQ: "", promptA: "", caption: "", postEvent: "", postPreview: "", commentText: "", reportReason: "", editName: "", editBio: "", editAge: "", editFavoriteArtists: "", editFavoriteFestival: "", editFavoriteVenue: "", editFavoriteHangout: "", editRaveTotem: "", editYearsRaving: "", filterAgeMin: "18", filterAgeMax: "99", claimPreview: "", storyText: "", storyEvent: "", storyReply: "", crewName: "", crewBio: "", crewScene: "", crewEmoji: "🧡", crewJoinMode: "public", crewSearch: "", friendSearch: "", crewChat: "", agreeTerms: false, safetyInterval: "120", safetyTime: "", safetyNote: "", safetyShareGps: false },
+    drafts: { user: "", pass: "", name: "", age: "", dateOfBirth: "", email: "", gender: "", showMe: "", genderMore: false, forgotLogin: "", verifyEmail: "", setEmail: "", comment: "", chat: "", promptQ: "", promptA: "", caption: "", postEvent: "", postPreview: "", commentText: "", reportReason: "", editName: "", editBio: "", editAge: "", editFavoriteArtists: "", editFavoriteFestival: "", editFavoriteVenue: "", editFavoriteHangout: "", editRaveTotem: "", editYearsRaving: "", filterAgeMin: "18", filterAgeMax: "99", claimPreview: "", storyText: "", storyEvent: "", storyReply: "", crewName: "", crewBio: "", crewScene: "", crewEmoji: "🧡", crewJoinMode: "public", crewSearch: "", friendSearch: "", crewChat: "", agreeTerms: false, safetyInterval: "120", safetyTime: "", safetyNote: "", safetyShareGps: false },
     uploadingPhoto: false,
     uploadProgress: null,
     uploadError: "",
@@ -2230,7 +2328,7 @@
             setTimeout(() => { openGetVerified({ gateNote: note }); }, 0);
           }
           if (res.status === 401 && state.view === "app" && !/^\/api\/(login|signup|claim)/.test(path)) {
-            state.me = null; state.view = "auth"; state.overlay = null;
+            state.me = null; state.view = "auth"; state.overlay = null; resetPickDrafts();
             state.err = "Your session ended. Log in again.";
             render();
           }
@@ -2983,7 +3081,7 @@
     if (window.KandiTrades && KandiTrades.resumePending) {
       try { await KandiTrades.resumePending(); } catch (_) {}
     }
-    if (maybeShowAmbassadorNotice()) render();
+    if (maybeShowAmbassadorNotice() || maybeShowPrefsCard()) render();
   }
   function applyMe(data) {
     state.me = data.user;
@@ -3002,7 +3100,7 @@
   function onboardResumeStep(u) {
     if (!u || !u.homeLocation) return 0;
     if (!(u.vibes || []).length) return 1;
-    if (!(u.looking || []).length || !u.meetIntent) return 2;
+    if (!(u.looking || []).length || !u.meetIntent || !normGenderId(u.gender) || !(u.interestedIn || []).length) return 2;
     if (!(u.prompts || []).length) return 3;
     return 5;
   }
@@ -5205,10 +5303,8 @@
         <label class="label" for="f-dob" style="margin-top:16px">Date of birth</label>
         <input id="f-dob" data-field="dateOfBirth" type="date" aria-label="Date of birth" autocomplete="bday" value="${esc(state.drafts.dateOfBirth || "")}" style="margin-top:8px" max="${esc(maxAdultDob())}" />
         <p class="tiny" style="margin-top:6px">You must be 18 or older. We calculate your age from your birthday.</p>
-        <div class="label" style="margin-top:16px">Gender <span class="tiny" style="font-weight:500">(optional)</span></div>
-        <div class="chips">${GENDERS.map((g) =>
-          `<button type="button" class="chip${state.drafts.gender === g.id ? " on" : ""}" data-act="set-signup-gender" data-id="${g.id}">${esc(g.label)}</button>`
-        ).join("")}</div>
+        <div class="pick-block">${iAmHtml(state.drafts.gender || "", state.drafts.genderMore, "signup")}</div>
+        <div class="pick-block">${showMeHtml(state.drafts.showMe || "", "signup")}</div>
         <input id="f-email" data-field="email" type="email" aria-label="Email" placeholder="Email" value="${esc(state.drafts.email || "")}" style="margin-top:8px" autocapitalize="none" autocomplete="email" autocorrect="off" spellcheck="false" inputmode="email" />
         <input id="f-user" data-field="user" aria-label="Username" placeholder="Username" value="${esc(state.drafts.user)}" style="margin-top:8px" autocapitalize="none" autocomplete="username" autocorrect="off" spellcheck="false" inputmode="text" />
         <input id="f-pass" data-field="pass" type="password" aria-label="Password" autocomplete="new-password" placeholder="Password (8+ characters)" value="${esc(state.drafts.pass)}" style="margin-top:8px" />
@@ -5226,7 +5322,8 @@
         <p class="tiny" style="margin-top:8px">Raveheart does not conduct criminal background screening of its members. Please read our <a href="/safety" target="_blank" rel="noopener">Online Dating Safety Awareness</a> notice. We'll show it again when your account is ready.</p>
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
-        <button class="btn primary" data-act="signup" style="margin-top:16px">Create account</button>
+        ${state.drafts.gender && state.drafts.showMe ? "" : `<p class="tiny" style="margin-top:12px">Pick one under "I am" and one under "Show me" to continue.</p>`}
+        <button class="btn primary" data-act="signup" style="margin-top:16px" ${state.drafts.gender && state.drafts.showMe ? "" : "disabled"}>Create account</button>
         <button class="btn ghost" data-act="show-login" style="margin-top:8px">I already have an account</button>
         <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
       ` : `
@@ -5260,11 +5357,8 @@
         `<button type="button" class="chip genre-pick g-${esc(g.id)}${me.vibes.includes(g.id) ? " on" : ""}" data-act="toggle-vibe" data-id="${esc(g.id)}">${esc(g.name)}</button>`
       ).join("")}</div>`;
     } else if (s === 2) {
-      body = `<div class="label">Gender <span class="tiny" style="font-weight:500">(optional)</span></div>
-        <div class="chips">${GENDERS.map((g) =>
-          `<button type="button" class="chip${(me.gender || state.drafts.gender) === g.id ? " on" : ""}" data-act="set-onboard-gender" data-id="${g.id}">${esc(g.label)}</button>`
-        ).join("")}</div>
-        <p class="tiny" style="margin:6px 0 14px">You can skip this and add it later in your profile.</p>
+      body = `<div class="pick-block first">${iAmHtml(normGenderId(me.gender), state.drafts.genderMore, "onboard")}</div>
+        <div class="pick-block">${showMeHtml(showMeOf(me.interestedIn), "onboard")}</div>
         <div class="label">Looking for</div><div class="chips">${MEET_INTENTS.map((v) =>
         `<button type="button" class="chip${(me.meetIntent || state.drafts.meetIntent) === v.id ? " on" : ""}" data-act="set-meet-intent" data-id="${v.id}">${esc(v.label)}</button>`
       ).join("")}</div>
@@ -5299,7 +5393,7 @@
       body = `<div class="notice warn"><strong>PLUR, always.</strong> Ask before you touch, wait for a yes, and look out for each other. Dates and hookups are fine — pressure is not.</div>
         <p class="sub">You can share a meetup note with a friend at a show, and you can report or block anyone at any time.</p>`;
     }
-    const can = (s === 0 && Boolean(me.homeLocation)) || (s === 1 && me.vibes.length) || (s === 2 && me.looking.length && (me.meetIntent || state.drafts.meetIntent)) || s === 3 || (s === 4 && me.prompts.length >= 1) || s === 5 || s === 6;
+    const can = (s === 0 && Boolean(me.homeLocation)) || (s === 1 && me.vibes.length) || (s === 2 && me.looking.length && (me.meetIntent || state.drafts.meetIntent) && normGenderId(me.gender) && (me.interestedIn || []).length) || s === 3 || (s === 4 && me.prompts.length >= 1) || s === 5 || s === 6;
     return `<div class="screen top-pad"><div class="scroll pad">${beads(6, "sm")}
       <div class="wordmark grad" style="font-size:12px;margin:10px 0 18px;text-align:center">Raveheart</div>
       <h2 class="h2">${titles[s]}</h2>${body}</div>
@@ -5344,7 +5438,7 @@
       : "";
     const mode = discoverMode();
     if (!p) {
-      return header("Raveheart", right) + `<div class="scroll pad">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
+      return header("Raveheart", right) + `<div class="scroll pad">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${showingLineHtml()}${sameBar}${genreBar}<div class="empty"><p>${sameOn ? "No one else is marked going to that show yet. Try another one, or invite a friend." : (mode === "dating"
           ? (allowedDiscoverModes(state.me).includes("friends") ? "No one in Dating mode right now. Try Friends, or check back when more ravers join." : "No one in Dating mode right now. Check back when more ravers join, or rewind a pass.")
           : (allowedDiscoverModes(state.me).includes("dating") ? "No one in Friends mode right now. Try Dating, or check back when more ravers join." : "No one in Friends mode right now. Check back when more ravers join, or rewind a pass."))}</p>
         ${trustNote()}
@@ -5383,7 +5477,7 @@
       ${upcomingBlock(shows, { hidden: showsHidden })}
       ${v2 && !p.isDemo ? "" : `<div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>`}
       <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
-    return header("Raveheart", right) + `<div class="scroll">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
+    return header("Raveheart", right) + `<div class="scroll">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${showingLineHtml()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
         ${v2 ? `<button type="button" class="round mini" data-act="rewind" aria-label="Rewind last pass">↺</button>` : ""}
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
@@ -6879,6 +6973,7 @@
     const o = state.overlay;
     if (!o) return "";
     if (o.type === "dobPrompt") return viewDobPrompt();
+    if (o.type === "prefsCard") return viewPrefsCard();
     if (o.type === "showCrew") return SC ? SC.overlayHtml(o) : "";
     if (o.type === "venueMap") return SC ? SC.venueMapOverlayHtml(o) : "";
     if (window.KandiTrades && KandiTrades.overlayHtml) {
@@ -7793,16 +7888,19 @@
     if (act === "ack-safety-notice") {
       state.overlay = null; render();
       await ackNotice({ safety: true });
+      maybeShowPrefsCard();
       render(); return;
     }
     if (act === "ack-fraud-notice") {
       state.overlay = null;
       await ackNotice({ fraudNoticeId: Number(id) });
+      maybeShowPrefsCard();
       render(); return;
     }
     if (act === "ack-mod-warning") {
       state.overlay = null;
       await ackNotice({ warning: true });
+      maybeShowPrefsCard();
       render(); return;
     }
     if (act === "open-safety-tips") { state.overlay = { type: "safetyNotice", fromSettings: true, returnTo: state.overlay }; render(); return; }
@@ -8385,18 +8483,49 @@
         state.err = "";
         render(); return;
       }
-      if (act === "set-signup-gender") {
-        state.drafts.gender = state.drafts.gender === id ? "" : id;
-        render(); return;
-      }
-      if (act === "set-onboard-gender") {
-        state.drafts.gender = state.drafts.gender === id ? "" : id;
-        if (state.me) {
-          state.me.gender = state.drafts.gender;
-          await api("/api/me", { method: "PUT", body: { gender: state.drafts.gender } });
+      if (act === "pick-iam" || act === "pick-showme") {
+        const ctx = el.getAttribute("data-ctx") || "";
+        const isGender = act === "pick-iam";
+        if (ctx === "signup") {
+          state.drafts[isGender ? "gender" : "showMe"] = id;
+          state.err = "";
+          render(); return;
         }
+        if (ctx === "onboard" && state.me) {
+          const before = isGender ? state.me.gender : state.me.interestedIn;
+          if (isGender) state.me.gender = id; else state.me.interestedIn = [id];
+          render();
+          try {
+            const data = await api("/api/me", { method: "PUT", body: isGender ? { gender: id } : { interestedIn: [id] } });
+            if (data && data.user) state.me = Object.assign({}, state.me, data.user);
+          } catch (e) {
+            if (isGender) state.me.gender = before; else state.me.interestedIn = before;
+            render();
+            throw e;
+          }
+          render(); return;
+        }
+        if (ctx === "card" && state.prefsCard) {
+          if (isGender) state.prefsCard.gender = id; else state.prefsCard.showMe = id;
+          state.err = "";
+          if (state.prefsCard.mode === "showme" && !isGender) { await savePrefsCard(); return; }
+          render(); return;
+        }
+        return;
+      }
+      if (act === "iam-more") {
+        const ctx = el.getAttribute("data-ctx") || "";
+        if (ctx === "card" && state.prefsCard) state.prefsCard.more = true; else state.drafts.genderMore = true;
         render(); return;
       }
+      if (act === "open-showme") {
+        const me = state.me || {};
+        state.prefsCard = { mode: "showme", gender: normGenderId(me.gender), showMe: showMeOf(me.interestedIn), more: false };
+        state.overlay = { type: "prefsCard" };
+        state.err = "";
+        render(); return;
+      }
+      if (act === "save-prefs") { await savePrefsCard(); return; }
       if (act === "set-meet-intent") {
         state.drafts.meetIntent = id;
         if (state.me) {
@@ -8568,7 +8697,7 @@
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
         if (await maybeOpenAdmin()) return;
-        maybeShowAmbassadorNotice();
+        maybeShowAmbassadorNotice() || maybeShowPrefsCard();
         render(); return;
       }
       if (act === "signup") {
@@ -8581,9 +8710,11 @@
         const dobAge = ageFromDobStr(state.drafts.dateOfBirth);
         if (dobAge == null || dobAge < 18) { state.err = "Raveheart is 18+. Check the birthday you entered."; render(); return; }
         if (!state.drafts.meetIntent) { state.err = "Choose whether you're here for friends, dating, or both."; render(); return; }
-        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
+        if (!state.drafts.gender || !state.drafts.showMe) { state.err = "Pick one under \"I am\" and one under \"Show me\"."; render(); return; }
+        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
         applyMe({ user: data.user, likesLeft: DAILY });
         state.drafts.pass = "";
+        resetPickDrafts();
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
         if (state.me && state.me.emailLocked) {
@@ -8601,6 +8732,7 @@
         const data = await api("/api/login", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass } });
         applyMe(data);
         state.drafts.pass = "";
+        resetPickDrafts();
         if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
@@ -8615,7 +8747,7 @@
         await openPendingShow();
         await openPendingMap();
         if (await maybeOpenAdmin()) return;
-        maybeShowAmbassadorNotice();
+        maybeShowAmbassadorNotice() || maybeShowPrefsCard();
         render(); return;
       }
       if (act === "age-check-retry") {
@@ -8647,7 +8779,7 @@
         closeSpDock();
         if (pushPlugin()) { try { await pushForgetToken(); } catch (_) {} }
         try { await api("/api/logout", { method: "POST", body: {} }); } catch (_) { /* still sign out locally */ }
-        state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = "";
+        state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = ""; resetPickDrafts();
         state.adminVerify = null; state.pendingAdmin = false;
         if (isAdminPath()) history.replaceState({}, "", "/");
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
@@ -8951,7 +9083,7 @@
       if (act === "delete-account") { state.err = ""; state.drafts.deleteUser = ""; state.drafts.deleteConfirm = ""; state.overlay = { type: "deleteAccount", returnTo: state.overlay && state.overlay.type === "settings" ? state.overlay : null }; render(); return; }
       if (act === "delete-account-confirm") {
         await api("/api/account", { method: "DELETE", body: { username: state.drafts.deleteUser, confirm: state.drafts.deleteConfirm } });
-        state.me = null; state.view = "auth"; state.overlay = null; state.err = ""; state.info = "Your account and data were deleted.";
+        state.me = null; state.view = "auth"; state.overlay = null; resetPickDrafts(); state.err = ""; state.info = "Your account and data were deleted.";
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
         render(); return;
       }
@@ -8990,7 +9122,7 @@
       if (act === "onboard-next") {
         state.cityChanging = false;
         if (state.onboardStep < 6) { state.onboardStep += 1; if (state.onboardStep === 3 && !state.events.length) await loadEvents(); render(); return; }
-        state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); await openPendingMap(); maybeShowAmbassadorNotice(); render(); return;
+        state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); await openPendingMap(); maybeShowAmbassadorNotice() || maybeShowPrefsCard(); render(); return;
       }
       if (act === "city-pick") { await pickHomeCity(el.getAttribute("data-ctx") || "onboard", el.getAttribute("data-label") || ""); return; }
       if (act === "city-use-location") { await useLocationForCity(el.getAttribute("data-ctx") || "onboard"); return; }

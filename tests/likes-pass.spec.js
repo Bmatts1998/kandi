@@ -6,7 +6,7 @@ const { clearNotices } = require("./notices");
 
 test("Likes You: Pass removes the card, drops the badge, and stays gone after reload", async ({ page }) => {
   const username = "pass_t_" + (Date.now() % 1000000);
-  const res = await page.request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name: "Pass Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true } });
+  const res = await page.request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name: "Pass Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, gender: "male", interestedIn: ["everyone"] } });
   expect(res.ok()).toBeTruthy();
   await page.request.put("/api/me", { data: { vibes: ["dubstep"], looking: ["dates"], homeLocation: "Provo, UT", prompts: [{ id: "p1", q: "My go-to set is...", a: "bass" }] } });
 
