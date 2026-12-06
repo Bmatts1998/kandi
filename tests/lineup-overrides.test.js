@@ -42,12 +42,22 @@ describe("lineup overrides file", () => {
 });
 
 describe("applyOverrides", () => {
-  test("Caveo is dropped from Seth David at EVE, even when a source re-adds him", () => {
-    const ev = show({ id: "seth-david-rbass-eve-2026-12-05", name: "Echelon presents Seth David's R&BASS Tour", venue: "EVE SLC", startsAt: "2026-12-05T21:00:00-07:00", artists: ["Seth David", "Schmux", "Caveo"], lineup: [{ artist: "Caveo", startsAt: "" }] });
+  test("Seth David at EVE keeps the official three-set timetable, including Caveo at 9 PM", () => {
+    const ev = show({ id: "seth-david-rbass-eve-2026-12-05", name: "Echelon presents Seth David's R&BASS Tour", venue: "EVE SLC", startsAt: "2026-12-05T21:00:00-07:00", artists: ["Seth David", "Schmux"], lineup: [], raw: { timetable: [{ artist: "Seth David", start: "9:00 PM" }] } });
     const out = O.applyOverrides([ev], real);
-    assert.deepEqual(ev.artists, ["Seth David", "Schmux"]);
-    assert.ok(!ev.lineup.some((s) => s.artist === "Caveo"));
-    assert.ok(out.some((l) => /suppressed Caveo/.test(l)));
+    assert.equal(ev.raw, null);
+    assert.deepEqual(ev.artists, ["Caveo", "Schmux", "Seth David"]);
+    assert.equal(ev.lineup.length, 3);
+    assert.deepEqual(ev.lineup[0], { artist: "Caveo", stage: "", startsAt: "2026-12-05T21:00:00-07:00", endsAt: "2026-12-05T22:15:00-07:00" });
+    assert.equal(ev.lineup[1].startsAt, "2026-12-05T22:15:00-07:00");
+    assert.equal(ev.lineup[1].endsAt, "2026-12-05T23:30:00-07:00");
+    assert.equal(ev.lineup[2].artist, "Seth David");
+    assert.equal(ev.lineup[2].startsAt, "2026-12-05T23:45:00-07:00");
+    assert.equal(ev.lineup[2].endsAt, "2026-12-06T01:15:00-07:00");
+    assert.ok(!real.some((e) => e.type === "suppressArtist" && /caveo/i.test(e.artist || "")));
+    const starts = L.startTimesOf(ev.lineup);
+    assert.equal(L.isPlaceholderTime(ev.lineup[0].startsAt, ev.startsAt, starts), false);
+    assert.ok(out.some((l) => /pinned 3 set times/.test(l)));
   });
 
   test("Homesick becomes HOMESIXCK and is not duplicated", () => {
@@ -133,13 +143,17 @@ describe("overrides through the importer's lineup sync", () => {
     assert.deepEqual(got[6], ["Audeamus", "2026-12-12T02:00:00-07:00"]);
   });
 
-  test("Caveo is not re-added and HOMESIXCK replaces Homesick instead of a second row", async () => {
+  test("a shorter Seth David source list still gets Caveo plus the official times, and HOMESIXCK replaces Homesick", async () => {
     const db = memDb();
-    const seth = { id: "seth-david-rbass-eve-2026-12-05", name: "Echelon presents Seth David's R&BASS Tour", venue: "EVE SLC", startsAt: "2026-12-05T21:00:00-07:00", artists: ["Seth David", "Schmux", "Caveo"], headliners: [], lineup: [], raw: null };
+    const seth = { id: "seth-david-rbass-eve-2026-12-05", name: "Echelon presents Seth David's R&BASS Tour", venue: "EVE SLC", startsAt: "2026-12-05T21:00:00-07:00", artists: ["Seth David", "Schmux"], headliners: [], lineup: [], raw: null };
     const mt = { id: "midnight-tyrannosaurus-soundwell-2026-12-12", name: "Midnight Tyrannosaurus", venue: "Soundwell", startsAt: "2026-12-12T21:00:00-07:00", artists: ["Midnight Tyrannosaurus", "Homesick", "Rondo"], headliners: [], lineup: [], raw: null };
     O.applyOverrides([seth, mt], real);
     await sets.syncImportedSets(db, [seth, mt]);
-    assert.deepEqual(rows(db, seth.id).map((r) => r[0]), ["Seth David", "Schmux"]);
+    assert.deepEqual(rows(db, seth.id), [
+      ["Caveo", "2026-12-05T21:00:00-07:00"],
+      ["Schmux", "2026-12-05T22:15:00-07:00"],
+      ["Seth David", "2026-12-05T23:45:00-07:00"],
+    ]);
     assert.deepEqual(rows(db, mt.id).map((r) => r[0]), ["Midnight Tyrannosaurus", "HOMESIXCK", "Rondo"]);
   });
 });

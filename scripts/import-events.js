@@ -22,6 +22,7 @@ const { lineupFromSource, syncImportedSets, parseSetDateTime } = require("../src
 const lineupLib = require("../src/lineup");
 const ticketLinks = require("../src/ticket-links");
 const lineupOverrides = require("../src/lineup-overrides");
+const { eventIsOver } = require("../src/event-end");
 const JSON_PATH = path.join(ROOT, "data", "slc-events-2026.json");
 const USER_AGENT = "KandiEventBot/1.0 (+https://github.com/Bmatts1998/kandi)";
 const FETCH_TIMEOUT_MS = 20000;
@@ -1041,13 +1042,15 @@ async function upsertDatabase(events, sourceResults) {
 
   const successfulLive = sourceResults.filter((s) => s.ok && !s.curated && !s.skipped).map((s) => s.id);
   const keptIds = new Set(events.map((e) => e.id));
-  const existing = await db.prepare(`SELECT id, source, sources, starts_at, status FROM events WHERE is_example=0`).all();
+  const existing = await db.prepare(`SELECT id, source, sources, starts_at, ends_at, time_tba, status FROM events WHERE is_example=0`).all();
   let removed = 0;
   for (const row of existing) {
     if (keptIds.has(row.id)) continue;
     if (String(row.status) === "removed") continue;
     const starts = Date.parse(row.starts_at || "");
     if (!Number.isNaN(starts) && starts < Date.now()) {
+      // Keep a show listed while it is still underway (same rule as the app).
+      if (!eventIsOver(row)) continue;
       await db.prepare(`UPDATE events SET status=?, updated_at=? WHERE id=?`).run("past", new Date().toISOString(), row.id);
       continue;
     }

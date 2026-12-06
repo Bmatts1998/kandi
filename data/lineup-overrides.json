@@ -2,12 +2,17 @@
   "note": "Approved corrections the importer re-applies after merging its sources. See src/lineup-overrides.js. Each entry records the official page it came from and who approved it.",
   "overrides": [
     {
-      "type": "suppressArtist",
+      "type": "pinTimetable",
       "eventId": "seth-david-rbass-eve-2026-12-05",
       "eventKey": "echelon seth david s r bass|eve slc|2026-12-05",
-      "artist": "Caveo",
-      "reason": "Not on the official EVE flyer or page; only unofficial listings carry him.",
-      "source": "https://eveinslc.com/single-event/EVE164431400020261205/r-bass-tour/",
+      "reason": "Official set times printed on the Echelon Experience reel cover, with Caveo on the bill post. Boston approved adding Caveo back.",
+      "sets": [
+        { "artist": "Caveo", "startsAt": "2026-12-05T21:00:00-07:00", "endsAt": "2026-12-05T22:15:00-07:00" },
+        { "artist": "Schmux", "startsAt": "2026-12-05T22:15:00-07:00", "endsAt": "2026-12-05T23:30:00-07:00" },
+        { "artist": "Seth David", "startsAt": "2026-12-05T23:45:00-07:00", "endsAt": "2026-12-06T01:15:00-07:00" }
+      ],
+      "source": "https://www.instagram.com/echelon.experience/reel/DglEF7VizUG/",
+      "billPost": "https://www.instagram.com/echelon.experience/p/Df5XmH3n0Ub/",
       "approvedBy": "Boston Mattsson",
       "approvedOn": "2026-12-05"
     },
