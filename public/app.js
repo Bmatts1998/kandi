@@ -1892,10 +1892,14 @@
     const price = eventTicketPrice(e);
     return price ? base + " · " + price : base;
   }
+  function eventMapsHref(e) {
+    if (!e || !e.address) return "";
+    return e.mapsUrl || ("https://maps.apple.com/?q=" + encodeURIComponent((e.venue ? e.venue + ", " : "") + e.address));
+  }
   function eventAddressLine(e) {
     const place = e.address || "Address TBA";
-    if (e.address && (e.mapsUrl || e.address)) {
-      const href = e.mapsUrl || ("https://maps.apple.com/?q=" + encodeURIComponent((e.venue ? e.venue + ", " : "") + e.address));
+    const href = eventMapsHref(e);
+    if (href) {
       return `<a class="event-addr" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(place)}</a>`;
     }
     return `<span class="event-addr tba">Address TBA</span>`;
@@ -1916,7 +1920,12 @@
       ? `<a class="btn sm ghost event-cal-btn" href="${esc(e.googleCalendarUrl)}" target="_blank" rel="noopener noreferrer">Google Calendar</a>`
       : "";
     const invite = `<button type="button" class="btn sm ghost" data-act="show-invite-open" data-id="${esc(e.id)}">Invite friends</button>`;
-    return `<div class="event-actions">${invite}${tix}${ics}${gcal}</div>`;
+    const venueMap = `<button type="button" class="btn sm ghost" data-act="venue-map-open" data-id="${esc(e.id)}">View venue map</button>`;
+    const mapsHref = eventMapsHref(e);
+    const maps = mapsHref
+      ? `<a class="btn sm ghost event-maps-btn" href="${esc(mapsHref)}" target="_blank" rel="noopener noreferrer">View in Maps</a>`
+      : "";
+    return `<div class="event-actions">${invite}${tix}${ics}${gcal}${venueMap}${maps}</div>`;
   }
 
   function eventChipLabel(e) {
@@ -6796,6 +6805,7 @@
     if (!o) return "";
     if (o.type === "dobPrompt") return viewDobPrompt();
     if (o.type === "showCrew") return SC ? SC.overlayHtml(o) : "";
+    if (o.type === "venueMap") return SC ? SC.venueMapOverlayHtml(o) : "";
     if (window.KandiTrades && KandiTrades.overlayHtml) {
       const tradeHtml = KandiTrades.overlayHtml(state);
       if (tradeHtml) return tradeHtml;
@@ -7870,6 +7880,10 @@
       if (r.failed) toast("Couldn't remove that show. Try again.", "err");
       try { await loadEvents(); } catch (_) {}
       render();
+      return;
+    }
+    if (act === "venue-map-open") {
+      if (SC && SC.openVenueMap) await SC.openVenueMap(id);
       return;
     }
     if (act === "show-invite-open") {
@@ -10203,7 +10217,7 @@
 
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
-  const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
+  const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "venue-map-open", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
     "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",

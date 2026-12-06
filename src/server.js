@@ -39,6 +39,7 @@ const { sendBuffer, MAX_VIDEO_BYTES } = require("./media");
 const videoTools = require("./video");
 const storageGuard = require("./storage-guard");
 const { buildIcs, googleCalendarUrl, icsFilename } = require("./event-calendar");
+const { venueFor } = require("./venue-presets");
 const { createEngagement, compareDiscover, compareGoers } = require("./engagement");
 const { createDemoChat } = require("./demo-chat");
 const { catalog: genreCatalog, normalizeGenreIds, publicGenres, sharedGenreIds, sharedGenreChip, eventMatchesGenre, getGenre, MAX_GENRES } = require("./genres");
@@ -1568,6 +1569,7 @@ function publicEventFields(e) {
   ev.mapsUrl = ev.address
     ? "https://maps.apple.com/?q=" + encodeURIComponent((ev.venue ? ev.venue + ", " : "") + ev.address)
     : "";
+  ev.venueId = (venueFor(e) || {}).id || "";
   return ev;
 }
 

@@ -547,8 +547,8 @@
     const v = ((sc && sc.getAttribute("src")) || "").match(/[?&]v=([\w.-]+)/);
     const el = document.createElement("script");
     el.src = "/venue-zones.js" + (v ? "?v=" + v[1] : ""); el.async = true;
-    el.onload = () => { zones.state = "ready"; const o = S().overlay; if (o && o.type === "showCrew") ctx.render(); };
-    el.onerror = () => { zones.state = "failed"; const o = S().overlay; if (o && o.type === "showCrew") ctx.render(); };
+    el.onload = () => { zones.state = "ready"; const o = S().overlay; if (o && (o.type === "showCrew" || o.type === "venueMap")) ctx.render(); };
+    el.onerror = () => { zones.state = "failed"; const o = S().overlay; if (o && (o.type === "showCrew" || o.type === "venueMap")) ctx.render(); };
     document.head.appendChild(el);
   }
   const planZones = (plan) => plan.zones.concat(plan.outsides || []);
@@ -559,6 +559,16 @@
     if (!m) return null;
     const t = m[1].trim().toLowerCase();
     return planZones(plan).find((z) => z.label.toLowerCase() === t) || null;
+  }
+  function eventFromState(eventId) {
+    return ((S().events || []).find((e) => String(e.id) === String(eventId))) || null;
+  }
+  // Resolve the zone plan for a show even when Find My Crew data is not loaded yet
+  // (the Events-tab "View venue map" button). Prefer a loaded crew snapshot's venue.
+  function planForEvent(eventId, d) {
+    if (d && d.venue && d.venue.id) return spotPlan(d);
+    const ev = eventFromState(eventId);
+    return spotPlan({ venue: ev && ev.venueId ? { id: ev.venueId, name: ev.venue || "" } : null });
   }
   // -> { plan, real, loading }. A venue with a drawn map uses it; any other show gets the generic layout.
   function spotPlan(d) {
@@ -739,6 +749,26 @@
     return `<div class="overlay top-pad sc">${head("")}<div class="scroll pad">${top}${body}<div style="height:40px"></div></div></div>${isV2() ? sheetHtml(d) : ""}`;
   }
 
+  async function openVenueMap(eventId) {
+    const ev = eventFromState(eventId);
+    if (!ev) { ctx.toast("Couldn't load that show.", "err"); return; }
+    const prev = S().overlay;
+    S().overlay = { type: "venueMap", id: String(eventId), returnTo: prev && prev.type !== "venueMap" ? prev : (prev && prev.returnTo) || null };
+    ctx.render();
+    ensureZones();
+  }
+  function venueMapOverlayHtml(o) {
+    const ev = eventFromState(o.id) || { id: o.id };
+    const close = `<button class="icon-btn" data-act="close" aria-label="Close">✕</button>`;
+    const title = ev.venue || ev.name || "Venue map";
+    const c = crew();
+    const same = c && String(c.eventId) === String(o.id);
+    const me = (same && c.data && c.data.me) || {};
+    const d = (same && c.data) || { venue: ev.venueId ? { id: ev.venueId, name: ev.venue || "" } : null, event: ev };
+    return `<div class="overlay top-pad sc"><div class="header"><div class="left">${close}<span class="sc-title">${esc(title)}</span></div></div>
+      <div class="scroll pad">${spotPicker(d, ev, me)}<div style="height:40px"></div></div></div>${sheetHtml(d)}`;
+  }
+
   function eventEntryHtml(e) {
     if (!e || !e.imGoing) return "";
     const today = (S().showCrewToday || []).find((c) => c.event && String(c.event.id) === String(e.id));
@@ -852,16 +882,16 @@
     }
     if (act === "screw-refresh") { await load(id); ctx.render(); return true; }
     if (act === "screw-spot") {
-      const d = crew() && crew().data;
-      const plan = spotPlan(d).plan;
+      const d = crew() && String(crew().eventId) === String(id) ? crew().data : null;
+      const plan = planForEvent(id, d).plan;
       const zid = el.getAttribute("data-z") || "";
       const z = plan ? planZones(plan).find((x) => x.id === zid) : null;
       if (z) await chooseSpot(id, z.label); else await clearSpot(id);
       return true;
     }
     if (act === "screw-spot-who") {
-      const d = crew() && crew().data;
-      const plan = spotPlan(d).plan;
+      const d = crew() && String(crew().eventId) === String(id) ? crew().data : null;
+      const plan = planForEvent(id, d).plan;
       const z = plan ? planZones(plan).find((x) => x.id === (el.getAttribute("data-z") || "")) : null;
       await chooseSpot(id, z ? z.label : spotName(d && d.me && d.me.note), { ask: true });
       return true;
@@ -1065,7 +1095,7 @@
 
   window.KandiShowCrew = {
     init(c) { ctx = c; },
-    overlayHtml, eventEntryHtml, homeBannerHtml, handle, onWs, loadToday, notifText, notifAct, pillHtml,
+    overlayHtml, venueMapOverlayHtml, openVenueMap, eventEntryHtml, homeBannerHtml, handle, onWs, loadToday, notifText, notifAct, pillHtml,
     afterRender() { resumeSpot(); if (isV2()) { stopGps(); ensureLive(); } else ensureGps(); },
     chooseSpot, clearSpot,
   };
