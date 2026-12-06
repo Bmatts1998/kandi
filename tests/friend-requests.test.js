@@ -176,4 +176,52 @@ describe("friend requests (Add friend from the Invite screen)", () => {
     }
     assert.equal(last.status, 429, "11th+ request in an hour is refused");
   });
+
+  test("request by invite code sends or auto-accepts a friend request and does not grant referral Plus", async () => {
+    const a = await signup(srv.base, "fq_codea", "friends");
+    const b = await signup(srv.base, "fq_codeb", "friends");
+    const ra = await a.c("GET", "/api/referral");
+    assert.equal(ra.status, 200, JSON.stringify(ra.data));
+    const code = ra.data.code;
+    assert.ok(code && String(code).length >= 4);
+    const plusBeforeA = ra.data.plusUntil || null;
+    const rb0 = await b.c("GET", "/api/referral");
+    const plusBeforeB = rb0.data.plusUntil || null;
+
+    let r = await b.c("POST", "/api/friends/request", { code });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.state, "pending_out");
+    assert.equal(r.data.person && r.data.person.username, "fq_codea");
+
+    r = await a.c("GET", "/api/friends/requests");
+    assert.equal(r.data.incomingCount, 1);
+    assert.equal(r.data.incoming[0].from.username, "fq_codeb");
+
+    r = await a.c("GET", "/api/referral");
+    assert.equal(r.data.plusUntil || null, plusBeforeA);
+    assert.equal(Number(r.data.qualified) || 0, 0);
+    r = await b.c("GET", "/api/referral");
+    assert.equal(r.data.plusUntil || null, plusBeforeB);
+    assert.equal(r.data.joinedBonus, false);
+
+    // Opening your own invite link is refused.
+    r = await a.c("POST", "/api/friends/request", { code });
+    assert.equal(r.status, 400);
+    assert.match(String(r.data.error || ""), /your invite link/i);
+
+    r = await b.c("POST", "/api/friends/request", { code: "ZZZZZZ" });
+    assert.equal(r.status, 404);
+
+    // If A already asked B, B scanning A's code auto-accepts.
+    const c = await signup(srv.base, "fq_codec", "friends");
+    const d = await signup(srv.base, "fq_coded", "friends");
+    const rc = await c.c("GET", "/api/referral");
+    await c.c("POST", "/api/friends/request", { userId: d.id });
+    r = await d.c("POST", "/api/friends/request", { code: rc.data.code });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.state, "matched");
+    assert.equal(r.data.person && r.data.person.username, "fq_codec");
+    const matches = await d.c("GET", "/api/matches");
+    assert.ok((matches.data.matches || []).some((x) => x.user && x.user.username === "fq_codec" && x.matchKind === "friend"));
+  });
 });

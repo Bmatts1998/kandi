@@ -189,7 +189,17 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     await ensureTables();
     if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
     const me = req.user;
-    const toId = Number(req.body && req.body.userId);
+    let toId = Number(req.body && req.body.userId);
+    const rawCode = req.body && (req.body.code || req.body.referralCode);
+    if (rawCode != null && String(rawCode).trim()) {
+      const { normalizeCode } = require("./referrals");
+      const code = normalizeCode(rawCode);
+      if (!code || code.length < 4) return res.status(400).json({ error: "That invite code isn't valid." });
+      const inviter = await db().prepare(`SELECT * FROM users WHERE referral_code=?`).get(code);
+      if (!inviter) return res.status(404).json({ error: "That invite code isn't valid." });
+      if (Number(inviter.id) === Number(me.id)) return res.status(400).json({ error: "That's your invite link." });
+      toId = Number(inviter.id);
+    }
     if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return res.status(400).json({ error: "Pick someone to add." });
     if (!rateOk("freq-h:" + me.id, 10, 3600000) || !rateOk("freq-d:" + me.id, 30, 86400000)) {
       return res.status(429).json({ error: "That's a lot of friend requests. Try again later." });
@@ -198,24 +208,24 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     const blocked = await blockedSet(me.id);
     const st = other ? await stateFor(me, other, blocked) : null;
     if (!st) return res.status(404).json({ error: "That person isn't available." });
-    if (st.state === "matched") return res.json({ ok: true, state: "matched", matchId: st.matchId });
-    if (st.state === "pending_out") return res.json({ ok: true, state: "pending_out" });
+    if (st.state === "matched") return res.json({ ok: true, state: "matched", matchId: st.matchId, person: compactPerson(publicUser, other) });
+    if (st.state === "pending_out") return res.json({ ok: true, state: "pending_out", person: compactPerson(publicUser, other) });
     if (st.state === "pending_in") {
       // They already asked you; adding them back is accepting.
       const m = await makeFriends(me, other);
       broadcastToUser(other.id, { type: "match", user: publicUser(me), matchId: m.id, matchKind: "friend" });
-      return res.json({ ok: true, state: "matched", matchId: m.id });
+      return res.json({ ok: true, state: "matched", matchId: m.id, person: compactPerson(publicUser, other) });
     }
     const pendingOut = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE from_id=? AND status='pending'`).get(me.id);
     if (Number(pendingOut && pendingOut.c) >= MAX_PENDING_OUT) {
       return res.status(429).json({ error: "You have a lot of requests waiting. Wait for some to be answered." });
     }
     const pendingIn = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE to_id=? AND status='pending'`).get(other.id);
-    if (Number(pendingIn && pendingIn.c) >= MAX_PENDING_IN) return res.json({ ok: true, state: "pending_out" });
+    if (Number(pendingIn && pendingIn.c) >= MAX_PENDING_IN) return res.json({ ok: true, state: "pending_out", person: compactPerson(publicUser, other) });
     await db().prepare(`DELETE FROM friend_requests WHERE from_id=? AND to_id=?`).run(me.id, other.id);
     await db().prepare(`INSERT INTO friend_requests (from_id, to_id, status, created_at) VALUES (?,?,?,?)`).run(me.id, other.id, "pending", new Date().toISOString());
     broadcastToUser(other.id, { type: "friend-request", from: compactPerson(publicUser, me) });
-    res.json({ ok: true, state: "pending_out" });
+    res.json({ ok: true, state: "pending_out", person: compactPerson(publicUser, other) });
   });
 
   app.post("/api/friends/requests/:fromId/respond", auth, async (req, res) => {

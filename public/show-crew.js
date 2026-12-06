@@ -579,6 +579,109 @@
     const plan = Z.get(vid);
     return plan ? { plan, real: true } : { plan: Z.generic ? Z.generic() : GENERIC_PLAN, real: false };
   }
+  // Invite a friend from the "Where are you?" panel. The share text names the venue
+  // only — never a zone, address, or coordinates.
+  function inviteVenueName(d, ev) {
+    return String((d && d.venue && d.venue.name) || (ev && ev.venue) || "").trim();
+  }
+  function inviteShareText(venue) {
+    const name = String(venue || "").trim();
+    return name ? ("I'm at " + name + " — join me on Raveheart") : "Join me on Raveheart";
+  }
+  function inviteShareUrl(referral, origin) {
+    const r = referral || {};
+    const path = r.path || (r.code ? "/join/" + r.code : "");
+    if (!path) return "";
+    return String(origin || "") + path;
+  }
+  async function shareInvite(venue) {
+    if (!(S().referral && (S().referral.path || S().referral.code))) {
+      try {
+        if (ctx.loadReferral) await ctx.loadReferral();
+        else if (ctx.api) S().referral = await ctx.api("/api/referral");
+      } catch (_) {}
+    }
+    const origin = (typeof location !== "undefined" && location.origin) || "";
+    const url = inviteShareUrl(S().referral, origin);
+    if (!url) { if (ctx.toast) ctx.toast("Couldn't load your invite link.", "err"); return "missing"; }
+    const text = inviteShareText(venue);
+    const title = "Join me on Raveheart";
+    const Share = (typeof window !== "undefined" && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share) || null;
+    if (Share && typeof Share.share === "function") {
+      try {
+        await Share.share({ title, text, url, dialogTitle: title });
+        return "capacitor";
+      } catch (e) {
+        const msg = String((e && (e.message || e.code)) || "");
+        if (/cancel|abort|dismiss/i.test(msg)) return "abort";
+      }
+    }
+    const nav = (typeof navigator !== "undefined") ? navigator : null;
+    if (nav && typeof nav.share === "function") {
+      try {
+        await nav.share({ title, text, url });
+        return "web";
+      } catch (e) {
+        if (e && e.name === "AbortError") return "abort";
+      }
+    }
+    try {
+      if (nav && nav.clipboard && nav.clipboard.writeText) {
+        await nav.clipboard.writeText(url);
+        if (ctx.toast) ctx.toast("Invite link copied");
+        return "copy";
+      }
+    } catch (_) {}
+    if (ctx.toast) ctx.toast(url);
+    return "shown";
+  }
+  function drawInviteQr() {
+    const canvas = (typeof document !== "undefined") && document.getElementById("crew-invite-qr");
+    const inv = S().crewInvite;
+    if (!canvas || !inv || typeof qrcode !== "function") return;
+    const origin = (typeof location !== "undefined" && location.origin) || "";
+    const url = inviteShareUrl(S().referral, origin);
+    if (!url) return;
+    try {
+      const qr = qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      const cells = qr.getModuleCount();
+      const size = 240;
+      const scale = Math.max(2, Math.floor(size / (cells + 2)));
+      const dim = scale * (cells + 2);
+      canvas.width = dim;
+      canvas.height = dim;
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, dim, dim);
+      g.fillStyle = "#111111";
+      for (let r = 0; r < cells; r++) {
+        for (let c = 0; c < cells; c++) {
+          if (qr.isDark(r, c)) g.fillRect((c + 1) * scale, (r + 1) * scale, scale, scale);
+        }
+      }
+    } catch (err) {
+      try { console.error("invite-qr", err); } catch (_) {}
+    }
+  }
+  function inviteSheetHtml() {
+    const inv = S().crewInvite;
+    if (!inv) return "";
+    const origin = (typeof location !== "undefined" && location.origin) || "";
+    const url = inviteShareUrl(S().referral, origin);
+    const venue = inv.venue || "";
+    const loading = !(S().referral && (S().referral.path || S().referral.code)) && !S().referralError;
+    return `<div class="sheet-bg sc-sheet-bg sc-invite-bg" data-act="screw-invite-close"><div class="sheet sc-sheet sc-invite-sheet" data-stop="1" role="dialog" aria-modal="true" aria-label="Invite a friend"><div class="grab"></div>
+      <div class="sc-kicker">Find My Crew</div>
+      <h2 class="sc-sheet-title">Invite a friend</h2>
+      <p class="tiny">${venue ? esc("I'm at " + venue + " — join me on Raveheart.") : "Send your invite link, or let a friend scan the code."} This doesn't share your exact location.</p>
+      <button type="button" class="btn primary sc-wide" data-act="screw-invite-share"${url ? "" : " disabled"}>Send a link</button>
+      <div class="sc-invite-qr-wrap">${url ? `<canvas id="crew-invite-qr" width="240" height="240" aria-label="Invite QR code"></canvas><p class="tiny sc-center">Have them scan this to join you on Raveheart</p>` : `<p class="tiny sc-center">${loading ? "Loading your invite link…" : "Couldn't load your invite link."}</p>`}</div>
+      <button type="button" class="btn ghost sc-wide" data-act="screw-invite-close">Close</button>
+    </div></div>`;
+  }
+
   function spotPicker(d, ev, me) {
     const sp = spotPlan(d);
     const head = `<div class="label" style="margin:0 0 8px">Where are you?</div>`;
@@ -620,6 +723,7 @@
       ? `Rough zones we drew, not the venue's official map. Building outline © <a href="https://www.openstreetmap.org/${esc(plan.osm)}" target="_blank" rel="noopener">OpenStreetMap</a> contributors${plan.trimmed ? ", trimmed by us to the part the venue uses" : ""}.`
       : `Generic layout. We don't have ${esc(ev.venue || "this venue")}'s map yet.`) + lowNote;
     return `<div class="sc-card sp-card">${head}${status}
+      <button type="button" class="btn sm ghost sc-invite-friend" data-act="screw-invite-friend" data-id="${esc(ev.id)}">Invite a friend</button>
       <div class="sp-plan" style="aspect-ratio:${W.toFixed(1)} / ${H.toFixed(1)};width:min(100%, calc(${boxH}px * ${(W / H).toFixed(3)}))">
         <svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" role="group" aria-label="Venue map. Tap your spot."><path class="sp-bldg" d="${outline}"></path>${rects}</svg></div>
       <div class="sp-row">${chips}</div>
@@ -746,7 +850,7 @@
           : `🔒 Only friends and matches going to this show see this. Blocking someone hides you from each other. Everything here is deleted at ${esc(endsLabel(d.expiresAt))}.`}</div>
         <button type="button" class="btn ghost" style="margin-top:12px" data-act="screw-leave" data-id="${esc(ev.id)}">Leave this crew</button>`;
     }
-    return `<div class="overlay top-pad sc">${head("")}<div class="scroll pad">${top}${body}<div style="height:40px"></div></div></div>${isV2() ? sheetHtml(d) : ""}`;
+    return `<div class="overlay top-pad sc">${head("")}<div class="scroll pad">${top}${body}<div style="height:40px"></div></div></div>${isV2() ? sheetHtml(d) : ""}${inviteSheetHtml()}`;
   }
 
   async function openVenueMap(eventId) {
@@ -766,7 +870,7 @@
     const me = (same && c.data && c.data.me) || {};
     const d = (same && c.data) || { venue: ev.venueId ? { id: ev.venueId, name: ev.venue || "" } : null, event: ev };
     return `<div class="overlay top-pad sc"><div class="header"><div class="left">${close}<span class="sc-title">${esc(title)}</span></div></div>
-      <div class="scroll pad">${spotPicker(d, ev, me)}<div style="height:40px"></div></div></div>${sheetHtml(d)}`;
+      <div class="scroll pad">${spotPicker(d, ev, me)}<div style="height:40px"></div></div></div>${sheetHtml(d)}${inviteSheetHtml()}`;
   }
 
   function eventEntryHtml(e) {
@@ -825,6 +929,30 @@
     if (act === "screw-stop") { await stopShare(id); return true; }
     if (act === "screw-share-start" || act === "screw-share-change") { openSheet(id); return true; }
     if (act === "screw-sheet-close") { st.crewSheet = null; ctx.render(); return true; }
+    if (act === "screw-invite-close") { st.crewInvite = null; ctx.render(); return true; }
+    if (act === "screw-invite-friend") {
+      const ev = eventFromState(id) || {};
+      const c = crew();
+      const same = c && String(c.eventId) === String(id);
+      const d = (same && c.data) || { event: ev, venue: ev.venueId ? { id: ev.venueId, name: ev.venue || "" } : { name: ev.venue || "" } };
+      st.crewSheet = null;
+      st.crewInvite = { eventId: String(id || ev.id || ""), venue: inviteVenueName(d, ev) };
+      ctx.render();
+      if (!(st.referral && (st.referral.path || st.referral.code))) {
+        try {
+          if (ctx.loadReferral) await ctx.loadReferral();
+          else if (ctx.api) st.referral = await ctx.api("/api/referral");
+        } catch (err) {
+          st.referralError = (err && err.message) || "Couldn't load your invite.";
+        }
+        ctx.render();
+      }
+      return true;
+    }
+    if (act === "screw-invite-share") {
+      await shareInvite(st.crewInvite && st.crewInvite.venue);
+      return true;
+    }
     if (act === "screw-explain-ok") {
       try { localStorage.setItem(EXPLAINED_KEY, "1"); } catch (_) {}
       if (st.crewSheet) st.crewSheet.stage = "setup";
@@ -1096,7 +1224,8 @@
   window.KandiShowCrew = {
     init(c) { ctx = c; },
     overlayHtml, venueMapOverlayHtml, openVenueMap, eventEntryHtml, homeBannerHtml, handle, onWs, loadToday, notifText, notifAct, pillHtml,
-    afterRender() { resumeSpot(); if (isV2()) { stopGps(); ensureLive(); } else ensureGps(); },
+    afterRender() { resumeSpot(); if (isV2()) { stopGps(); ensureLive(); } else ensureGps(); drawInviteQr(); },
     chooseSpot, clearSpot,
+    inviteVenueName, inviteShareText, inviteShareUrl, shareInvite, inviteSheetHtml, drawInviteQr,
   };
 })();

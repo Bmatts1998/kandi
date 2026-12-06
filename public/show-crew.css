@@ -165,3 +165,8 @@ body.sc-pill-on.safety-dock-on .screen.has-tabs { padding-bottom: calc(var(--tab
 .sc-pill-ask .sc-pill-main > span:first-child { font-size: 18px; }
 .sc-pill-ask .tiny { color: #c9b3a4; }
 .sc-pill-x { flex: 0 0 auto; width: 34px; height: 34px; }
+
+/* Invite a friend from the "Where are you?" spot panel */
+.btn.sm.sc-invite-friend { display: flex; width: 100%; margin: 8px 0 12px; min-height: 44px; box-sizing: border-box; }
+.sc-invite-sheet .sc-invite-qr-wrap { margin: 16px 0 8px; text-align: center; }
+.sc-invite-sheet #crew-invite-qr { width: 200px; height: 200px; max-width: 70vw; aspect-ratio: 1; border-radius: 12px; background: #fff; }

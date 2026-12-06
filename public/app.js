@@ -2874,9 +2874,16 @@
         state.err = "";
       } else if (state.pendingReferral && state.me) {
         history.replaceState({}, "", "/");
-        const mine = state.referral && state.referral.code;
-        toast("Invite codes are for new accounts.");
+        const code = state.pendingReferral.code;
         state.pendingReferral = null;
+        try {
+          const data = await api("/api/friends/request", { method: "POST", body: { code } });
+          const name = (data.person && data.person.name) || "them";
+          if (data.state === "matched") toast("You're friends with " + name + " now");
+          else toast("Friend request sent to " + name + ". They have to accept before you're friends.");
+        } catch (e) {
+          toast((e && e.message) || "Couldn't add that friend.", "err");
+        }
       }
     }
     const share = await loadShareFromUrl();
@@ -7699,7 +7706,7 @@
   const busyActs = new Set();
   // Find My Crew (public/show-crew.js). Optional: the app works without it.
   const SC = window.KandiShowCrew || null;
-  if (SC) SC.init({ state, api, render: () => render(), toast, esc, personAvatar });
+  if (SC) SC.init({ state, api, render: () => render(), toast, esc, personAvatar, loadReferral });
   // Find My Crew map tab (public/crew-map.js). Only shown when the server reports v2.
   const CM = window.KandiCrewMap || null;
   if (CM) CM.init({ state, api, render: () => render(), esc, personAvatar, header: (t, r) => header(t, r) });
