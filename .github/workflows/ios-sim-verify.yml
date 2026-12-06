@@ -113,10 +113,10 @@ jobs:
           xcrun simctl io "${UDID}" screenshot "$RUNNER_TEMP/proof/launch-20s.png"
           STATUS=ok
           if ps -p "${PID}" >/dev/null 2>&1; then echo "ALIVE after 20s (pid ${PID})"; else echo "DEAD: process ${PID} is not running after 20s"; STATUS=dead; fi
-          xcrun simctl spawn "${UDID}" log show --last 2m --style compact --predicate 'process == "App" OR eventMessage CONTAINS[c] "UIScene"' > "$RUNNER_TEMP/proof/app-log.txt" 2>&1 || true
+          xcrun simctl spawn "${UDID}" log show --last 2m --style compact --predicate 'process == "App"' > "$RUNNER_TEMP/proof/app-log.txt" 2>&1 || true
           ls -la ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i "App" > "$RUNNER_TEMP/proof/crash-reports.txt" || true
           echo "--- crash reports:"; cat "$RUNNER_TEMP/proof/crash-reports.txt"
-          echo "--- scene/launch log lines:"; grep -i -E "scene|assert|terminat|fail" "$RUNNER_TEMP/proof/app-log.txt" | head -20
+          echo "--- scene/launch log lines:"; (grep -i -E "scene|assert|terminat" "$RUNNER_TEMP/proof/app-log.txt" || true) | head -20
           echo "STATUS=${STATUS}" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
