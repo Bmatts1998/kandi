@@ -18,7 +18,7 @@ on:
       runner:
         description: "macOS runner label (use an -intel label if arm64 capacity is short)"
         required: false
-        default: "macos-latest"
+        default: "xcode-27"
   push:
     tags:
       - "v*"
@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   testflight:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     defaults:
       run:
         working-directory: mobile
