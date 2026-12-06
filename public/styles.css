@@ -847,11 +847,17 @@ body.sheet-open .sheet { padding-bottom: calc(18px + var(--safe-b)); }
 /* 7 tabs (8 with Map) must fit labels at 320–430px without overflow or clipping. */
 @media (max-width: 430px) {
   .tabbar { padding-left: max(2px, env(safe-area-inset-left, 0px)); padding-right: max(2px, env(safe-area-inset-right, 0px)); }
-  .tab { font-size: 9px; padding-left: 0; padding-right: 0; letter-spacing: -.04em; }
+  .tab { font-size: 9px; padding-left: 0; padding-right: 0; letter-spacing: -.06em; }
+  .tab[data-id="kandi"] { font-size: 8px; letter-spacing: -.1em; }
 }
 @media (max-width: 360px) {
   .tabbar { padding-left: max(0px, env(safe-area-inset-left, 0px)); padding-right: max(0px, env(safe-area-inset-right, 0px)); }
-  .tab { font-size: 8px; letter-spacing: -.05em; }
+  .tab { font-size: 8px; letter-spacing: -.08em; }
+  .tab[data-id="kandi"] { font-size: 7px; letter-spacing: -.12em; }
+}
+@media (max-width: 320px) {
+  .tab { font-size: 7.5px; letter-spacing: -.1em; }
+  .tab[data-id="kandi"] { font-size: 6.5px; letter-spacing: -.14em; }
 }
 html { height: 100%; height: -webkit-fill-available; }
 

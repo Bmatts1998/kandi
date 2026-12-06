@@ -116,7 +116,7 @@ test.describe("Kandi designer + My designs (iPhone WebKit)", () => {
     await page.locator(".trade-overlay [data-act='kd-open']").click();
     await expect(page.locator(".kd-cards")).toBeVisible();
     await page.locator("[data-act='trade-close']").click();
-    await expect(page.locator(".trade-overlay")).toContainText("Trade digital kandi");
+    await expect(page.locator(".trade-overlay")).toContainText("PLUR Trade");
     await page.locator('[data-act="trade-open-host"]').click();
     await expect(page.locator(".trade-code")).toBeVisible({ timeout: 15_000 });
     const code = (await page.locator(".trade-code").innerText()).trim();

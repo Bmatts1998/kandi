@@ -1727,7 +1727,7 @@
         <button type="button" class="btn primary pf-edit" data-act="edit-profile">Edit profile</button>
         <div class="pf-actions-row">
           <button type="button" class="btn sm ghost" data-act="open-composer" data-id="you">New post</button>
-          <button type="button" class="btn sm ghost" data-act="trade-open">Trade kandi</button>
+          <button type="button" class="btn sm ghost" data-act="trade-open">Trade</button>
           ${hidePurchases() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">${navV2() ? "Plus" : "Raveheart Plus"}</button>`}
         </div></div>`;
     } else if (opts.actionsHtml) {
@@ -4407,7 +4407,7 @@
         ["discover", kIcon("discover"), "Discover"],
         ["likes", kIcon("heart"), "Likes"],
         ["events", kIcon("events"), "Shows"],
-        ["kandi", kIcon("bead"), "Kandi"],
+        ["kandi", kIcon("bead"), "PLUR Trade"],
         ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
         ["matches", kIcon("chat"), "Messages"],
         ["you", kIcon("user"), "Profile"],
@@ -4426,7 +4426,7 @@
       ["discover", kIcon("discover"), "Discover"],
       ["likes", kIcon("heart"), "Likes"],
       ["events", kIcon("events"), "Events"],
-      ["kandi", kIcon("bead"), "Kandi"],
+      ["kandi", kIcon("bead"), "PLUR Trade"],
       ...(CM && CM.enabled() ? [["map", kIcon("map"), "Map"]] : []),
       ["matches", kIcon("chat"), "Chats"],
       ["you", kIcon("user"), "You"],
@@ -5489,8 +5489,8 @@
   function viewKandi() {
     const inner = (window.KandiTrades && KandiTrades.tabHtml)
       ? KandiTrades.tabHtml(state)
-      : `<div class="empty"><p>Kandi designs and trades will show up here.</p></div>`;
-    return header("Kandi") + `<div class="scroll pad kandi-tab">${inner}</div>`;
+      : `<div class="empty"><p>Designs and trades will show up here.</p></div>`;
+    return header("PLUR Trade") + `<div class="scroll pad kandi-tab">${inner}</div>`;
   }
 
   function viewLikes() {
@@ -6291,7 +6291,7 @@
       <div class="label">Community</div><div class="set-group">
         ${row("open-invite", "Invite friends", inviteSettingsSub(p))}
         ${row("open-groups", "Rave Groups", "Form a crew or join one")}
-        ${row("trade-open", "Trade kandi", "Swap a digital bracelet when you meet")}
+        ${row("trade-open", "PLUR Trade", "Swap a digital bracelet when you meet")}
       </div>
       <div class="label">Notifications</div><div class="set-group">
         ${row("open-notifs", "Activity", (meetCopy().activitySub && meetCopy().activitySub()) || "Likes, friends, dates, comments and follows")}

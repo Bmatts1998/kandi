@@ -224,7 +224,7 @@
     const em = charmEmoji(d.charm);
     if (em) items.push(`<span class="kandi-charm" style="--i:${beads.length + letters.length}" aria-hidden="true">${em}</span>`);
     const label = opts.caption ? `<span class="kandi-br-cap">${opts.caption}</span>` : "";
-    return `<div class="${cls}" role="img" aria-label="${esc((word ? word + " kandi" : "Kandi bracelet") + (opts.caption ? " · " + String(opts.caption).replace(/<[^>]+>/g, "") : ""))}">${items.join("")}</div>${label}`;
+    return `<div class="${cls}" role="img" aria-label="${esc((word ? word + " kandi" : "bracelet") + (opts.caption ? " · " + String(opts.caption).replace(/<[^>]+>/g, "") : ""))}">${items.join("")}</div>${label}`;
   }
 
   /* ---------- designer UI (used during a trade and in My designs) ---------- */
@@ -283,7 +283,7 @@
       <div id="kd-live" class="kandi-live">${braceletHtml(d, { size: "lg", interactive: true })}</div>
       <div id="kd-ctl1">${controlsOneHtml(k)}</div>
       <label class="label" for="kd-word" style="margin-top:14px">Word <span class="tiny">(up to 8 letters)</span></label>
-      <input id="kd-word" maxlength="8" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="PLUR" value="${esc(d.word || "")}" aria-label="Word on your kandi" />
+      <input id="kd-word" maxlength="8" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="PLUR" value="${esc(d.word || "")}" aria-label="Word on your design" />
       <div id="kd-ctl2">${controlsTwoHtml(k)}</div>
       <label class="label" for="kd-msg" style="margin-top:14px">Note <span class="tiny">(optional)</span></label>
       <textarea id="kd-msg" maxlength="140" placeholder="A note for whoever gets it…" aria-label="Optional note">${esc(d.message || "")}</textarea>
@@ -418,7 +418,7 @@
       html += `<p class="muted" style="text-align:center"><span class="spin"></span></p>`;
     } else if (!list.length) {
       html += `<div class="kd-empty"><div>${braceletHtml({ beads: styleById("neon").beads, shapes: ["star", "heart", "round", "pony", "round", "star", "heart"], word: "PLUR", style: "neon", charm: "star" }, { size: "md" })}</div>
-        <p class="muted" style="text-align:center;margin:8px 0 0">No designs yet. Make your first kandi and it'll be ready for your next trade.</p></div>`;
+        <p class="muted" style="text-align:center;margin:8px 0 0">No designs yet. Make your first design and it'll be ready for your next trade.</p></div>`;
     } else {
       html += `<div class="kd-cards">`;
       list.forEach((it) => {
@@ -447,7 +447,7 @@
     const k = kd();
     return `<div class="kd-editor">
       <label class="label" for="kd-name">Name</label>
-      <input id="kd-name" maxlength="30" autocomplete="off" placeholder="Festival kandi" value="${esc(k.name || "")}" aria-label="Design name" />
+      <input id="kd-name" maxlength="30" autocomplete="off" placeholder="Festival design" value="${esc(k.name || "")}" aria-label="Design name" />
       ${designerHtml()}
       <button type="button" class="btn primary" style="margin-top:18px;width:100%" data-act="kd-save">Save design</button>
       <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="kd-back">Cancel</button>
@@ -504,14 +504,14 @@
     const s = state();
     s.kd = item
       ? newKd(item.design, { editingId: item.id, name: item.name, selectedId: item.id })
-      : newKd(defaultDesign(""), { name: "My kandi " + (((s.kdList || []).length) + 1), editingId: "" });
+      : newKd(defaultDesign(""), { name: "My design " + (((s.kdList || []).length) + 1), editingId: "" });
     setOverlay("editor", {});
   }
 
   async function saveEditor() {
     const s = state();
     const k = kd();
-    const name = String(k.name || "").trim() || "My kandi";
+    const name = String(k.name || "").trim() || "My design";
     const design = designFromDraft();
     try {
       let data;
@@ -598,15 +598,15 @@
     let html = `<section class="kandi-collection" id="kandi-collection">
       <div class="kandi-col-head">
         <div>
-          <div class="label">${beadIco}Kandi collection</div>
-          <div class="tiny">${publicCount ? publicCount + (publicCount === 1 ? " trade" : " trades") : (isMe ? "Trade kandi when you meet someone" : "No kandi yet")}</div>
+          <div class="label">${beadIco}PLUR Trade collection</div>
+          <div class="tiny">${publicCount ? publicCount + (publicCount === 1 ? " trade" : " trades") : (isMe ? "Trade when you meet someone" : "No trades yet")}</div>
         </div>
-        ${isMe ? `<div class="kandi-col-btns"><button type="button" class="btn sm ghost" data-act="kd-open">My designs</button><button type="button" class="btn sm primary" data-act="trade-open">Trade kandi</button></div>` : ""}
+        ${isMe ? `<div class="kandi-col-btns"><button type="button" class="btn sm ghost" data-act="kd-open">My designs</button><button type="button" class="btn sm primary" data-act="trade-open">Trade</button></div>` : ""}
       </div>`;
     if (!shownAll.length) {
       html += isMe
-        ? `<div class="pf-empty kandi-empty"><p class="tiny">When you meet someone at a show, trade a digital kandi. It stays on both of your profiles as a stamp of the night.</p></div>`
-        : `<div class="pf-empty kandi-empty"><p class="tiny">No kandi in this collection yet.</p></div>`;
+        ? `<div class="pf-empty kandi-empty"><p class="tiny">When you meet someone at a show, trade a digital bracelet. It stays on both of your profiles as a stamp of the night.</p></div>`
+        : `<div class="pf-empty kandi-empty"><p class="tiny">Nothing in this collection yet.</p></div>`;
       html += `</section>`;
       return html;
     }
@@ -616,7 +616,7 @@
       const evName = item.event && item.event.name ? esc(item.event.name) : "";
       const when = formatTradeDate(item.tradedAt);
       const cap = (evName ? evName : "Traded with " + who) + (when ? " · " + when : "");
-      html += `<button type="button" class="kandi-col-item${item.hidden ? " is-hidden" : ""}" data-act="trade-open-item" data-id="${esc(item.id)}" aria-label="${esc(item.word || "Kandi")} from ${who}">
+      html += `<button type="button" class="kandi-col-item${item.hidden ? " is-hidden" : ""}" data-act="trade-open-item" data-id="${esc(item.id)}" aria-label="${esc(item.word || "bracelet")} from ${who}">
         ${braceletHtml(item, { size: "sm", caption: `<span>${cap}</span>${item.hidden ? `<span class="tiny">Hidden</span>` : ""}` })}
       </button>`;
     });
@@ -642,20 +642,20 @@
     const item = o.item || (collectionFor(s.me && s.me.id).concat(s.profileKandi || [])).find((i) => i.id === o.id);
     if (!item) {
       return `<div class="sheet-bg" data-act="close"><div class="sheet kandi-sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2">Kandi</h2><p class="muted">This kandi isn't available.</p></div></div>`;
+        <h2 class="h2">PLUR Trade</h2><p class="muted">This trade isn't available.</p></div></div>`;
     }
     const who = item.from || {};
     const isOwner = s.me && item && (o.isOwner || (s.myKandi || []).some((i) => i.id === item.id));
     const when = formatTradeDate(item.tradedAt);
     return `<div class="sheet-bg" data-act="close"><div class="sheet kandi-sheet" data-stop="1"><div class="grab"></div>
-      <h2 class="h2">${item.word ? esc(item.word) : "Kandi"}</h2>
+      <h2 class="h2">${item.word ? esc(item.word) : "PLUR Trade"}</h2>
       <div class="kandi-sheet-br">${braceletHtml(item, { size: "lg", animate: true })}</div>
       <p class="sub" style="margin-top:14px">From ${who.id ? `<button type="button" class="name-btn" data-act="open-profile" data-id="${who.id}">${esc(who.name || "Someone")}</button>` : esc(who.name || "Someone")}
         ${when ? " · " + esc(when) : ""}</p>
       ${item.event && item.event.name ? `<p class="tiny">${eventLine(item.event)}</p>` : ""}
       ${item.message ? `<p class="kandi-msg">“${esc(item.message)}”</p>` : ""}
       <div class="row" style="margin-top:18px;gap:8px;flex-wrap:wrap">
-        ${isOwner ? `<button type="button" class="btn ghost" data-act="trade-hide" data-id="${esc(item.id)}">${item.hidden ? "Show on my profile" : "Hide this kandi"}</button>` : ""}
+        ${isOwner ? `<button type="button" class="btn ghost" data-act="trade-hide" data-id="${esc(item.id)}">${item.hidden ? "Show on my profile" : "Hide this trade"}</button>` : ""}
         ${who.id && s.me && Number(who.id) !== Number(s.me.id) ? `<button type="button" class="btn ghost" data-act="report" data-id="${who.id}">Report</button>` : ""}
       </div>
     </div></div>`;
@@ -673,7 +673,7 @@
   function tradeOverlay(s, o) {
     const step = o.step || "start";
     const offer = o.offer || s.tradeOffer;
-    const title = step === "done" ? "It's a trade!" : (step === "designs" ? "My designs" : (step === "editor" ? (kd().editingId ? "Edit design" : "New design") : "Trade kandi"));
+    const title = step === "done" ? "It's a trade!" : (step === "designs" ? "My designs" : (step === "editor" ? (kd().editingId ? "Edit design" : "New design") : "PLUR Trade"));
     return `<div class="overlay top-pad trade-overlay"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="trade-close" aria-label="Close">✕</button><span style="font-weight:600">${esc(title)}</span></div></div>
       <div class="scroll pad">${stepHtml(s, o, offer, step)}</div></div>`;
   }
@@ -681,7 +681,7 @@
   function stepHtml(s, o, offer, step) {
     if (step === "start") {
       return `<div class="trade-hero">${braceletHtml({ beads: styleById("neon").beads, shapes: ["round", "star", "round", "heart", "round", "star", "round"], word: "PLUR", style: "neon", charm: "star" }, { size: "lg" })}
-        <h2 class="h2" style="margin-top:18px">Trade digital kandi</h2>
+        <h2 class="h2" style="margin-top:18px">PLUR Trade</h2>
         <p class="sub">When you meet someone, one of you shows a code and the other scans it. You each design a bracelet, then swap.</p>
         <button type="button" class="btn primary" style="margin-top:20px;width:100%" data-act="trade-open-host">Show my code</button>
         <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="trade-open-join">Scan or enter a code</button>
@@ -693,13 +693,13 @@
       const exp = offer ? countdown(offer.expiresAt) : "";
       const guest = offer && offer.guest;
       return `<div class="trade-host">
-        <p class="sub">${guest ? "Trading with <strong>" + esc(guest.name) + "</strong>. Design your kandi next." : "Have them scan this, or type the code below."}</p>
+        <p class="sub">${guest ? "Trading with <strong>" + esc(guest.name) + "</strong>. Design yours next." : "Have them scan this, or type the code below."}</p>
         <div class="trade-qr-wrap"><canvas id="trade-qr" width="240" height="240" aria-label="Trade QR code"></canvas></div>
         <div class="trade-code" data-act="trade-copy-code" title="Copy code">${esc(code)}</div>
         <p class="tiny" style="text-align:center">${exp ? esc(exp) + " · " : ""}Tap the code to copy</p>
         ${eventPicker(offer, s)}
         ${guest
-          ? `<button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="trade-goto-design">Design my kandi</button>`
+          ? `<button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="trade-goto-design">Design mine</button>`
           : `<p class="muted" style="text-align:center;margin-top:16px"><span class="spin"></span> Waiting for them to join…</p>`}
         <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="trade-cancel">Cancel this trade</button>
       </div>`;
@@ -731,9 +731,9 @@
       return `<div class="trade-wait">
         ${braceletHtml(designFromDraft(), { size: "lg", animate: true })}
         <h2 class="h2" style="margin-top:18px">You're ready</h2>
-        <p class="sub">Waiting for ${esc(other)} to finish their kandi…</p>
+        <p class="sub">Waiting for ${esc(other)} to finish their design…</p>
         <span class="spin" style="margin:18px auto;display:block"></span>
-        <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="trade-goto-design">Edit my kandi</button>
+        <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="trade-goto-design">Edit my design</button>
         <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="trade-cancel">Cancel</button>
       </div>`;
     }
@@ -744,7 +744,7 @@
       return `<div class="trade-done">
         <div class="trade-celebrate" aria-hidden="true">${confettiBeads()}</div>
         <h2 class="h2 grad" style="text-align:center">It's a trade!</h2>
-        <p class="sub" style="text-align:center">You and ${esc(other)} swapped kandi${offer && offer.event && offer.event.name ? " at " + esc(offer.event.name) : ""}.</p>
+        <p class="sub" style="text-align:center">You and ${esc(other)} traded${offer && offer.event && offer.event.name ? " at " + esc(offer.event.name) : ""}.</p>
         <div class="trade-swap">
           <div><div class="tiny">You gave</div>${braceletHtml(mine, { size: "md", animate: true })}</div>
           <div><div class="tiny">You got</div>${braceletHtml(theirs || mine, { size: "md", animate: true })}</div>
@@ -797,7 +797,7 @@
     const other = otherName(offer, s);
     const k = kd();
     return `<div class="trade-design">
-      <p class="sub">Pick one of your saved kandi to give ${esc(other)}, or design a new one right now.</p>
+      <p class="sub">Pick one of your saved designs to give ${esc(other)}, or design a new one right now.</p>
       ${stripHtml(s)}
       ${designerHtml()}
       <div id="kd-savebox" class="kd-savebox">${saveBoxInner(k)}</div>
@@ -881,7 +881,7 @@
     const body = { design };
     const modified = isModified(k);
     if (k.selectedId && !modified) body.designId = k.selectedId;
-    else if (k.saveOn) body.saveAs = String(k.name || "").trim() || "My kandi";
+    else if (k.saveOn) body.saveAs = String(k.name || "").trim() || "My design";
     const data = await api("/api/trades/offers/" + encodeURIComponent(offer.id) + "/ready", { method: "POST", body });
     s.tradeOffer = data.offer;
     if (data.saved) {
@@ -1156,7 +1156,7 @@
       }
       stopScan();
       if (step === "host") {
-        /* keep offer alive briefly — they can reopen from Trade kandi > Show my code would create a new one. Cancel on close of host so codes don't linger. */
+        /* keep offer alive briefly — they can reopen from PLUR Trade > Show my code would create a new one. Cancel on close of host so codes don't linger. */
         await cancelTrade();
         return true;
       }
@@ -1198,7 +1198,7 @@
     if (act === "kd-save-toggle") {
       const k = kd();
       k.saveOn = !k.saveOn;
-      if (k.saveOn && !String(k.name || "").trim()) k.name = String(k.design.word || "").trim() ? (k.design.word.charAt(0) + k.design.word.slice(1).toLowerCase() + " kandi") : "My kandi";
+      if (k.saveOn && !String(k.name || "").trim()) k.name = String(k.design.word || "").trim() ? (k.design.word.charAt(0) + k.design.word.slice(1).toLowerCase() + " design") : "My design";
       render();
       return true;
     }
@@ -1237,7 +1237,7 @@
         item = data.item;
         isOwner = data.isOwner;
       } catch (_) {}
-      if (!item) { toast("Couldn't open that kandi.", "err"); return true; }
+      if (!item) { toast("Couldn't open that trade.", "err"); return true; }
       state().overlayBack = state().overlay && state().overlay.type !== "tradeItem" ? state().overlay : state().overlayBack;
       state().overlay = { type: "tradeItem", id, item, isOwner };
       render();

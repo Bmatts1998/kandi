@@ -322,7 +322,7 @@ function parseJsonColors(raw) {
 async function completeTrade(db, offer) {
   const hostDesign = parseStoredDesign(offer.host_design);
   const guestDesign = parseStoredDesign(offer.guest_design);
-  if (!hostDesign || !guestDesign) return { error: "Both people need to finish their kandi first." };
+  if (!hostDesign || !guestDesign) return { error: "Both people need to finish their designs first." };
   const now = isoNow();
   const hostItem = newId("titm_");
   const guestItem = newId("titm_");
@@ -398,7 +398,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     let shared = [];
     if (otherId && otherId !== Number(req.user.id)) {
       const blocked = await blockedSet(req.user.id);
-      if (blocked.has(otherId)) return res.status(403).json({ error: "You can't trade kandi with this person." });
+      if (blocked.has(otherId)) return res.status(403).json({ error: "You can't trade with this person." });
       shared = await sharedTodayShows(db(), req.user.id, otherId);
       shows = shared.length ? shared : await todayShowsFor(db(), req.user.id);
     } else {
@@ -452,7 +452,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
   app.get("/api/trades/offers/:ref", auth, async (req, res) => {
     await expireStale(db());
     const row = await getOffer(db(), req.params.ref);
-    if (!row) return res.status(404).json({ error: "That trade code isn't active. Ask them to open Trade kandi again." });
+    if (!row) return res.status(404).json({ error: "That trade code isn't active. Ask them to open PLUR Trade again." });
     const now = Date.now();
     if ((row.status === "open" || row.status === "joined") && Date.parse(row.expires_at || "") < now) {
       await db().prepare(`UPDATE trade_offers SET status='expired' WHERE id=?`).run(row.id);
@@ -460,7 +460,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     }
     const blocked = await blockedSet(req.user.id);
     if (blocked.has(Number(row.host_id)) || (row.guest_id && blocked.has(Number(row.guest_id)))) {
-      return res.status(403).json({ error: "You can't trade kandi with this person." });
+      return res.status(403).json({ error: "You can't trade with this person." });
     }
     const offer = await shapeOffer(db(), row, req.user.id, publicUser, blockedSet);
     offer.qrPayload = qrPayload(req, row.code);
@@ -477,7 +477,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
   app.post("/api/trades/offers/:ref/join", auth, async (req, res) => {
     await expireStale(db());
     const row = await getOffer(db(), req.params.ref);
-    if (!row) return res.status(404).json({ error: "That trade code isn't active. Ask them to open Trade kandi again." });
+    if (!row) return res.status(404).json({ error: "That trade code isn't active. Ask them to open PLUR Trade again." });
     if (row.status === "expired" || Date.parse(row.expires_at || "") < Date.now()) {
       await db().prepare(`UPDATE trade_offers SET status='expired' WHERE id=?`).run(row.id);
       return res.status(410).json({ error: "That trade code expired. Ask them to start a new one." });
@@ -489,7 +489,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     }
     const blocked = await blockedSet(req.user.id);
     if (blocked.has(Number(row.host_id))) {
-      return res.status(403).json({ error: "You can't trade kandi with this person." });
+      return res.status(403).json({ error: "You can't trade with this person." });
     }
     if (row.status === "joined" && Number(row.guest_id) === Number(req.user.id)) {
       const offer = await shapeOffer(db(), row, req.user.id, publicUser, blockedSet);
@@ -550,7 +550,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     if (row.status !== "joined") return res.status(400).json({ error: "Wait for the other person to join first." });
     const blocked = await blockedSet(req.user.id);
     const otherId = role === "host" ? row.guest_id : row.host_id;
-    if (blocked.has(Number(otherId))) return res.status(403).json({ error: "You can't trade kandi with this person." });
+    if (blocked.has(Number(otherId))) return res.status(403).json({ error: "You can't trade with this person." });
     const body = req.body || {};
     // A saved design may be named by id (the server then uses its own copy); either way the
     // design that gets stored on the offer is a snapshot, so later edits to the saved design
@@ -571,7 +571,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
       const own = await KD.ownedDesign(db(), req.user.id, designId);
       if (own) { await KD.touchUsed(db(), req.user.id, designId); savedInfo = { id: designId }; }
     } else if (body.saveAs != null && String(body.saveAs).trim() !== "" && body.saveAs !== false) {
-      const made = await KD.createDesign(db(), req.user.id, body.saveAs === true ? "My kandi" : body.saveAs, parsed.design);
+      const made = await KD.createDesign(db(), req.user.id, body.saveAs === true ? "My design" : body.saveAs, parsed.design);
       if (made.item) { await KD.touchUsed(db(), req.user.id, made.item.id); savedInfo = { id: made.item.id, name: made.item.name }; }
       else savedInfo = { error: made.error };
     }
@@ -630,13 +630,13 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
 
   app.get("/api/trades/items/:id", auth, async (req, res) => {
     const row = await db().prepare(`SELECT * FROM trade_items WHERE id=?`).get(String(req.params.id));
-    if (!row) return res.status(404).json({ error: "Kandi not found." });
+    if (!row) return res.status(404).json({ error: "Trade not found." });
     const isOwner = Number(row.owner_id) === Number(req.user.id);
-    if (!isOwner && Number(row.hidden)) return res.status(404).json({ error: "Kandi not found." });
+    if (!isOwner && Number(row.hidden)) return res.status(404).json({ error: "Trade not found." });
     if (!isOwner) {
       const blocked = await blockedSet(req.user.id);
       if (blocked.has(Number(row.owner_id)) || blocked.has(Number(row.from_id))) {
-        return res.status(404).json({ error: "Kandi not found." });
+        return res.status(404).json({ error: "Trade not found." });
       }
     }
     const from = await db().prepare(`SELECT * FROM users WHERE id=?`).get(row.from_id);
@@ -646,7 +646,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
   app.post("/api/trades/items/:id/hide", auth, async (req, res) => {
     const row = await db().prepare(`SELECT * FROM trade_items WHERE id=?`).get(String(req.params.id));
     if (!row || Number(row.owner_id) !== Number(req.user.id)) {
-      return res.status(404).json({ error: "Kandi not found." });
+      return res.status(404).json({ error: "Trade not found." });
     }
     const hidden = req.body && req.body.hidden != null ? Boolean(req.body.hidden) : !Number(row.hidden);
     await db().prepare(`UPDATE trade_items SET hidden=? WHERE id=?`).run(hidden ? 1 : 0, row.id);

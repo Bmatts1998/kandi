@@ -46,24 +46,26 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
     expect(cut, "truncated tab labels at " + width + "px: " + cut.join(", ")).toEqual([]);
   }
 
-  test("tabs: Home, Discover, Likes, Shows, Kandi, Map, Messages, Profile", async ({ page }) => {
+  test("tabs: Home, Discover, Likes, Shows, PLUR Trade, Map, Messages, Profile", async ({ page }) => {
     await login(page, "?nav=v2");
     await expect(page.locator("body")).toHaveClass(/nav-v2/);
     const tabs = page.locator(".tabbar .tab");
     await expect(tabs).toHaveCount(8);
-    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /Kandi/, /Map/, /Messages/, /Profile/]);
-    await expect(page.locator('.tabbar [data-id="kandi"]')).toBeVisible();
+    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Shows/, /PLUR Trade/, /Map/, /Messages/, /Profile/]);
+    await expect(page.locator('.tabbar [data-id="kandi"]')).toHaveText(/PLUR Trade/);
+    await expect(page.locator('.tabbar [data-id="kandi"]')).not.toHaveText(/Kandi/i);
     await expect(page.locator('.tabbar [data-id="matches"]')).toBeVisible();
     await assertTabsFit(page, 320);
     await assertTabsFit(page, 390);
     await assertTabsFit(page, 430);
   });
 
-  test("Kandi tab opens designs and trades and stays highlighted", async ({ page }) => {
+  test("PLUR Trade tab opens designs and trades and stays highlighted", async ({ page }) => {
     await login(page, "?nav=v2");
     await page.locator('.tabbar [data-id="kandi"]').click();
     await expect(page.locator('.tabbar [data-id="kandi"]')).toHaveClass(/on/);
-    await expect(page.locator(".page-title")).toHaveText(/Kandi/i);
+    await expect(page.locator(".page-title")).toHaveText(/PLUR Trade/);
+    await expect(page.locator(".page-title")).not.toHaveText(/Kandi/i);
     await expect(page.locator("#kandi-collection")).toBeVisible();
     await expect(page.locator("[data-act='trade-open']").first()).toBeVisible();
     await expect(page.locator(".kd-list")).toBeVisible();
@@ -130,7 +132,9 @@ test.describe("Nav v2 (iPhone WebKit)", () => {
     await expect(page.locator("body")).not.toHaveClass(/nav-v2/);
     const tabs = page.locator(".tabbar .tab");
     await expect(tabs).toHaveCount(8);
-    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Events/, /Kandi/, /Map/, /Chats/, /You/]);
+    await expect(tabs).toHaveText([/Home/, /Discover/, /Likes/, /Events/, /PLUR Trade/, /Map/, /Chats/, /You/]);
+    await expect(page.locator('.tabbar [data-id="kandi"]')).toHaveText(/PLUR Trade/);
+    await expect(page.locator('.tabbar [data-id="kandi"]')).not.toHaveText(/Kandi/i);
     await page.locator('.tabbar [data-id="kandi"]').click();
     await expect(page.locator('.tabbar [data-id="kandi"]')).toHaveClass(/on/);
     await expect(page.locator("#kandi-collection")).toBeVisible();

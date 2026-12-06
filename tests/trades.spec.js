@@ -38,13 +38,13 @@ test.describe("Digital kandi trades (iPhone WebKit)", () => {
     await clearNotices(page);
     await page.locator('[data-act="tab"][data-id="you"]').click();
     await expect(page.locator("#kandi-collection")).toBeVisible();
-    await expect(page.locator("#kandi-collection")).toContainText("Kandi collection");
-    await expect(page.locator("#kandi-collection")).toContainText("Trade kandi when you meet someone");
+    await expect(page.locator("#kandi-collection")).toContainText("PLUR Trade collection");
+    await expect(page.locator("#kandi-collection")).toContainText("Trade when you meet someone");
     await shot(page, "01-collection-empty.png", page.locator("#kandi-collection"));
 
     await page.locator('[data-act="trade-open"]').first().click();
     await expect(page.locator(".trade-overlay")).toBeVisible();
-    await expect(page.locator(".trade-overlay")).toContainText("Trade digital kandi");
+    await expect(page.locator(".trade-overlay")).toContainText("PLUR Trade");
     await shot(page, "02-trade-start.png");
 
     await page.locator('[data-act="trade-open-host"]').click();
@@ -98,7 +98,7 @@ test.describe("Digital kandi trades (iPhone WebKit)", () => {
     await page.locator('[data-act="trade-hide"]').click();
     await expect(page.locator(".kandi-sheet")).toContainText("Show on my profile");
 
-    // iOS client: Trade kandi is free, no Plus / prices
+    // iOS client: PLUR Trade is free, no Plus / prices
     const ios = await browser.newContext();
     await ios.addInitScript(() => { window.Capacitor = { getPlatform: () => "ios", isNativePlatform: () => true }; });
     const ip = await ios.newPage();
@@ -111,7 +111,7 @@ test.describe("Digital kandi trades (iPhone WebKit)", () => {
     await expect(ip.locator('[data-act="upgrade"]')).toHaveCount(0);
     await ip.getByRole("button", { name: "Settings", exact: true }).click();
     const body = ip.locator(".overlay");
-    await expect(body).toContainText("Trade kandi");
+    await expect(body).toContainText("PLUR Trade");
     await expect(body).not.toContainText("Upgrade to Raveheart Plus");
     await expect(body).not.toContainText("$");
     await ip.locator('.set-group [data-act="trade-open"]').click();

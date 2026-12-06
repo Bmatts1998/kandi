@@ -59,11 +59,11 @@ function oneOf(set, raw, fallback) {
 function parseDesign(raw) {
   let src = raw;
   if (typeof raw === "string") {
-    try { src = JSON.parse(raw); } catch { return { error: "Pick a kandi style and try again." }; }
+    try { src = JSON.parse(raw); } catch { return { error: "Pick a style and try again." }; }
   }
-  if (!src || typeof src !== "object" || Array.isArray(src)) return { error: "Pick a kandi style and try again." };
+  if (!src || typeof src !== "object" || Array.isArray(src)) return { error: "Pick a style and try again." };
   const style = String(src.style || "classic").toLowerCase();
-  if (!STYLES.has(style)) return { error: "That kandi style isn't available." };
+  if (!STYLES.has(style)) return { error: "That style isn't available." };
   const beads = [];
   const shapes = [];
   const list = Array.isArray(src.beads) ? src.beads : [];
@@ -75,7 +75,7 @@ function parseDesign(raw) {
     shapes.push(oneOf(SHAPES, shapeList[i], "round"));
     if (beads.length >= BEAD_MAX) break;
   }
-  if (beads.length < BEAD_MIN) return { error: "Add at least " + BEAD_MIN + " beads to your kandi." };
+  if (beads.length < BEAD_MIN) return { error: "Add at least " + BEAD_MIN + " beads to your design." };
   const word = clipWord(src.word);
   const message = clipMessage(src.message);
   const bad = contentRejected(word) || contentRejected(message);
@@ -137,7 +137,7 @@ function rowPublic(row) {
   if (!d) return null;
   return {
     id: row.id,
-    name: row.name || "My kandi",
+    name: row.name || "My design",
     design: d,
     createdAt: row.created_at || "",
     updatedAt: row.updated_at || "",
@@ -167,7 +167,7 @@ async function createDesign(db, userId, name, design) {
   }
   const id = newId();
   const now = isoNow();
-  const nm = clipName(name) || "My kandi";
+  const nm = clipName(name) || "My design";
   const bad = contentRejected(nm);
   if (bad) return { error: bad };
   await db.prepare(`INSERT INTO kandi_designs (id, user_id, name, design, created_at, updated_at, last_used_at) VALUES (?,?,?,?,?,?,'')`)
@@ -216,7 +216,7 @@ function installKandiDesigns({ app, getDb, auth }) {
     }
     let name = row.name;
     if (body.name != null) {
-      name = clipName(body.name) || row.name || "My kandi";
+      name = clipName(body.name) || row.name || "My design";
       const bad = contentRejected(name);
       if (bad) return res.status(400).json({ error: bad });
     }
@@ -230,7 +230,7 @@ function installKandiDesigns({ app, getDb, auth }) {
     if (!row) return res.status(404).json({ error: "Design not found." });
     const d = parseStoredDesign(row.design);
     if (!d) return res.status(400).json({ error: "That design can't be copied." });
-    const base = clipName(row.name) || "My kandi";
+    const base = clipName(row.name) || "My design";
     const nm = (base.length + 5 > NAME_MAX ? base.slice(0, NAME_MAX - 5).trim() : base) + " copy";
     const made = await createDesign(db(), req.user.id, nm, d);
     if (made.error) return res.status(400).json({ error: made.error });
