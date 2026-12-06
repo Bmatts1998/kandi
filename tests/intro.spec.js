@@ -1,6 +1,6 @@
 "use strict";
 
-// App-open intro (lasers, smoke, bass drop, heart logo). Nav v2 gate only, every open, about 2s, no skip.
+// App-open intro (lasers, smoke, heart logo, silent). Nav v2 gate only, every open, about 2s, no skip.
 const { test, expect } = require("@playwright/test");
 
 const INTRO = "#rh-intro";
@@ -118,20 +118,17 @@ test.describe("App-open intro", () => {
     expect(shown.mark).toBe(1);
   });
 
-  test("sound is synthesized (no audio files), hits on the opening flash, and stays quiet", async ({ page }) => {
-    await page.goto("/?nav=v1");
-    const stats = await page.evaluate(async () => {
-      const sr = 22050;
-      const oc = new OfflineAudioContext(1, sr * 2, sr);
-      window.KandiIntro.buildSound(oc, oc.destination, 0);
-      const d = (await oc.startRendering()).getChannelData(0);
-      let peak = 0, head = 0, tail = 0;
-      for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); peak = Math.max(peak, v); if (i < sr * 0.2) head = Math.max(head, v); else if (i > sr * 0.8) tail = Math.max(tail, v); }
-      return { peak, head, tail };
+  test("plays silently: no Web Audio on open", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__audioStarted = 0;
+      const wrap = (C) => C && new Proxy(C, { construct(target, args) { window.__audioStarted += 1; return new target(...args); } });
+      if (window.AudioContext) window.AudioContext = wrap(window.AudioContext);
+      if (window.webkitAudioContext) window.webkitAudioContext = wrap(window.webkitAudioContext);
     });
-    expect(stats.peak).toBeGreaterThan(0.2); // audible
-    expect(stats.peak).toBeLessThan(0.6);    // not ear-splitting (about -4.4 dBFS or lower)
-    expect(stats.head).toBe(stats.peak);     // the drop is right at the start, with the flash
-    expect(stats.tail).toBeLessThan(stats.peak / 4);
+    await page.goto("/?nav=v2");
+    await expect(page.locator(INTRO)).toBeVisible();
+    await expect(page.locator(INTRO)).toHaveCount(0, { timeout: 4000 });
+    expect(await page.evaluate(() => window.__audioStarted)).toBe(0);
+    expect(await page.evaluate(() => typeof window.KandiIntro.buildSound)).toBe("undefined");
   });
 });
