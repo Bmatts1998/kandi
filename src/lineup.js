@@ -3,7 +3,8 @@
 // Show lineup box (DAT-92): pure helpers shared by the server, the importer, and tests.
 // Rules:
 //  - Never invent set times. A set time that equals the show's start/doors time is a
-//    placeholder from an old importer rule, so it reads as "untimed".
+//    placeholder from an old importer rule, so it reads as "untimed" — unless it is
+//    the first slot of a posted timetable with several distinct official times.
 //  - One lineup entry per artist, in billing order (headliners first).
 
 const TZ = "America/Denver";
@@ -13,19 +14,37 @@ function ms(iso) {
   return Number.isFinite(t) ? t : NaN;
 }
 
-// True when a set's start time is really just the show's own start time.
-function isPlaceholderTime(setStartsAt, eventStartsAt) {
+// Collect start times from a lineup (starts_at or startsAt).
+function startTimesOf(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((r) => {
+    if (typeof r === "string") return r;
+    return (r && (r.starts_at || r.startsAt)) || "";
+  }).filter(Boolean);
+}
+
+// True when a set's start time is really just the show's own start time, and
+// it is not part of a posted timetable. A lone time that equals the show start,
+// or a list where every time equals the show start, is a leftover placeholder.
+// When several official times are posted and at least one differs from the show
+// start, the first slot is a real set and should show.
+function isPlaceholderTime(setStartsAt, eventStartsAt, siblingStarts) {
   if (!setStartsAt || !eventStartsAt) return false;
   const a = ms(setStartsAt);
   const b = ms(eventStartsAt);
-  return Number.isFinite(a) && Number.isFinite(b) && a === b;
+  if (!(Number.isFinite(a) && Number.isFinite(b) && a === b)) return false;
+  const times = startTimesOf(siblingStarts).map(ms).filter(Number.isFinite);
+  if (times.length >= 2 && times.some((t) => t !== b)) return false;
+  return true;
 }
 
 // Imported rows only: a person (admin or member) who typed a time meant it.
-function cleanSetTimes(row, eventStartsAt) {
+// siblingRows is the rest of that show's lineup, used to tell a real first
+// slot in a posted timetable from a lone placeholder.
+function cleanSetTimes(row, eventStartsAt, siblingRows) {
   const src = String(row && row.source || "");
   if (src !== "import") return { starts_at: row.starts_at || "", ends_at: row.ends_at || "" };
-  if (isPlaceholderTime(row.starts_at, eventStartsAt)) return { starts_at: "", ends_at: "" };
+  if (isPlaceholderTime(row.starts_at, eventStartsAt, siblingRows)) return { starts_at: "", ends_at: "" };
   return { starts_at: row.starts_at || "", ends_at: row.ends_at || "" };
 }
 
@@ -251,7 +270,7 @@ function createLineupNotifier({ getDb, push, log, intervalMs }) {
         const ev = await db().prepare(`SELECT * FROM events WHERE id=?`).get(eventId);
         if (!ev || String(ev.status || "active") === "removed" || !eventIsListed(ev, now || Date.now())) continue;
         const rows = await db().prepare(`SELECT * FROM sets_lineup WHERE event_id=? AND status='approved'`).all(eventId);
-        const timed = rows.filter((r) => cleanSetTimes(r, ev.starts_at).starts_at);
+        const timed = rows.filter((r) => cleanSetTimes(r, ev.starts_at, rows).starts_at);
         if (!timed.length) continue;
         for (const uid of users) {
           const stamp = new Date(now || Date.now()).toISOString();
@@ -390,6 +409,7 @@ module.exports = {
   TZ,
   isPlaceholderTime,
   cleanSetTimes,
+  startTimesOf,
   normName,
   splitNames,
   aegArtists,

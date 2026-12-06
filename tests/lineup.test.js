@@ -29,6 +29,24 @@ describe("lineup helpers", () => {
     assert.equal(L.cleanSetTimes(real, START).starts_at, "2027-03-20T23:30:00-06:00");
   });
 
+  test("a first slot that equals the show start still shows in a posted timetable", () => {
+    const nine = "2027-03-20T23:00:00-06:00";
+    const ten = "2027-03-21T00:00:00-06:00";
+    const times = [START, nine, ten];
+    assert.equal(L.isPlaceholderTime(START, START, times), false);
+    assert.equal(L.isPlaceholderTime(nine, START, times), false);
+    const rows = times.map((t) => ({ source: "import", starts_at: t, ends_at: "" }));
+    assert.equal(L.cleanSetTimes(rows[0], START, rows).starts_at, START);
+    assert.equal(L.cleanSetTimes(rows[1], START, rows).starts_at, nine);
+  });
+
+  test("a lone time or all times equal to the show start stay placeholders", () => {
+    assert.equal(L.isPlaceholderTime(START, START, [START]), true);
+    assert.equal(L.isPlaceholderTime(START, START, [START, START, START]), true);
+    const same = [START, START].map((t) => ({ source: "import", starts_at: t, ends_at: "" }));
+    assert.equal(L.cleanSetTimes(same[0], START, same).starts_at, "");
+  });
+
   test("AEG headliners and supporting text become separate artists", () => {
     const r = L.aegArtists({
       headliners: '<a href="/a">Virtual Riot</a> &amp; <a href="/b">Blanke</a>',

@@ -1172,10 +1172,6 @@ function applyPageSetTimes(ev, html) {
   for (const row of rows) {
     const startsAt = parseSetDateTime(row.start, ev.startsAt) || "";
     const endsAt = parseSetDateTime(row.end, ev.startsAt) || "";
-    if (startsAt && ev.startsAt && lineupLib.isPlaceholderTime(startsAt, ev.startsAt) && rows.filter((r) => r.start).length < 2) {
-      // A single time that is just the show start is not a timetable.
-      continue;
-    }
     lineup.push({
       artist: row.artist,
       stage: row.stage || "",
@@ -1183,7 +1179,10 @@ function applyPageSetTimes(ev, html) {
       endsAt,
     });
   }
-  const timed = lineup.filter((s) => s.startsAt && !lineupLib.isPlaceholderTime(s.startsAt, ev.startsAt));
+  const siblingStarts = lineupLib.startTimesOf(lineup);
+  // A lone show-start time, or a list where every time equals the show start, is
+  // not a timetable. A real first slot in a posted timetable is kept.
+  const timed = lineup.filter((s) => s.startsAt && !lineupLib.isPlaceholderTime(s.startsAt, ev.startsAt, siblingStarts));
   if (!timed.length) return 0;
   const existing = Array.isArray(ev.lineup) ? ev.lineup.filter((s) => s && (s.startsAt || s.starts_at)) : [];
   if (timed.length >= existing.length) ev.lineup = lineup;

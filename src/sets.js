@@ -170,8 +170,8 @@ function compactSet(row, extra) {
   };
 }
 
-function withCleanTimes(row, eventStartsAt) {
-  const t = lineup.cleanSetTimes(row, eventStartsAt);
+function withCleanTimes(row, eventStartsAt, siblingRows) {
+  const t = lineup.cleanSetTimes(row, eventStartsAt, siblingRows);
   return { ...row, starts_at: t.starts_at, ends_at: t.ends_at };
 }
 
@@ -214,7 +214,8 @@ function lineupFromSource(ev, raw) {
     ? ev.lineup.map((s, i) => normalizeIncomingSet(s, ev, i)).filter(Boolean)
     : [];
   const base = fromRaw.length ? fromRaw : timedCurated;
-  const realTimed = base.filter((s) => s.startsAt && !lineup.isPlaceholderTime(s.startsAt, ev && ev.startsAt));
+  const siblingStarts = lineup.startTimesOf(base);
+  const realTimed = base.filter((s) => s.startsAt && !lineup.isPlaceholderTime(s.startsAt, ev && ev.startsAt, siblingStarts));
   const seeds = realTimed.length ? realTimed : [];
   const out = seeds.slice();
   const have = new Set(out.map((s) => lineup.normName(s.artist)));
@@ -390,19 +391,22 @@ async function syncImportedSets(db, events) {
     }
     const keep = new Set();
     const idByArtist = new Map();
+    const desiredStarts = lineup.startTimesOf(desired);
+    const existingStarts = lineup.startTimesOf(existing);
+    const siblingStarts = desiredStarts.length ? desiredStarts : existingStarts;
     for (const item of desired) {
       const nk = lineup.normName(item.artist);
       const cands = byArtist.get(nk) || [];
       const human = cands.find((r) => r.source !== "import" && r.status !== "rejected");
       const imp = cands.find((r) => r.source === "import");
       const row = human || imp || null;
-      const realStart = item.startsAt && !lineup.isPlaceholderTime(item.startsAt, ev.startsAt) ? item.startsAt : "";
+      const realStart = item.startsAt && !lineup.isPlaceholderTime(item.startsAt, ev.startsAt, siblingStarts) ? item.startsAt : "";
       const realEnd = realStart ? (item.endsAt || "") : "";
       if (row) {
         keep.add(Number(row.id));
         idByArtist.set(nk, Number(row.id));
         if (row.source === "import") {
-          const nextStart = realStart || (lineup.isPlaceholderTime(row.starts_at, ev.startsAt) ? "" : (row.starts_at || ""));
+          const nextStart = realStart || (lineup.isPlaceholderTime(row.starts_at, ev.startsAt, siblingStarts) ? "" : (row.starts_at || ""));
           const nextEnd = realStart ? realEnd : (nextStart ? (row.ends_at || "") : "");
           if (row.starts_at && !nextStart) cleared += 1;
           await db.prepare(`
@@ -519,8 +523,8 @@ function relationForViewer(uid, maps) {
 async function loadEventSets(db, ev, viewer, extras) {
   const { blocked, publicUser, visibleInMode, mode, liked, passed } = extras || {};
   const blockedSet = blocked || new Set();
-  const rows = (await db.prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id))
-    .map((r) => withCleanTimes(r, ev.starts_at || ev.startsAt));
+  const rawSets = await db.prepare(`SELECT * FROM sets_lineup WHERE event_id=?`).all(ev.id);
+  const rows = rawSets.map((r) => withCleanTimes(r, ev.starts_at || ev.startsAt, rawSets));
   const approved = rows.filter((r) => r.status === "approved").sort(sortSets);
   const pending = rows.filter((r) => r.status === "pending").sort(sortSets);
   let evArtists = [];
@@ -596,8 +600,13 @@ async function attachSetsToEvents(db, events, viewer, extras) {
   const ids = events.map((e) => e.id);
   const placeholders = ids.map(() => "?").join(",");
   const startById = new Map(events.map((e) => [e.id, e.startsAt]));
-  const rows = (await db.prepare(`SELECT * FROM sets_lineup WHERE event_id IN (${placeholders}) AND status='approved'`).all(...ids))
-    .map((r) => withCleanTimes(r, startById.get(r.event_id)));
+  const rawSets = await db.prepare(`SELECT * FROM sets_lineup WHERE event_id IN (${placeholders}) AND status='approved'`).all(...ids);
+  const siblingsByEvent = new Map();
+  for (const r of rawSets) {
+    if (!siblingsByEvent.has(r.event_id)) siblingsByEvent.set(r.event_id, []);
+    siblingsByEvent.get(r.event_id).push(r);
+  }
+  const rows = rawSets.map((r) => withCleanTimes(r, startById.get(r.event_id), siblingsByEvent.get(r.event_id)));
   const notifyMap = await loadNotifyMap(db, viewer && viewer.id, ids);
   if (!rows.length) {
     for (const ev of events) {
@@ -689,8 +698,13 @@ async function catchingSetIdsForUser(db, userId, { approvedOnly = true } = {}) {
        FROM sets_catching c JOIN sets_lineup s ON s.id=c.set_id JOIN events e ON e.id=s.event_id
        WHERE c.user_id=?${approvedOnly ? " AND s.status='approved'" : ""}`;
   const rows = await db.prepare(sql).all(userId);
+  const siblingsByEvent = new Map();
+  for (const r of rows) {
+    if (!siblingsByEvent.has(r.event_id)) siblingsByEvent.set(r.event_id, []);
+    siblingsByEvent.get(r.event_id).push(r);
+  }
   return rows.map((r) => {
-    const t = lineup.cleanSetTimes(r, r.event_starts_at);
+    const t = lineup.cleanSetTimes(r, r.event_starts_at, siblingsByEvent.get(r.event_id));
     return { ...r, starts_at: t.starts_at, ends_at: t.ends_at };
   });
 }
@@ -1000,8 +1014,13 @@ function installSets({
         ORDER BY s.created_at DESC, s.id DESC
       `).all(status);
     }
+    const siblingsByEvent = new Map();
+    for (const r of rows) {
+      if (!siblingsByEvent.has(r.event_id)) siblingsByEvent.set(r.event_id, []);
+      siblingsByEvent.get(r.event_id).push(r);
+    }
     res.json({
-      sets: rows.map((r) => compactSet(withCleanTimes(r, r.event_starts_at), {
+      sets: rows.map((r) => compactSet(withCleanTimes(r, r.event_starts_at, siblingsByEvent.get(r.event_id)), {
         eventName: r.event_name,
         eventVenue: r.venue,
         eventDate: r.date_label,
