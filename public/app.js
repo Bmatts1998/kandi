@@ -2953,6 +2953,7 @@
     await refreshAll();
     if (state.me) render();
     await openPendingShow();
+    await openPendingMap();
     if (pushState.pending) pushOpen(pushState.pending);
     // Shared links: /?post=123 opens the post, /?u=5 opens a profile.
     // Stripe Checkout returns to /?billing=success|cancel.
@@ -2994,6 +2995,7 @@
     if (data.locationShare !== undefined) state.locationShare = data.locationShare;
     if (data.genreCatalog) state.genreCatalog = data.genreCatalog;
     else if (data.genres) state.genreCatalog = data.genres;
+    if (data.launchBanner) state.launchBanner = data.launchBanner;
     if (state.me) setDiscoverMode(state.discoverMode || readStoredDiscoverMode(), true);
   }
   // After a refresh or re-login mid-onboarding, pick up where they left off instead of step 1.
@@ -5114,11 +5116,72 @@
     if (month < mo || (month === mo && day < da)) age -= 1;
     return age;
   }
+  function launchBannerPayload() {
+    return (state.authConfig && state.authConfig.launchBanner)
+      || state.launchBanner
+      || (window.KandiLaunchBanner ? { enabled: false, version: KandiLaunchBanner.VERSION, text: KandiLaunchBanner.TEXT } : { enabled: false, version: "1", text: "" });
+  }
+  function launchBannerHtml(opts) {
+    const LB = window.KandiLaunchBanner;
+    if (!LB) return "";
+    const payload = launchBannerPayload();
+    if (!LB.visible({
+      enabled: Boolean(payload.enabled),
+      version: payload.version || LB.VERSION,
+      hidden: Boolean(state.launchBannerHidden),
+    })) return "";
+    return LB.html({ text: payload.text || LB.TEXT, esc, site: Boolean(opts && opts.site) });
+  }
+  function rememberOpenMap() {
+    state.pendingMap = true;
+    try { sessionStorage.setItem("rh-open-map", "1"); } catch (_) {}
+  }
+  function mapDeepLinkRequested() {
+    if (state.pendingMap) return true;
+    try {
+      if (sessionStorage.getItem("rh-open-map") === "1") return true;
+      if (new URLSearchParams(location.search).get("tab") === "map") return true;
+    } catch (_) {}
+    return false;
+  }
+  function clearOpenMap() {
+    state.pendingMap = false;
+    try { sessionStorage.removeItem("rh-open-map"); } catch (_) {}
+  }
+  async function openMapTab() {
+    if (state.storyViewer) { try { stopStoryPlayback(); } catch (_) {} state.storyViewer = null; }
+    if (state.overlay && state.overlay.type === "chat") { try { leaveOpenChat(); } catch (_) {} }
+    state.chatSheet = null; state.chatLightbox = null; state.photoViewer = null;
+    if (state.tab !== "matches" && state.tab !== "map") state.navReturn = state.tab;
+    state.tab = "map"; state.overlay = null; state.badgeSheet = null;
+    state.tabLoading = "map"; state.tabLoadingAt = Date.now();
+    render();
+    const scroller = document.querySelector(".screen > .scroll");
+    if (scroller) scroller.scrollTop = 0;
+    if (CM) await CM.open();
+    if (state.tabLoading === "map") state.tabLoading = null;
+    if (state.tab === "map") render();
+  }
+  async function openPendingMap() {
+    if (!mapDeepLinkRequested()) return false;
+    if (!state.me || state.view !== "app") return false;
+    clearOpenMap();
+    try {
+      const qs = new URLSearchParams(location.search);
+      if (qs.get("tab") === "map") {
+        qs.delete("tab");
+        const next = qs.toString();
+        history.replaceState({}, "", (location.pathname || "/") + (next ? "?" + next : ""));
+      }
+    } catch (_) {}
+    await openMapTab();
+    return true;
+  }
   function viewAuth() {
     const mode = state.overlay && state.overlay.type === "signup" ? "signup" : (state.overlay && state.overlay.type === "forgot" ? "forgot" : "login");
     const cfg = state.authConfig || {};
     if (mode === "forgot") {
-      return `<div class="screen splash top-pad"><div class="inner auth-card">
+      return `<div class="screen splash top-pad">${launchBannerHtml({ site: true })}<div class="inner auth-card">
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       <h2 class="h2" style="margin-top:18px">Forgot your password?</h2>
@@ -5130,7 +5193,7 @@
       <button class="btn ghost" data-act="show-login" style="margin-top:8px">Back to log in</button>
     </div></div>`;
     }
-    return `<div class="screen splash top-pad"><div class="inner auth-card">
+    return `<div class="screen splash top-pad">${launchBannerHtml({ site: true })}<div class="inner auth-card">
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       <p class="tagline">Rave friends &amp; dating.</p>
@@ -5828,6 +5891,7 @@
       <button class="${!following ? "on" : ""}" data-act="feed-tab" data-id="popular">Popular</button>
     </div>`;
     html += `<div class="scroll">`;
+    html += launchBannerHtml();
     const tonight = v2 && KP ? KP.tonightHtml("home") : "";
     if (tonight) html += tonight;
     html += storyBarHtml();
@@ -8204,9 +8268,23 @@
         if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
         state.overlay = null;
         if (state.view === "app") await refreshAll();
+        await openPendingShow();
+        await openPendingMap();
         render(); return;
       }
       if (act === "dismiss-photo-nudge") { localStorage.setItem("kandi-hide-photo-nudge", "1"); render(); return; }
+      if (act === "dismiss-launch-banner") {
+        const LB = window.KandiLaunchBanner;
+        const payload = launchBannerPayload();
+        if (LB) LB.dismiss(null, payload.version || LB.VERSION);
+        state.launchBannerHidden = true;
+        render(); return;
+      }
+      if (act === "launch-banner-open") {
+        rememberOpenMap();
+        if (state.me && state.view === "app") await openPendingMap();
+        return;
+      }
       if (act === "open-genre") {
         const gid = id || "all";
         if (!gid || gid === "all") return;
@@ -8438,6 +8516,8 @@
         connectWs();
         render();
         if (state.view === "onboard") await loadEvents(); else await refreshAll();
+        await openPendingShow();
+        await openPendingMap();
         render(); return;
       }
       if (act === "verify-resend" || act === "verify-change-email") {
@@ -8483,6 +8563,8 @@
         connectWs();
         render();
         if (state.view === "onboard") await loadEvents(); else await refreshAll();
+        await openPendingShow();
+        await openPendingMap();
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
         if (await maybeOpenAdmin()) return;
@@ -8531,6 +8613,7 @@
         render();
         if (state.view === "onboard") await loadEvents(); else await refreshAll();
         await openPendingShow();
+        await openPendingMap();
         if (await maybeOpenAdmin()) return;
         maybeShowAmbassadorNotice();
         render(); return;
@@ -8554,6 +8637,8 @@
           connectWs();
           render();
           if (state.view === "onboard") await loadEvents(); else await refreshAll();
+          await openPendingShow();
+          await openPendingMap();
           return;
         }
         render(); return;
@@ -8905,7 +8990,7 @@
       if (act === "onboard-next") {
         state.cityChanging = false;
         if (state.onboardStep < 6) { state.onboardStep += 1; if (state.onboardStep === 3 && !state.events.length) await loadEvents(); render(); return; }
-        state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); maybeShowAmbassadorNotice(); render(); return;
+        state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); await openPendingMap(); maybeShowAmbassadorNotice(); render(); return;
       }
       if (act === "city-pick") { await pickHomeCity(el.getAttribute("data-ctx") || "onboard", el.getAttribute("data-label") || ""); return; }
       if (act === "city-use-location") { await useLocationForCity(el.getAttribute("data-ctx") || "onboard"); return; }
@@ -10231,7 +10316,7 @@
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "venue-map-open", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
-    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel",
+    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-launch-banner", "launch-banner-open", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",

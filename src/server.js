@@ -50,6 +50,7 @@ const policyPages = require("./policy-pages");
 const ticketLinks = require("./ticket-links");
 const ticketRefresh = require("./ticket-refresh");
 const founding = require("./founding");
+const launchBanner = require("../public/launch-banner.js");
 const iap = require("./iap");
 const mailer = require("./email");
 const songs = require("./song");
@@ -830,6 +831,7 @@ app.get("/api/me", auth, async (req, res) => {
     genreCatalog: genreCatalog(),
     // Five-tab nav + visual cleanup for everyone (default off: only iOS build 13+ gets it).
     navV2: process.env.NAV_V2 === "1",
+    launchBanner: launchBanner.publicState(),
   });
 });
 
@@ -2066,7 +2068,12 @@ app.get("/api/music/search", auth, async (req, res) => {
 
 app.get("/api/auth/config", (_req, res) => {
   const st = mailer.status();
-  res.json({ emailRequired: true, emailVerification: st.verificationActive, passwordReset: st.canSend });
+  res.json({
+    emailRequired: true,
+    emailVerification: st.verificationActive,
+    passwordReset: st.canSend,
+    launchBanner: launchBanner.publicState(),
+  });
 });
 
 // Resend the confirmation email, optionally fixing a typo in the address first.

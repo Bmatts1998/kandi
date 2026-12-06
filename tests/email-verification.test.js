@@ -80,7 +80,10 @@ describe("production with no email provider (today's live setup)", () => {
   test("sign-up requires a valid, unique email but does not lock the account", async () => {
     const call = client(srv.base);
     const cfg = await call("GET", "/api/auth/config");
-    assert.deepEqual(cfg.data, { emailRequired: true, emailVerification: false, passwordReset: false });
+    assert.equal(cfg.data.emailRequired, true);
+    assert.equal(cfg.data.emailVerification, false);
+    assert.equal(cfg.data.passwordReset, false);
+    assert.equal(cfg.data.launchBanner.enabled, false);
     let r = await call("POST", "/api/signup", signupBody("noemail1"));
     assert.equal(r.status, 400);
     assert.match(r.data.error, /email/i);
