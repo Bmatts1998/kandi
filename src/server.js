@@ -60,6 +60,7 @@ const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
+const { installShowFriends } = require("./show-friends");
 const { installSafety } = require("./safety");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
@@ -782,6 +783,7 @@ async function deleteAccountData(user) {
   try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   await showCrew.deleteUserCrewData(db, id);
   try { await friendRequests.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
+  try { await showFriends.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
   try { await billing.cancelStripeForUser(user, billing.getConfig()); } catch (err) {
     console.error("Stripe cancel on account delete failed:", err && err.message);
   }
@@ -1707,6 +1709,7 @@ app.post("/api/events/:id/going", auth, async (req, res) => {
     return res.status(410).json({ error: "This show has already ended.", code: "event_ended" });
   }
   const result = await setRsvp(db, req.user, ev, { going, openToMeet: going ? undefined : false });
+  if (!going) await showFriends.leaveShow(req.user.id, ev);
   engagement.scheduleRefresh();
   const me = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
   const goingIds = (await db.prepare(`SELECT event_id FROM event_going WHERE user_id=?`).all(req.user.id)).map((r) => r.event_id);
@@ -2285,6 +2288,15 @@ const friendRequests = installFriendRequests({
   publicUser,
   blockedSet,
   broadcastToUser: (...args) => broadcastToUser(...args),
+  blockIfSelfieRequired,
+});
+// Add a friend at a show: Scan to add (personal QR) and Here now. See src/show-friends.js.
+const showFriends = installShowFriends({
+  app,
+  getDb: () => db,
+  auth,
+  blockedSet,
+  friendRequests,
   blockIfSelfieRequired,
 });
 // Find My Crew (per-show crews). See src/show-crew.js for the reusable API.

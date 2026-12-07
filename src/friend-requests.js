@@ -201,32 +201,42 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
       toId = Number(inviter.id);
     }
     if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return res.status(400).json({ error: "Pick someone to add." });
+    const out = await sendRequest(me, toId);
+    res.status(out.status).json(out.body);
+  });
+
+  // Shared by "Add friend", invite codes, Scan to add and Here now. Returns { status, body }.
+  async function sendRequest(me, toId) {
+    await ensureTables();
+    toId = Number(toId);
+    if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return { status: 400, body: { error: "Pick someone to add." } };
     if (!rateOk("freq-h:" + me.id, 10, 3600000) || !rateOk("freq-d:" + me.id, 30, 86400000)) {
-      return res.status(429).json({ error: "That's a lot of friend requests. Try again later." });
+      return { status: 429, body: { error: "That's a lot of friend requests. Try again later." } };
     }
     const other = await getUser(toId);
     const blocked = await blockedSet(me.id);
     const st = other ? await stateFor(me, other, blocked) : null;
-    if (!st) return res.status(404).json({ error: "That person isn't available." });
-    if (st.state === "matched") return res.json({ ok: true, state: "matched", matchId: st.matchId, person: compactPerson(publicUser, other) });
-    if (st.state === "pending_out") return res.json({ ok: true, state: "pending_out", person: compactPerson(publicUser, other) });
+    if (!st) return { status: 404, body: { error: "That person isn't available." } };
+    const ok = (body) => ({ status: 200, body: Object.assign({ ok: true }, body) });
+    if (st.state === "matched") return ok({ state: "matched", matchId: st.matchId, person: compactPerson(publicUser, other) });
+    if (st.state === "pending_out") return ok({ state: "pending_out", person: compactPerson(publicUser, other) });
     if (st.state === "pending_in") {
       // They already asked you; adding them back is accepting.
       const m = await makeFriends(me, other);
       broadcastToUser(other.id, { type: "match", user: publicUser(me), matchId: m.id, matchKind: "friend" });
-      return res.json({ ok: true, state: "matched", matchId: m.id, person: compactPerson(publicUser, other) });
+      return ok({ state: "matched", matchId: m.id, person: compactPerson(publicUser, other) });
     }
     const pendingOut = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE from_id=? AND status='pending'`).get(me.id);
     if (Number(pendingOut && pendingOut.c) >= MAX_PENDING_OUT) {
-      return res.status(429).json({ error: "You have a lot of requests waiting. Wait for some to be answered." });
+      return { status: 429, body: { error: "You have a lot of requests waiting. Wait for some to be answered." } };
     }
     const pendingIn = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE to_id=? AND status='pending'`).get(other.id);
-    if (Number(pendingIn && pendingIn.c) >= MAX_PENDING_IN) return res.json({ ok: true, state: "pending_out", person: compactPerson(publicUser, other) });
+    if (Number(pendingIn && pendingIn.c) >= MAX_PENDING_IN) return ok({ state: "pending_out", person: compactPerson(publicUser, other) });
     await db().prepare(`DELETE FROM friend_requests WHERE from_id=? AND to_id=?`).run(me.id, other.id);
     await db().prepare(`INSERT INTO friend_requests (from_id, to_id, status, created_at) VALUES (?,?,?,?)`).run(me.id, other.id, "pending", new Date().toISOString());
     broadcastToUser(other.id, { type: "friend-request", from: compactPerson(publicUser, me) });
-    res.json({ ok: true, state: "pending_out", person: compactPerson(publicUser, other) });
-  });
+    return ok({ state: "pending_out", person: compactPerson(publicUser, other) });
+  }
 
   app.post("/api/friends/requests/:fromId/respond", auth, async (req, res) => {
     await ensureTables();
@@ -273,7 +283,7 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     await db().prepare(`DELETE FROM friend_requests WHERE from_id=? OR to_id=?`).run(Number(userId), Number(userId));
   }
 
-  return { ensureTables, notifications, deleteUserData };
+  return { ensureTables, notifications, deleteUserData, sendRequest, stateFor, compact: (u, extra) => compactPerson(publicUser, u, extra) };
 }
 
 module.exports = { installFriendRequests };

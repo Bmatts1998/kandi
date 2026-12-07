@@ -1728,6 +1728,7 @@
         <div class="pf-actions-row">
           <button type="button" class="btn sm ghost" data-act="open-composer" data-id="you">New post</button>
           <button type="button" class="btn sm ghost" data-act="trade-open">Trade</button>
+          <button type="button" class="btn sm ghost" data-act="sf-open-code">My code</button>
           ${hidePurchases() ? "" : `<button type="button" class="btn sm ghost" data-act="upgrade">${navV2() ? "Plus" : "Raveheart Plus"}</button>`}
         </div></div>`;
     } else if (opts.actionsHtml) {
@@ -2063,7 +2064,7 @@
       <div class="rsvp-item"><div class="grow"><div class="rsvp-label">Open to meet up</div>
         <div class="tiny">Let people at this show know they can say hi</div></div>
         <button type="button" class="toggle${e.imOpenToMeet ? " on" : ""}" data-act="toggle-meet" data-id="${esc(e.id)}" aria-pressed="${e.imOpenToMeet ? "true" : "false"}" aria-label="Open to meet up"><i></i></button></div>
-    </div>`;
+    </div>${window.KandiShowFriends ? KandiShowFriends.eventEntryHtml(e) : ""}`;
   }
   function hasLiked(id) {
     const n = Number(id);
@@ -6127,6 +6128,7 @@
         `<button type="button" class="btn sm primary" data-act="friend-accept" data-id="${r.from.id}">Accept</button><button type="button" class="btn sm ghost" data-act="friend-decline" data-id="${r.from.id}">Not now</button>`, undefined, true)).join("");
     }
     html += `<div class="label">Add a friend</div>
+      ${window.KandiShowFriends ? KandiShowFriends.friendsButtonsHtml() : ""}
       <div class="row friend-search"><input type="search" data-field="friendSearch" enterkeyhint="search" aria-label="Find a friend" placeholder="Name or exact @username" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" value="${esc(state.drafts.friendSearch || "")}" />
         <button type="button" class="btn sm primary" data-act="friend-search">Search</button></div>`;
     if (state.friendErr) html += `<div class="err">${esc(state.friendErr)}</div>`;
@@ -6976,6 +6978,10 @@
     if (o.type === "prefsCard") return viewPrefsCard();
     if (o.type === "showCrew") return SC ? SC.overlayHtml(o) : "";
     if (o.type === "venueMap") return SC ? SC.venueMapOverlayHtml(o) : "";
+    if (window.KandiShowFriends) {
+      const sfHtml = KandiShowFriends.overlayHtml(state);
+      if (sfHtml) return sfHtml;
+    }
     if (window.KandiTrades && KandiTrades.overlayHtml) {
       const tradeHtml = KandiTrades.overlayHtml(state);
       if (tradeHtml) return tradeHtml;
@@ -7845,6 +7851,9 @@
     });
     hydrateLazy(root);
     try { hydrateCityPickers(); } catch (_) {}
+    if (window.KandiShowFriends) {
+      try { KandiShowFriends.afterRender(); } catch (_) {}
+    }
     if (window.KandiTrades && KandiTrades.afterRender) {
       try { KandiTrades.afterRender(); } catch (_) {}
     }
@@ -7939,6 +7948,9 @@
       setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
       render();
       return;
+    }
+    if (window.KandiShowFriends && act && act.indexOf("sf-") === 0) {
+      try { if (await KandiShowFriends.handle(act, el)) return; } catch (err) { toast((err && err.message) || "Something went wrong.", "err"); return; }
     }
     if (window.KandiTrades && KandiTrades.handle) {
       const used = await KandiTrades.handle(act, el, extra, id);
@@ -10470,7 +10482,7 @@
     if (actEl.disabled || actEl.getAttribute("aria-disabled") === "true") return;
     e.preventDefault();
     const act = actEl.getAttribute("data-act");
-    if (INSTANT.has(act) || (window.KandiTrades && KandiTrades.INSTANT && KandiTrades.INSTANT.has(act))) { handle(act, actEl); return; }
+    if (INSTANT.has(act) || (window.KandiTrades && KandiTrades.INSTANT && KandiTrades.INSTANT.has(act)) || (window.KandiShowFriends && KandiShowFriends.INSTANT.has(act))) { handle(act, actEl); return; }
     const key = act + ":" + (actEl.getAttribute("data-id") || "");
     if (busyActs.has(key)) return; // ignore double taps while the first one is still working
     busyActs.add(key);
@@ -11149,6 +11161,9 @@
   });
   if (window.KandiTrades && KandiTrades.attach) {
     KandiTrades.attach({ getState: () => state, api, esc, toast, render, personAvatar, personName, timeAgo });
+  }
+  if (window.KandiShowFriends && KandiShowFriends.attach) {
+    KandiShowFriends.attach({ getState: () => state, api, esc, toast, render, personAvatar });
   }
   boot();
 })();
