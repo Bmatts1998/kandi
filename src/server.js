@@ -2591,6 +2591,7 @@ async function boot() {
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);
+    try { const ps = push.status(); console.log(`[push] status enabled=${ps.enabled} ios=${ps.ios} android=${ps.android} active=${ps.active}`); } catch (_) {}
     if (objectStore.enabled()) {
       console.log("object-store: enabled (uploads go to the configured bucket)");
       objectStore.applyBucketCorsOnce();

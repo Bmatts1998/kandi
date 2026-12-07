@@ -346,15 +346,16 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
   // Called for every websocket event. `online` means the person has the app open and visible.
   async function notify(userId, payload, ctx) {
     try {
-      if (!active) return { skipped: "off" };
       userId = Number(userId);
       const note0 = describeEvent(payload, {});
       if (!note0) return { skipped: "type" };
+      const kind = note0.kind || note0.data && note0.data.type || "event";
+      if (!active) { log("skipped", "off", "user", userId, "type", kind); return { skipped: "off" }; }
       if (note0.actorId === userId) return { skipped: "self" };
-      if (ctx && ctx.online) return { skipped: "online" };
+      if (ctx && ctx.online) { log("skipped", "app-visible", "user", userId, "type", kind); return { skipped: "online" }; }
       const row = await db().prepare(`SELECT id, push_enabled FROM users WHERE id=?`).get(userId);
       if (!row) return { skipped: "nouser" };
-      if (row.push_enabled != null && Number(row.push_enabled) === 0) return { skipped: "optout" };
+      if (row.push_enabled != null && Number(row.push_enabled) === 0) { log("skipped", "disabled", "user", userId, "type", kind); return { skipped: "optout" }; }
       let note = note0;
       if (note0.kind === "like") {
         if (canSeeLike && !(await canSeeLike(userId, note0.actorId))) return { skipped: "hidden" };
@@ -367,14 +368,15 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
       sent.set(key, now);
       if (sent.size > 5000) { for (const [k, t] of sent) if (now - t > 60000) sent.delete(k); }
       const tokens = await tokensFor(userId);
+      if (!tokens.length) { log("skipped", "no-tokens", "user", userId, "type", kind); return { sent: 0 }; }
       let n = 0;
       for (const t of tokens) {
         const sender = senderFor[t.platform];
-        if (!sender) continue;
+        if (!sender) { log("skipped", "no-sender", "user", userId, "platform", t.platform); continue; }
         const r = await sender.send(t.token, note);
-        if (r && r.ok) n += 1;
-        else if (r && r.dead) await dropToken(t.token);
-        else if (r) log("send failed", t.platform, r.status || "", r.reason || "");
+        if (r && r.ok) { n += 1; log("sent", t.platform, "user", userId, "type", kind, "status", 200); }
+        else if (r && r.dead) { log("send failed, token removed", t.platform, "user", userId, r.status || "", r.reason || ""); await dropToken(t.token); }
+        else if (r) log("send failed", t.platform, "user", userId, r.status || "", r.reason || "");
       }
       return { sent: n };
     } catch (err) {
@@ -396,6 +398,7 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
   function install({ app, auth }) {
     app.post("/api/push/register", auth, async (req, res) => {
       const ok = await register(req.user.id, req.body && req.body.token, req.body && req.body.platform);
+      log("register", ok ? "ok" : "invalid-token", "user", Number(req.user.id), "platform", String((req.body && req.body.platform) || "").toLowerCase().slice(0, 10));
       if (!ok) return res.status(400).json({ error: "Invalid device token." });
       res.json({ ok: true, enabled: req.user.push_enabled == null || Number(req.user.push_enabled) !== 0 });
     });
