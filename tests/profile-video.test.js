@@ -57,7 +57,7 @@ describe("profile videos", { skip: !ffmpeg && "ffmpeg-static missing" }, () => {
       keep(r);
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
-    let r = await call("POST", "/api/signup", { username: "vid_tester", password: "pass-12345", name: "Vid", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "vid@example.com" });
+    let r = await call("POST", "/api/signup", { username: "vid_tester", password: "pass-12345", name: "Vid", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "vid@example.com" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     // Clear any default placeholder so we start with no photos.
     while ((r.data.user.media || []).length) r = await call("DELETE", "/api/me/photo/0", {});

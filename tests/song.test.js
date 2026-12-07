@@ -73,7 +73,7 @@ describe("profile favorite song API", () => {
     let r = await call("POST", "/api/login", { username: "nova", password: "plur-demo" });
     assert.equal(r.status, 200);
     assert.equal(r.data.user.favoriteSong && r.data.user.favoriteSong.artist, "Charlotte de Witte");
-    r = await call("POST", "/api/signup", { username: "song_tester", password: "pass-12345", name: "Song", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "song@example.com" });
+    r = await call("POST", "/api/signup", { username: "song_tester", password: "pass-12345", name: "Song", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "song@example.com" });
     assert.equal(r.status, 200);
     assert.equal(r.data.user.favoriteSong, null);
     r = await call("PUT", "/api/me", { favoriteSong: songs.normalizeSong(SAMPLE) });
@@ -134,7 +134,7 @@ describe("My songs (up to 5)", () => {
     assert.ok(r.data.user.songs.length >= 3 && r.data.user.songs.length <= 5, "demo has 3-5 songs");
     assert.equal(r.data.user.favoriteSong.trackId, r.data.user.songs[0].trackId);
     jar.clear();
-    r = await call("POST", "/api/signup", { username: "songs_tester", password: "pass-12345", name: "Songs", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "songs@example.com" });
+    r = await call("POST", "/api/signup", { username: "songs_tester", password: "pass-12345", name: "Songs", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "songs@example.com" });
     const myId = r.data.user.id;
     assert.deepEqual(r.data.user.songs, []);
     r = await call("PUT", "/api/me", { songs: [mk(1), mk(2), mk(3)] });

@@ -288,7 +288,7 @@ describe("referral reward over HTTP", () => {
   }
 
   async function signup(b, username, extra = {}) {
-    const r = await b.call("POST", "/api/signup", { username, password: "test-pass-123", name: username, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: "both", ...extra });
+    const r = await b.call("POST", "/api/signup", { username, password: "test-pass-123", name: username, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both", ...extra });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     return r.data.user;
   }

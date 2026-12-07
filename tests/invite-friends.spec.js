@@ -11,7 +11,7 @@ const stamp = Date.now() % 1000000;
 async function signupContext(browser, baseURL, username, name) {
   const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1" });
   const page = await ctx.newPage();
-  const res = await page.request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, gender: "female", interestedIn: ["everyone"], meetIntent: "friends" } });
+  const res = await page.request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "friends" } });
   expect(res.ok(), await res.text()).toBeTruthy();
   await page.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], homeLocation: "Provo, UT", prompts: [{ id: "p1", q: "My go-to set is...", a: "bass" }] } });
   await page.goto("/");

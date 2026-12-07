@@ -119,7 +119,7 @@ function client(base) {
 }
 
 function signupBody(username, extra) {
-  return Object.assign({ username, password: "test-pass-123", name: username[0].toUpperCase() + username.slice(1), age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: "both" }, extra || {});
+  return Object.assign({ username, password: "test-pass-123", name: username[0].toUpperCase() + username.slice(1), age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" }, extra || {});
 }
 
 function insertShow(dbPath, id) {

@@ -59,7 +59,7 @@ function signupBody(username, extra) {
     password: "test-pass-123",
     name: "Tester",
     age: 25, dateOfBirth: "2001-01-15",
-    acceptedTerms: true,
+    acceptedTerms: true, homeLocation: "Provo, UT",
     email: username + "@example.com",
     meetIntent: "both",
   }, extra || {});

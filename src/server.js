@@ -646,12 +646,19 @@ app.post("/api/signup", async (req, res) => {
       return res.status(400).json({ error: "The age you entered doesn't match your date of birth.", field: "dateOfBirth" });
     }
   }
-  const homeLocation = homeCity.cleanHomeLocation(clipText(req.body.homeLocation || req.body.home_location || "", 80, ""), 80);
+  // Home city is required on the Create account form (Boston, Dec 7 2026). Same strict "City, ST" check
+  // as the old onboarding "Where do you live?" step.
+  const caEntered = req.body.homeLocation != null ? req.body.homeLocation : (req.body.home_location || "");
   // California signup block: refuse new sign-ups when the entered home location or the IP region is California.
-  const caEntered = req.body.homeLocation || req.body.home_location || "";
-  if (californiaBlock.isCaliforniaLocation(caEntered) || californiaBlock.checkSignup(req, homeLocation).blocked) {
+  // Checked before the city-format check so "California" gets the California message.
+  if (californiaBlock.isCaliforniaLocation(caEntered) || californiaBlock.checkSignup(req, "").blocked) {
     return res.status(403).json({ error: californiaBlock.CALIFORNIA_BLOCK_MESSAGE, code: californiaBlock.CALIFORNIA_BLOCK_CODE });
   }
+  const cityCheck = homeCity.validateHomeCity(clipText(caEntered, 80, ""));
+  if (cityCheck.error) return res.status(400).json({ error: cityCheck.error, field: "homeLocation" });
+  const cityBad = cityCheck.known ? "" : contentRejected(cityCheck.value);
+  if (cityBad) return res.status(400).json({ error: cityBad, field: "homeLocation" });
+  const homeLocation = cityCheck.value;
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
   const interestedIn = JSON.stringify(normalizeInterestedIn(req.body.interestedIn));

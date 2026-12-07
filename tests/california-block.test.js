@@ -41,7 +41,7 @@ function client(base) {
 }
 
 function signupBody(username, extra) {
-  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", ...(extra || {}) };
+  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", ...(extra || {}) };
 }
 
 describe("California location detection (unit)", () => {
@@ -134,5 +134,46 @@ describe("California signup block: IP lookup failure falls back to entered locat
     const r = await call("POST", "/api/signup", signupBody("fallback_entered", { homeLocation: "Los Angeles, CA" }), { "CF-Connecting-IP": UT_IP });
     assert.equal(r.status, 403, JSON.stringify(r.data));
     assert.equal(r.data.error, MSG);
+  });
+});
+
+describe("Home city required on the Create account form (server)", () => {
+  let srv;
+  before(async () => { srv = startServer(); await srv.ready; });
+  after(() => srv && srv.stop());
+
+  test("sign-up without a home city is refused and no account is created", async () => {
+    const call = client(srv.base);
+    const body = signupBody("nocity_1");
+    delete body.homeLocation;
+    const r = await call("POST", "/api/signup", body);
+    assert.equal(r.status, 400, JSON.stringify(r.data));
+    assert.equal(r.data.field, "homeLocation");
+    assert.match(r.data.error, /city/i);
+    const login = await call("POST", "/api/login", { username: "nocity_1", password: "test-pass-123" });
+    assert.equal(login.status, 401);
+  });
+
+  test("sign-up with a city missing its state is refused", async () => {
+    const call = client(srv.base);
+    const r = await call("POST", "/api/signup", signupBody("nostate_1", { homeLocation: "Sandy" }));
+    assert.equal(r.status, 400, JSON.stringify(r.data));
+    assert.equal(r.data.field, "homeLocation");
+  });
+
+  test("sign-up saves the chosen city in canonical form", async () => {
+    const call = client(srv.base);
+    const r = await call("POST", "/api/signup", signupBody("citysave_1", { homeLocation: "springville, ut" }));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.user.homeLocation, "Springville, UT");
+  });
+
+  test("California city is refused with the California message, before the format check", async () => {
+    const call = client(srv.base);
+    for (const loc of ["Los Angeles, CA", "California"]) {
+      const r = await call("POST", "/api/signup", signupBody("careq_" + Math.random().toString(36).slice(2, 7), { homeLocation: loc }));
+      assert.equal(r.status, 403, loc);
+      assert.equal(r.data.error, MSG);
+    }
   });
 });

@@ -16,7 +16,7 @@ async function signup(page, username, name) {
       name,
       age: 25,
       dateOfBirth: "2001-01-15",
-      acceptedTerms: true, gender: "female", interestedIn: ["everyone"],
+      acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"],
       meetIntent: "both",
     },
   });

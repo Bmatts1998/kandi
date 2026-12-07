@@ -57,7 +57,7 @@ async function signup(base, prefix, intent) {
   const c = client(base);
   const r = await c("POST", "/api/signup", {
     username, password: "test-pass-123", name: prefix.replace(/^./, (ch) => ch.toUpperCase()) + seq,
-    age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: intent || "both",
+    age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: intent || "both",
   });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return { c, id: r.data.user.id, name: r.data.user.name, username };

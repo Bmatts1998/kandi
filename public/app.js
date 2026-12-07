@@ -5163,13 +5163,22 @@
     document.querySelectorAll("[data-city-input]").forEach((inp) => {
       const ctx = inp.getAttribute("data-city-input");
       // Re-renders (likes, notifications) rebuild the form; keep an open suggestion list open.
-      if (ctx === "onboard") paintCityResults(ctx);
+      if (ctx === "onboard" || ctx === "signup") paintCityResults(ctx);
       else if (state.cityTyping && state.cityTyping[ctx]) paintCityResults(ctx, { typed: true });
     });
   }
   async function pickHomeCity(ctx, value) {
     setCityErr(ctx, "");
     if (state.cityTyping) state.cityTyping[ctx] = false;
+    if (ctx === "signup") {
+      // Create account form: keep the pick in a draft; it's sent as homeLocation with POST /api/signup.
+      state.drafts.signupHome = value;
+      state.signupCityChanging = false;
+      state.drafts.cityQ = "";
+      state.err = "";
+      render();
+      return;
+    }
     if (ctx === "edit") {
       state.drafts.editHomeLocation = value;
       const inp = document.querySelector('[data-city-input="edit"]');
@@ -5314,6 +5323,8 @@
         <label class="label" for="f-dob" style="margin-top:16px">Date of birth</label>
         <input id="f-dob" data-field="dateOfBirth" type="date" aria-label="Date of birth" autocomplete="bday" value="${esc(state.drafts.dateOfBirth || "")}" style="margin-top:8px" max="${esc(maxAdultDob())}" />
         <p class="tiny" style="margin-top:6px">You must be 18 or older. We calculate your age from your birthday.</p>
+        <div class="label" style="margin-top:16px">Where do you live?</div>
+        ${signupCityHtml()}
         <div class="pick-block">${iAmHtml(state.drafts.gender || "", state.drafts.genderMore, "signup")}</div>
         <div class="pick-block">${showMeHtml(state.drafts.showMe || "", "signup")}</div>
         <input id="f-email" data-field="email" type="email" aria-label="Email" placeholder="Email" value="${esc(state.drafts.email || "")}" style="margin-top:8px" autocapitalize="none" autocomplete="email" autocorrect="off" spellcheck="false" inputmode="email" />
@@ -5349,6 +5360,15 @@
         ${iosTip()}
       `}
     </div></div>`;
+  }
+
+  function signupCityHtml() {
+    const city = state.drafts.signupHome || "";
+    if (city && !state.signupCityChanging) {
+      return `<div class="city-chosen" data-testid="signup-city"><svg class="city-pin" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+            <div class="nm">${esc(city)}</div><button type="button" class="city-change" data-act="signup-city-change">Change</button></div>`;
+    }
+    return cityPickerHtml("signup");
   }
 
   function viewOnboard() {
@@ -8729,7 +8749,8 @@
         if (dobAge == null || dobAge < 18) { state.err = "Raveheart is 18+. Check the birthday you entered."; render(); return; }
         if (!state.drafts.meetIntent) { state.err = "Choose whether you're here for friends, dating, or both."; render(); return; }
         if (!state.drafts.gender || !state.drafts.showMe) { state.err = "Pick one under \"I am\" and one under \"Show me\"."; render(); return; }
-        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
+        if (!state.drafts.signupHome) { state.err = "Pick the city you live in."; render(); return; }
+        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, homeLocation: state.drafts.signupHome, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
         applyMe({ user: data.user, likesLeft: DAILY });
         state.drafts.pass = "";
         resetPickDrafts();
@@ -8741,7 +8762,8 @@
           return;
         }
         if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
-        state.view = "onboard"; state.onboardStep = 0; state.overlay = null;
+        // City was picked on the Create account form, so onboarding resumes past "Where do you live?".
+        state.view = "onboard"; state.onboardStep = onboardResumeStep(state.me); state.overlay = null;
         connectWs();
         await loadEvents();
         render(); return;
@@ -9144,6 +9166,7 @@
       }
       if (act === "city-pick") { await pickHomeCity(el.getAttribute("data-ctx") || "onboard", el.getAttribute("data-label") || ""); return; }
       if (act === "city-use-location") { await useLocationForCity(el.getAttribute("data-ctx") || "onboard"); return; }
+      if (act === "signup-city-change") { state.signupCityChanging = true; state.drafts.cityQ = ""; render(); const inp = document.querySelector('[data-city-input="signup"]'); if (inp) inp.focus(); return; }
       if (act === "city-change") { state.cityChanging = true; state.drafts.cityQ = ""; render(); const inp = document.querySelector('[data-city-input="onboard"]'); if (inp) inp.focus(); return; }
       if (act === "onboard-back") { state.onboardStep = Math.max(0, state.onboardStep - 1); render(); return; }
       if (act === "tab") {

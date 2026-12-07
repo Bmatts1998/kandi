@@ -52,7 +52,7 @@ function client(base) {
 }
 
 function signupBody(username, name) {
-  return { username, password: "test-pass-123", name: name || "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: "both" };
+  return { username, password: "test-pass-123", name: name || "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" };
 }
 
 
@@ -113,9 +113,9 @@ describe("home city API", () => {
 
   test("sign-up step saves a validated city; Edit Profile keeps working", async () => {
     const call = client(srv.base);
-    const su = await call("POST", "/api/signup", { username: "cityqa", password: "test-pass-123", name: "City QA", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "cityqa@example.com", meetIntent: "both" });
+    const su = await call("POST", "/api/signup", { username: "cityqa", password: "test-pass-123", name: "City QA", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "cityqa@example.com", meetIntent: "both" });
     assert.strictEqual(su.status, 200, JSON.stringify(su.data));
-    assert.strictEqual(su.data.user.homeLocation, "");
+    assert.strictEqual(su.data.user.homeLocation, "Provo, UT");
 
     let r = await call("PUT", "/api/me", { homeLocation: "Sandy", homeCityStrict: true });
     assert.strictEqual(r.status, 400);

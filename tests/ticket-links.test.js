@@ -268,7 +268,7 @@ describe("events API ticket links", () => {
     addEvent(srv.dbPath, "api-evil", "https://axs.com.evil.example/events/1", "");
     const res = await fetch(srv.base + "/api/signup", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "tixer", password: "test-pass-123", name: "tixer", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "tixer@example.com", meetIntent: "both" }),
+      body: JSON.stringify({ username: "tixer", password: "test-pass-123", name: "tixer", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "tixer@example.com", meetIntent: "both" }),
     });
     assert.equal(res.status, 200);
     jar = (res.headers.getSetCookie() || []).map((l) => l.split(";")[0]).join("; ");

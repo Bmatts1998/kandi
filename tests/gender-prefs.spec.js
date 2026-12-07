@@ -13,7 +13,7 @@ const uniq = () => Math.random().toString(36).slice(2, 8);
 
 async function apiUser(page, username, extra = {}, profile = true) {
   const res = await page.request.post("/api/signup", {
-    data: { username, email: username + "@example.com", password: PW, name: username, dateOfBirth: "2001-01-15", acceptedTerms: true, meetIntent: "dating", ...extra },
+    data: { username, email: username + "@example.com", password: PW, name: username, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "dating", ...extra },
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   if (profile) {
@@ -60,6 +60,10 @@ test("signup: nothing preselected, Create account waits for both, saves exact va
   await page.locator('[data-field="pass"]').fill(PW);
   await page.locator('[data-act="set-signup-intent"][data-id="dating"]').click();
   await page.locator('[data-act="toggle-agree-terms"]').check();
+  // Home city is required on the Create account form.
+  await page.locator('[data-city-input="signup"]').fill("provo");
+  await page.locator('[data-city-results="signup"] [data-act="city-pick"][data-label="Provo, UT"]').first().click();
+  await expect(page.locator('[data-testid="signup-city"]')).toContainText("Provo, UT");
   await page.locator('[data-act="signup"]').click();
   await expect(page.locator(".h2")).toBeVisible({ timeout: 20_000 });
   const saved = await me(page);

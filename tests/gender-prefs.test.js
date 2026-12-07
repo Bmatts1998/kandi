@@ -41,7 +41,7 @@ function client(base) {
   };
 }
 
-const base = (n) => ({ username: n, password: "test-pass-123", name: n, dateOfBirth: "2001-01-15", acceptedTerms: true, email: n + "@example.com", meetIntent: "both" });
+const base = (n) => ({ username: n, password: "test-pass-123", name: n, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: n + "@example.com", meetIntent: "both" });
 
 describe("signup stores I am / Show me in the existing formats", () => {
   let srv;

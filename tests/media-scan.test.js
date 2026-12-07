@@ -106,7 +106,7 @@ describe("flagged uploads are held", () => {
       if (sc) cookie = sc.split(";")[0];
       return { status: res.status, data: await res.json().catch(() => ({})) };
     };
-    const r0 = await call("POST", "/api/signup", { username: "scan_up", password: "test-pass-123", name: "Scanner", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: "scan_up@example.com", meetIntent: "both" });
+    const r0 = await call("POST", "/api/signup", { username: "scan_up", password: "test-pass-123", name: "Scanner", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "scan_up@example.com", meetIntent: "both" });
     assert.equal(r0.status, 200, JSON.stringify(r0.data));
     const fd = new FormData();
     fd.append("photo", new Blob([PNG], { type: "image/png" }), "x.png");
