@@ -58,6 +58,7 @@ const music = require("./music");
 const followRules = require("./follow-rules");
 const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
+const californiaBlock = require("./california-block");
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
 const { installShowFriends } = require("./show-friends");
@@ -646,6 +647,11 @@ app.post("/api/signup", async (req, res) => {
     }
   }
   const homeLocation = homeCity.cleanHomeLocation(clipText(req.body.homeLocation || req.body.home_location || "", 80, ""), 80);
+  // California signup block: refuse new sign-ups when the entered home location or the IP region is California.
+  const caEntered = req.body.homeLocation || req.body.home_location || "";
+  if (californiaBlock.isCaliforniaLocation(caEntered) || californiaBlock.checkSignup(req, homeLocation).blocked) {
+    return res.status(403).json({ error: californiaBlock.CALIFORNIA_BLOCK_MESSAGE, code: californiaBlock.CALIFORNIA_BLOCK_CODE });
+  }
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
   const interestedIn = JSON.stringify(normalizeInterestedIn(req.body.interestedIn));

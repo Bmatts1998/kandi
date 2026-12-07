@@ -1,0 +1,8 @@
+IP geolocation by DB-IP (https://db-ip.com).
+
+data/ca-ip-ranges.bin is derived from the DB-IP Lite City database (December 2026 release),
+https://download.db-ip.com/free/ , which is licensed under Creative Commons Attribution 4.0
+International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Changes made: kept only the IP ranges whose country is US and whose region is California,
+merged adjacent ranges, and stored them as a compact binary list (see scripts/build-ca-ip-ranges.py).
