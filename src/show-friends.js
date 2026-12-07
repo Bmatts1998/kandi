@@ -19,8 +19,10 @@
 //    The list opens 2 hours before a timed start (6 AM MT on the day for time-TBA shows).
 //
 // Both parts reuse the friend-request rules (src/friend-requests.js): 18+ only, blocks in
-// either direction, banned / under-18 accounts, demo vs real, the friends Show me filter,
-// and the selfie gate. Blocked people never appear and can't add each other.
+// either direction, banned / under-18 accounts, demo vs real and the selfie gate. Scan to add
+// also follows the friends mode / Show me filter. Here now does NOT (dating-only members appear
+// and can be added; the request is marked via='here_now' so the other side sees and can answer it).
+// Blocked people never appear and can't add each other.
 
 const crypto = require("crypto");
 const { isAdult, resolveEvent } = require("./meetup");
@@ -220,8 +222,10 @@ function installShowFriends({ app, getDb, auth, blockedSet, friendRequests, bloc
       const until = Math.min(Date.parse(u.visible_until) || 0, winUntil);
       if (!(until > now)) continue;
       if (blocked.has(id) || !isAdult(u)) continue;
-      const st = await friendRequests.stateFor(me, u, blocked);
-      if (!st) continue; // unreachable for friends (18+, demo, Show me filter, locked)
+      // Here now doesn't follow the friends Show me filter (dating-only members appear too);
+      // blocks, 18+, banned/under-18, locked and demo-vs-real rules still apply.
+      const st = await friendRequests.stateFor(me, u, blocked, { relaxed: true });
+      if (!st) continue;
       // Only "here at this show": no spot, no distance, no location of any kind.
       people.push(friendRequests.compact(u, { state: st.state, here: "Here at this show" }));
     }
@@ -302,7 +306,7 @@ function installShowFriends({ app, getDb, auth, blockedSet, friendRequests, bloc
     if (!(await myVisibility(req.user.id, ev, now))) return res.status(409).json({ error: "Turn on Here now to add people at this show.", code: "not_visible" });
     const people = await listHere(req.user, ev, now);
     if (!people.some((p) => Number(p.id) === toId)) return res.status(404).json({ error: "That person isn't available." });
-    const out = await friendRequests.sendRequest(req.user, toId);
+    const out = await friendRequests.sendRequest(req.user, toId, { relaxed: true });
     res.status(out.status).json(Object.assign({ via: "here_now" }, out.body));
   });
 

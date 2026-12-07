@@ -338,7 +338,84 @@ describe("Scan to add and Here now (server)", () => {
     assert.equal(Number(left.n), 0);
   });
 
-  test("UI wiring: entry points exist and the brand stays black + orange", () => {
+  test("dating-only members appear in Here now, can be added, and the other side sees and answers the request", async () => {
+    const now = Date.now();
+    addEvent(srv, "hn-date", { startsAt: new Date(now - H).toISOString(), endsAt: new Date(now + 4 * H).toISOString() });
+    const signupIntent = async (username, intent) => {
+      const c = client(srv.base);
+      const r = await c("POST", "/api/signup", { username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: intent });
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+      return { c, id: r.data.user.id };
+    };
+    const a = await signupIntent("sf_dt_a", "dating");
+    const b = await signupIntent("sf_dt_b", "dating");
+    const f = await signupIntent("sf_dt_f", "friends");
+    // A's Show me filter would hide B in the friends mode; Here now must ignore it.
+    withDb(srv, (db) => {
+      db.prepare(`UPDATE users SET gender='woman', interested_in='["woman"]' WHERE id=?`).run(a.id);
+      db.prepare(`UPDATE users SET gender='man', interested_in='["man"]' WHERE id=?`).run(b.id);
+    });
+    for (const u of [a, b, f]) {
+      await u.c("POST", "/api/events/hn-date/going", { going: true });
+      await u.c("POST", "/api/events/hn-date/here-now", { visible: true });
+    }
+    // The old rule still holds for Scan to add: dating-only members aren't reachable by scan.
+    const bCode = await b.c("GET", "/api/friend-code");
+    assert.equal((await a.c("POST", "/api/friends/scan", { payload: bCode.data.payload })).status, 404);
+
+    let r = await a.c("GET", "/api/events/hn-date/here-now");
+    assert.deepEqual(r.data.people.map((p) => p.id).sort(), [b.id, f.id].sort(), "dating-only B shows up for dating-only A");
+    r = await a.c("POST", "/api/events/hn-date/here-now/add", { userId: b.id });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.state, "pending_out");
+    // B sees it in their list, in the list of people here, and can accept.
+    const reqs = await b.c("GET", "/api/friends/requests");
+    assert.equal(reqs.data.incoming.length, 1);
+    assert.equal(reqs.data.incoming[0].from.id, a.id);
+    const seen = await b.c("GET", "/api/events/hn-date/here-now");
+    assert.equal(seen.data.people.find((p) => p.id === a.id).state, "pending_in");
+    const acc = await b.c("POST", "/api/friends/requests/" + a.id + "/respond", { accept: true });
+    assert.equal(acc.status, 200, JSON.stringify(acc.data));
+    assert.equal(acc.data.state, "matched");
+    // The scan path still can't reach a dating-only member, and plain userId requests still follow the filter.
+    const c = await signupIntent("sf_dt_c", "dating");
+    assert.equal((await a.c("POST", "/api/friends/request", { userId: c.id })).status, 404, "normal requests still follow friends mode");
+  });
+
+  test("dating-only members still can't be exposed by Here now past blocks, 18+, or going-only", async () => {
+    const now = Date.now();
+    addEvent(srv, "hn-date2", { startsAt: new Date(now - H).toISOString(), endsAt: new Date(now + 4 * H).toISOString() });
+    const mk = async (username) => {
+      const c = client(srv.base);
+      const r = await c("POST", "/api/signup", { username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, email: username + "@example.com", meetIntent: "dating" });
+      return { c, id: r.data.user.id };
+    };
+    const a = await mk("sf_d2_a"), blocker = await mk("sf_d2_b"), teen = await mk("sf_d2_t"), goingOnly = await mk("sf_d2_g");
+    for (const u of [a, blocker, teen, goingOnly]) await u.c("POST", "/api/events/hn-date2/going", { going: true });
+    for (const u of [a, blocker, teen]) await u.c("POST", "/api/events/hn-date2/here-now", { visible: true });
+    await blocker.c("POST", "/api/block", { userId: a.id });
+    withDb(srv, (db) => db.prepare(`UPDATE users SET age=17 WHERE id=?`).run(teen.id));
+    const r = await a.c("GET", "/api/events/hn-date2/here-now");
+    assert.deepEqual(r.data.people, [], "blocked, under-18 and going-only members never appear");
+  });
+
+  test("the show page's Who's going / Open to meet payload is unchanged by Here now", async () => {
+    const now = Date.now();
+    addEvent(srv, "hn-same", { startsAt: new Date(now - H).toISOString(), endsAt: new Date(now + 4 * H).toISOString() });
+    const a = await signup(srv.base, "sf_sm_a");
+    const b = await signup(srv.base, "sf_sm_b");
+    for (const u of [a, b]) await u.c("POST", "/api/events/hn-same/going", { going: true });
+    const before = (await a.c("GET", "/api/events/hn-same")).data.event;
+    await b.c("POST", "/api/events/hn-same/here-now", { visible: true });
+    await a.c("POST", "/api/events/hn-same/here-now", { visible: true });
+    const after = (await a.c("GET", "/api/events/hn-same")).data.event;
+    assert.deepEqual(after.going, before.going);
+    assert.deepEqual(after.openToMeet, before.openToMeet);
+    assert.equal(after.goingCount, before.goingCount);
+    assert.ok(!JSON.stringify(after).includes("here"), "the event payload never says who is here now");
+  });
+
+  test("UI wiring: one combined Who's going section, and the brand stays black + orange", () => {
     const APP = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
     const HTML = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
     const CSS = fs.readFileSync(path.join(__dirname, "..", "public", "show-friends.css"), "utf8");
@@ -346,10 +423,61 @@ describe("Scan to add and Here now (server)", () => {
     assert.match(HTML, /show-friends\.css/);
     assert.match(APP, /KandiShowFriends\.friendsButtonsHtml\(\)/);
     assert.match(APP, /data-act="sf-open-code">My code</);
-    assert.match(APP, /KandiShowFriends\.eventEntryHtml\(e\)/);
+    assert.equal((APP.match(/goingSectionHtml\(e, (false|true)\)/g) || []).length, 2, "classic and v2 show pages use the combined section");
+    assert.ok(!/eventEntryHtml\(e\)\s*:\s*""\}`;\s*\n\s*\}/.test(APP.split("function rsvpToggles")[1].split("function hasLiked")[0].replace("SC.eventEntryHtml", "")), "no separate Here now card under the RSVP toggles");
     assert.match(fs.readFileSync(path.join(__dirname, "..", "public", "sw.js"), "utf8"), /kandi-v68/);
     const colors = (CSS.match(/#[0-9a-f]{6}\b/gi) || []).map((c) => c.toLowerCase());
     const allowed = new Set(["#000000", "#ffffff", "#ff5c00", "#ff8a3d", "#fff7f0", "#0b0b0c", "#120a05", "#050505", "#141414", "#a1a1a6"]);
     for (const c of colors) assert.ok(allowed.has(c), "unexpected color " + c);
+  });
+});
+
+describe("combined Who's going section (client rendering)", () => {
+  function load() {
+    const sandbox = { window: {}, document: {}, navigator: {}, console, Intl, Date, Math, String, Number };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "public", "show-friends.js"), "utf8"), sandbox);
+    const st = { hereNow: null };
+    const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    sandbox.KandiShowFriends.attach({ getState: () => st, api: async () => ({}), esc, toast() {}, render() {}, personAvatar: () => "" });
+    const row = (p) => `<ROW ${p.id}>`;
+    const head = (l, n) => `<H ${l} ${n}>`;
+    return { SF: sandbox.KandiShowFriends, st, opts: { goerRow: row, head } };
+  }
+  const ev = (extra) => Object.assign({ id: "e1", imGoing: true, going: [{ id: 1 }, { id: 2 }, { id: 3, openToMeet: true, meetNote: "rail" }], openToMeet: [{ id: 3, openToMeet: true, meetNote: "rail" }], goingCount: 3, openCount: 1 }, extra || {});
+
+  test("going alone changes nothing: no Here now group, same lists as before", () => {
+    const { SF, st, opts } = load();
+    const e = ev();
+    const plain = SF.goingSectionHtml(e, opts);
+    assert.ok(!/Here now/.test(plain));
+    assert.match(plain, /<H Who's going 3>.*<ROW 1><ROW 2><ROW 3>.*<H Open to meet 1><ROW 3>/);
+    st.hereNow = { eventId: "e1", going: true, open: true, visible: false, endsAt: new Date(Date.now() + 3600e3).toISOString(), people: [] };
+    const prompt = SF.goingSectionHtml(e, opts);
+    assert.match(prompt, /Show me in Here now/, "off by default, clearly prompted");
+    assert.match(prompt, /We never share your exact location|never share your exact location/);
+    assert.ok(!/sf-person/.test(prompt), "no one is listed until you opt in");
+    assert.match(prompt, /<ROW 1><ROW 2><ROW 3>/, "the existing going list is untouched");
+  });
+
+  test("visible viewer: Here now group on top, those people not repeated below, meet notes kept", () => {
+    const { SF, st, opts } = load();
+    st.hereNow = { eventId: "e1", going: true, open: true, visible: true, visibleUntil: new Date(Date.now() + 3600e3).toISOString(),
+      people: [{ id: 3, name: "Cam", age: 24, state: "can_add", here: "Here at this show" }] };
+    const html = SF.goingSectionHtml(ev(), opts);
+    assert.ok(html.indexOf("Here now (1)") < html.indexOf("<ROW 1>"), "Here now group is at the top");
+    assert.match(html, /Open to meet · rail/, "their own Open to meet choice still shows");
+    assert.equal((html.match(/Cam/g) || []).length, 1);
+    assert.ok(!/<ROW 3>/.test(html), "not repeated in Who's going or Open to meet");
+    assert.ok(!/<H Open to meet/.test(html));
+    assert.match(html, /<H Who's going 3>/);
+    assert.match(html, /Add friend/);
+  });
+
+  test("not going: no Here now block at all", () => {
+    const { SF, st, opts } = load();
+    st.hereNow = { eventId: "e1", going: false, open: true, visible: false, people: [] };
+    assert.ok(!/Here now/.test(SF.goingSectionHtml(ev({ imGoing: false }), opts)));
   });
 });

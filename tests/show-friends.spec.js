@@ -16,7 +16,7 @@ function seedShow() {
     db.prepare(`DELETE FROM events WHERE id=?`).run(EV);
     db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key, category, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
       .run(EV, "Here now test night", "Salt Lake City", "Tonight", "The Complex", "536 W 100 S, Salt Lake City, UT 84101", new Date(now - H).toISOString(), new Date(now + 5 * H).toISOString(), "key-" + EV, "rave", "active");
-    for (const u of ["riot", "jade", "pixel"]) {
+    for (const u of ["riot", "jade", "pixel", "nova"]) {
       const row = db.prepare(`SELECT id FROM users WHERE username=?`).get(u);
       if (!row) throw new Error("demo user missing: " + u);
       db.prepare(`DELETE FROM event_going WHERE user_id=? AND event_id=?`).run(row.id, EV);
@@ -24,7 +24,7 @@ function seedShow() {
       try { db.prepare(`DELETE FROM friend_requests WHERE from_id=? OR to_id=?`).run(row.id, row.id); } catch (_) { /* table made on first use */ }
       try { db.prepare(`DELETE FROM here_now WHERE user_id=?`).run(row.id); } catch (_) { /* table made on first use */ }
     }
-    const ids = ["riot", "jade", "pixel"].map((u) => db.prepare(`SELECT id FROM users WHERE username=?`).get(u).id);
+    const ids = ["riot", "jade", "pixel", "nova"].map((u) => db.prepare(`SELECT id FROM users WHERE username=?`).get(u).id);
     db.prepare(`DELETE FROM matches WHERE a_id IN (${ids.join(",")}) AND b_id IN (${ids.join(",")})`).run();
   } finally { db.close(); }
 }
@@ -74,7 +74,7 @@ function cleanup() {
     db.prepare(`DELETE FROM event_going WHERE event_id=?`).run(EV);
     try { db.prepare(`DELETE FROM here_now WHERE event_id=?`).run(EV); } catch (_) {}
     db.prepare(`DELETE FROM events WHERE id=?`).run(EV);
-    const ids = ["riot", "jade", "pixel"].map((u) => db.prepare(`SELECT id FROM users WHERE username=?`).get(u).id);
+    const ids = ["riot", "jade", "pixel", "nova"].map((u) => db.prepare(`SELECT id FROM users WHERE username=?`).get(u).id);
     try { db.prepare(`DELETE FROM friend_requests WHERE from_id IN (${ids.join(",")}) AND to_id IN (${ids.join(",")})`).run(); } catch (_) {}
     db.prepare(`DELETE FROM matches WHERE a_id IN (${ids.join(",")}) AND b_id IN (${ids.join(",")}) AND match_kind='friend'`).run();
   } finally { db.close(); }
@@ -130,6 +130,10 @@ test.describe("Add a friend at a show (iPhone WebKit)", () => {
     await jade.post("/api/friends/requests/" + riotId + "/respond", { data: { accept: false } }).catch(() => {});
     const on = await jade.post(`/api/events/${EV}/here-now`, { data: { visible: true } });
     expect(on.ok()).toBeTruthy();
+    const nova = await playwright.request.newContext({ baseURL });
+    await nova.post("/api/login", { data: { username: "nova", password: "plur-demo" } });
+    expect((await nova.post(`/api/events/${EV}/here-now`, { data: { visible: true } })).ok()).toBeTruthy();
+    await nova.dispose();
 
     await login(page, "riot");
     await page.evaluate((id) => {
@@ -138,20 +142,23 @@ test.describe("Add a friend at a show (iPhone WebKit)", () => {
       document.querySelector("#app").appendChild(b);
       b.click();
     }, EV);
-    const entry = page.locator(".sf-entry");
-    await expect(entry).toBeVisible({ timeout: 20_000 });
-    await entry.click();
-
+    // One section: Who's going, with the Here now prompt inside it (off until turned on).
+    const sec = page.locator(".sf-section");
+    await expect(sec).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Show me in Here now" })).toBeVisible();
     await expect(page.getByText("We never share your exact location.", { exact: false })).toBeVisible();
     await expect(page.locator(".sf-person")).toHaveCount(0);
+    await expect(sec.locator(".goer", { hasText: "Jade" })).toBeVisible(); // still in the normal going list
     await page.getByRole("button", { name: "Show me in Here now" }).click();
 
-    await expect(page.getByText("You're visible here")).toBeVisible();
+    await expect(page.getByText("You're visible in Here now")).toBeVisible();
     const row = page.locator(".sf-person", { hasText: "Jade" });
     await expect(row).toBeVisible();
     await expect(row).toContainText("Here at this show");
+    await expect(page.locator(".sf-person", { hasText: "Nova" })).toHaveCount(1); // dating-only member who opted in
     await expect(page.locator(".sf-person", { hasText: "Pixel" })).toHaveCount(0); // going but not opted in
+    await expect(sec.locator(".goer", { hasText: "Pixel" })).toBeVisible();
+    await expect(sec.locator(".goer", { hasText: "Jade" })).toHaveCount(0); // not repeated below
     await row.getByRole("button", { name: /Add friend|Accept/ }).click();
     await expect(row.locator(".sf-pill")).toBeVisible();
     await jade.dispose();

@@ -52,6 +52,13 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
         await db().exec(`CREATE TABLE IF NOT EXISTS friend_requests (
           from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
           created_at TEXT, responded_at TEXT, PRIMARY KEY (from_id, to_id))`);
+        // Additive: requests sent from the Here now list (src/show-friends.js) are marked so they
+        // stay visible and answerable even when the pair isn't in each other's friends mode.
+        try {
+          await db().exec(db().driver === "postgres"
+            ? `ALTER TABLE friend_requests ADD COLUMN IF NOT EXISTS via TEXT DEFAULT ''`
+            : `ALTER TABLE friend_requests ADD COLUMN via TEXT DEFAULT ''`);
+        } catch (_) { /* already there */ }
       })().catch((err) => { ready = null; throw err; });
     }
     return ready;
@@ -69,7 +76,9 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
   }
 
   // Can `me` and `other` become friends at all? (Never reveals why.)
-  function reachable(me, other, blocked) {
+  // relaxed (Here now only): skip the friends-mode / Show me checks. Blocks, bans, minors,
+  // locked accounts, demo-vs-real and the 18+ rule always apply.
+  function reachable(me, other, blocked, relaxed) {
     if (!me || !other) return false;
     if (Number(me.id) === Number(other.id)) return false;
     if (blocked.has(Number(other.id))) return false;
@@ -77,19 +86,23 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     if (mailer.isLocked(other)) return false;
     // Demo accounts and real members never see each other.
     if (Boolean(Number(me.is_demo)) !== Boolean(Number(other.is_demo))) return false;
+    if (relaxed) return true;
     // Friends mode has to be open on both sides.
     if (!allowedModes(me).includes("friends") || !allowedModes(other).includes("friends")) return false;
     return visibleInMode(me, other, "friends") && visibleInMode(other, me, "friends");
   }
 
   // One of: matched | pending_in | pending_out | can_add
-  async function stateFor(me, other, blocked) {
+  async function stateFor(me, other, blocked, opts) {
     const m = await matchBetween(me.id, other.id);
     if (m) return { state: "matched", matchId: m.id, matchKind: m.match_kind || "" };
-    if (!reachable(me, other, blocked)) return null;
-    const inc = await requestRow(other.id, me.id);
+    const incRow = await requestRow(other.id, me.id);
+    const outRow = await requestRow(me.id, other.id);
+    const viaHere = (r) => r && r.status === "pending" && r.via === "here_now";
+    if (!reachable(me, other, blocked, Boolean((opts && opts.relaxed) || viaHere(incRow) || viaHere(outRow)))) return null;
+    const inc = incRow;
     if (inc && inc.status === "pending") return { state: "pending_in", requestFrom: Number(other.id) };
-    const out = await requestRow(me.id, other.id);
+    const out = outRow;
     if (out) {
       const age = Date.now() - Date.parse(out.responded_at || out.created_at || 0);
       if (out.status === "pending") return { state: "pending_out" };
@@ -116,13 +129,13 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     const incoming = [];
     for (const r of inRows) {
       const u = await getUser(r.from_id);
-      if (!u || !reachable(me, u, blocked) || await matchBetween(me.id, u.id)) continue;
+      if (!u || !reachable(me, u, blocked, r.via === "here_now") || await matchBetween(me.id, u.id)) continue;
       incoming.push({ from: compactPerson(publicUser, u), at: r.created_at });
     }
     const outgoing = [];
     for (const r of outRows) {
       const u = await getUser(r.to_id);
-      if (!u || !reachable(me, u, blocked) || await matchBetween(me.id, u.id)) continue;
+      if (!u || !reachable(me, u, blocked, r.via === "here_now") || await matchBetween(me.id, u.id)) continue;
       outgoing.push({ to: compactPerson(publicUser, u), at: r.created_at });
     }
     return { incoming, outgoing };
@@ -206,7 +219,7 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
   });
 
   // Shared by "Add friend", invite codes, Scan to add and Here now. Returns { status, body }.
-  async function sendRequest(me, toId) {
+  async function sendRequest(me, toId, opts) {
     await ensureTables();
     toId = Number(toId);
     if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return { status: 400, body: { error: "Pick someone to add." } };
@@ -215,7 +228,8 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     }
     const other = await getUser(toId);
     const blocked = await blockedSet(me.id);
-    const st = other ? await stateFor(me, other, blocked) : null;
+    const relaxed = Boolean(opts && opts.relaxed);
+    const st = other ? await stateFor(me, other, blocked, { relaxed }) : null;
     if (!st) return { status: 404, body: { error: "That person isn't available." } };
     const ok = (body) => ({ status: 200, body: Object.assign({ ok: true }, body) });
     if (st.state === "matched") return ok({ state: "matched", matchId: st.matchId, person: compactPerson(publicUser, other) });
@@ -233,7 +247,8 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     const pendingIn = await db().prepare(`SELECT COUNT(*) AS c FROM friend_requests WHERE to_id=? AND status='pending'`).get(other.id);
     if (Number(pendingIn && pendingIn.c) >= MAX_PENDING_IN) return ok({ state: "pending_out", person: compactPerson(publicUser, other) });
     await db().prepare(`DELETE FROM friend_requests WHERE from_id=? AND to_id=?`).run(me.id, other.id);
-    await db().prepare(`INSERT INTO friend_requests (from_id, to_id, status, created_at) VALUES (?,?,?,?)`).run(me.id, other.id, "pending", new Date().toISOString());
+    const via = relaxed && !reachable(me, other, blocked) ? "here_now" : "";
+    await db().prepare(`INSERT INTO friend_requests (from_id, to_id, status, created_at, via) VALUES (?,?,?,?,?)`).run(me.id, other.id, "pending", new Date().toISOString(), via);
     broadcastToUser(other.id, { type: "friend-request", from: compactPerson(publicUser, me) });
     return ok({ state: "pending_out", person: compactPerson(publicUser, other) });
   }
@@ -252,7 +267,7 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
     const other = await getUser(fromId);
     const blocked = await blockedSet(me.id);
-    if (!other || !reachable(me, other, blocked)) return res.status(404).json({ error: "That person isn't available." });
+    if (!other || !reachable(me, other, blocked, row.via === "here_now")) return res.status(404).json({ error: "That person isn't available." });
     const m = await makeFriends(me, other);
     broadcastToUser(other.id, { type: "match", user: publicUser(me), matchId: m.id, matchKind: "friend" });
     res.json({ ok: true, state: "matched", matchId: m.id, person: compactPerson(publicUser, other) });

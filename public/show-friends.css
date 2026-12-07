@@ -74,3 +74,14 @@
 @keyframes sfScan { 0%, 100% { top: 12%; } 50% { top: 88%; } }
 @keyframes sfPulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .sf-laser, .sf-live-dot, .sf-qr-wrap.sf-loading { animation: none; } }
+
+/* Combined "Who's going" section: the Here now group sits at the top */
+.sf-section { display: block; }
+.sf-inline { margin: 4px 0 14px; }
+.sf-prompt.sf-inline { padding: 16px 14px 14px; }
+.sf-prompt-head { display: flex; align-items: center; gap: 10px; }
+.sf-prompt.sf-inline .sf-prompt-ttl { margin: 0; font-size: 20px; }
+.sf-prompt.sf-inline .sub { margin: 10px 0 0; }
+.sf-empty { margin: 8px 0 14px; }
+.sf-person-txt .tiny { display: block; }
+.sf-list { margin-bottom: 10px; }

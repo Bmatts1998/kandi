@@ -2,8 +2,8 @@
    Loaded before app.js, attached from inside the app IIFE. Black + neon orange. */
 (function () {
   const QR_PREFIX = "RAVEHEART-FRIEND:";
-  const TYPES = new Set(["myCode", "friendScan", "scanResult", "hereNow"]);
-  const INSTANT = new Set(["sf-close", "sf-open-code", "sf-open-scan", "sf-open-here", "sf-reset-ask", "sf-reset-cancel", "sf-scan-again"]);
+  const TYPES = new Set(["myCode", "friendScan", "scanResult"]);
+  const INSTANT = new Set(["sf-close", "sf-open-code", "sf-open-scan", "sf-reset-ask", "sf-reset-cancel", "sf-scan-again"]);
   let api, esc, toast, render, personAvatar, getState;
   let scanStream = null, scanTimer = null, scanBusy = false, lastQr = "";
 
@@ -225,81 +225,96 @@
       </div></div>`;
   }
 
-  // ---------- Here now ----------
-  function hereHtml(s, o) {
-    const d = s.hereNow && String(s.hereNow.eventId) === String(o.eventId) ? s.hereNow : null;
-    const title = "Here now";
-    let body = "";
-    if (!d) body = `<div class="sf-loading-row">Loading…</div>`;
-    else if (d.error) body = `<div class="err">${esc(d.error)}</div>`;
-    else if (!d.going) body = `<div class="sf-card"><strong>Tap I'm going first</strong><p class="tiny">Here now is for people who said they're going to ${esc(d.eventName || "this show")}.</p></div>`;
-    else if (!d.open && d.reason === "ended") body = `<div class="sf-card"><strong>This show has ended</strong><p class="tiny">Here now turned off on its own when the show ended.</p></div>`;
-    else if (!d.open) body = `<div class="sf-card"><strong>Here now opens closer to the show</strong><p class="tiny">${d.opensAt ? "It opens " + esc(fmtTime(d.opensAt)) + "." : ""}</p></div>`;
-    else if (!d.visible) body = promptHtml(d);
-    else body = listHtml(d);
-    return `<div class="overlay top-pad sf-overlay sf-here">${header(title, Boolean(o.returnTo))}
-      <div class="scroll pad">
-        ${d && d.eventName ? `<div class="sf-show"><span class="sf-live-dot" aria-hidden="true"></span><div><div class="sf-show-name">${esc(d.eventName)}</div>${d.venue ? `<div class="tiny">${esc(d.venue)}</div>` : ""}</div></div>` : ""}
-        ${body}
-      </div></div>`;
+  // ---------- Here now (one section with Who's going / Open to meet) ----------
+  // The show page has ONE section. Its "Here now" group sits at the top and only shows for a
+  // member who said "I'm going" AND turned Here now on for this show (off by default). Everyone
+  // else sees exactly the Who's going / Open to meet lists they always did. Saying "I'm going"
+  // never puts anyone in Here now; only the separate opt-in does.
+  function hereData(e) {
+    const d = state().hereNow;
+    return d && String(d.eventId) === String(e.id) ? d : null;
   }
 
-  function promptHtml(d) {
-    return `<div class="sf-prompt" role="dialog" aria-label="Show me in Here now?">
-      <div class="sf-prompt-ico" aria-hidden="true">${qrIcon()}</div>
-      <h2 class="sf-prompt-ttl">See who's here and add friends</h2>
-      <p class="sub">Here now is off until you turn it on. When it's on, people at this show who also turned it on can see you and send a friend request.</p>
+  function promptHtml(e, d) {
+    return `<div class="sf-prompt sf-inline" role="group" aria-label="Show me in Here now?">
+      <div class="sf-prompt-head"><span class="sf-live-dot" aria-hidden="true"></span><h3 class="sf-prompt-ttl">Here now</h3></div>
+      <p class="sub">See who's at this show and add friends. It's off until you turn it on. When it's on, other people at this show who turned it on can see you and send a friend request.</p>
       <ul class="sf-points">
         <li><b>Only "here at this show."</b> We never share your exact location.</li>
         <li><b>Only people who opt in</b> see the list, and blocked people never do.</li>
         <li><b>Turns off on its own</b>${d.endsAt ? " when the show ends, " + esc(fmtTime(d.endsAt)) : " when the show ends"}.</li>
       </ul>
-      <button type="button" class="btn primary sf-wide" data-act="sf-here-on">Show me in Here now</button>
-      <button type="button" class="btn ghost sf-wide" data-act="sf-close">Not now</button>
+      <button type="button" class="btn primary sf-wide" data-act="sf-here-on" data-id="${esc(e.id)}">Show me in Here now</button>
     </div>`;
   }
 
-  function personRow(p) {
+  function personRow(p, goer) {
     let btn;
     if (p.state === "matched") btn = `<span class="sf-pill">Friends</span>`;
     else if (p.state === "pending_out") btn = `<span class="sf-pill">Requested</span>`;
     else if (p.state === "pending_in") btn = `<button type="button" class="btn sm primary" data-act="sf-here-add" data-id="${Number(p.id)}">Accept</button>`;
     else btn = `<button type="button" class="btn sm primary" data-act="sf-here-add" data-id="${Number(p.id)}">Add friend</button>`;
+    // Their own Open to meet choice still controls what is said about them.
+    const meet = goer && goer.openToMeet ? `<span class="tiny">Open to meet${goer.meetNote ? " · " + esc(goer.meetNote) : ""}</span>` : "";
     return `<div class="sf-person">
       <button type="button" class="sf-person-hit" data-act="open-profile" data-id="${Number(p.id)}">${personAvatar(p, "av sf-person-av")}
-        <span class="sf-person-txt"><span class="sf-person-name">${esc(p.name || "")}${p.age ? `, ${esc(p.age)}` : ""}</span><span class="tiny">${esc(p.here || "Here at this show")}</span></span></button>
+        <span class="sf-person-txt"><span class="sf-person-name">${esc(p.name || "")}${p.age ? `, ${esc(p.age)}` : ""}</span><span class="tiny">${esc(p.here || "Here at this show")}</span>${meet}</span></button>
       ${btn}</div>`;
   }
 
-  function listHtml(d) {
+  function hereGroupHtml(e, d) {
     const people = d.people || [];
+    const byId = new Map((e.going || []).map((g) => [Number(g.id), g]));
     const list = people.length
-      ? `<div class="sf-list">${people.map(personRow).join("")}</div>`
-      : `<div class="sf-card"><strong>No one else yet</strong><p class="tiny">When others at this show turn on Here now, they'll show up here.</p></div>`;
-    return `<div class="sf-on"><div><strong>You're visible here</strong><div class="tiny">Until ${esc(fmtTime(d.visibleUntil))}, then it turns off on its own.</div></div>
-        <button type="button" class="toggle on" data-act="sf-here-off" aria-pressed="true" aria-label="Show me in Here now"><i></i></button></div>
-      <div class="row sf-list-head"><div class="label" style="margin:0">${people.length} here at this show</div><button type="button" class="btn sm ghost" data-act="sf-here-refresh">Refresh</button></div>
+      ? `<div class="sf-list">${people.map((p) => personRow(p, byId.get(Number(p.id)))).join("")}</div>`
+      : `<p class="tiny sf-empty">No one else yet. When others at this show turn on Here now, they'll show up here.</p>`;
+    return `<div class="sf-on"><div><strong>You're visible in Here now</strong><div class="tiny">Until ${esc(fmtTime(d.visibleUntil))}, then it turns off on its own.</div></div>
+        <button type="button" class="toggle on" data-act="sf-here-off" data-id="${esc(e.id)}" aria-pressed="true" aria-label="Show me in Here now"><i></i></button></div>
+      <div class="row sf-list-head"><div class="label" style="margin:0">Here now (${people.length})</div><button type="button" class="btn sm ghost" data-act="sf-here-refresh" data-id="${esc(e.id)}">Refresh</button></div>
       ${list}`;
+  }
+
+  function hereBlockHtml(e) {
+    if (!e || !e.imGoing || e.isExample) return "";
+    if (e.overAt && Date.parse(e.overAt) <= Date.now()) return "";
+    const d = hereData(e);
+    if (!d || d.error || !d.going) return "";
+    if (!d.open) return d.reason === "not_yet" ? `<div class="sf-card sf-inline"><strong>Here now opens closer to the show</strong><p class="tiny">${d.opensAt ? "It opens " + esc(fmtTime(d.opensAt)) + "." : ""}</p></div>` : "";
+    return d.visible ? hereGroupHtml(e, d) : promptHtml(e, d);
+  }
+
+  // The whole "Who's going" section: Here now group on top, then the same lists as before.
+  // opts: { goerRow(p), head(label, count) -> html, v2 }
+  function goingSectionHtml(e, opts) {
+    const d = hereData(e);
+    const visible = Boolean(d && d.open && d.visible && e.imGoing);
+    const here = visible ? new Set((d.people || []).map((p) => Number(p.id))) : new Set();
+    const going = (e.going || []).filter((p) => !here.has(Number(p.id)));
+    const open = (e.openToMeet || []).filter((p) => !here.has(Number(p.id)));
+    const total = e.goingCount != null ? e.goingCount : (e.going || []).length;
+    let html = opts.head("Who's going", total);
+    html += `<div class="sf-section">`;
+    html += hereBlockHtml(e);
+    html += going.length ? going.map((p) => opts.goerRow(p)).join("")
+      : ((e.going || []).length ? "" : `<p class="tiny">No one has marked this show yet. Be the first.</p>`);
+    if (open.length) html += opts.head("Open to meet", e.openCount != null ? e.openCount : (e.openToMeet || []).length, true) + open.map((p) => opts.goerRow(p)).join("");
+    return html + `</div>`;
   }
 
   async function loadHere(eventId) {
     const s = state();
     try {
-      const data = await api("/api/events/" + encodeURIComponent(eventId) + "/here-now");
-      s.hereNow = data;
+      s.hereNow = await api("/api/events/" + encodeURIComponent(eventId) + "/here-now");
     } catch (err) {
       s.hereNow = { eventId, error: (err && err.message) || "Couldn't load Here now." };
     }
   }
 
-  // Entry card on the event page (only once you've said I'm going).
-  function eventEntryHtml(e) {
-    if (!e || !e.imGoing || e.isExample) return "";
-    if (e.overAt && Date.parse(e.overAt) <= Date.now()) return "";
-    return `<button type="button" class="sf-entry" data-act="sf-open-here" data-id="${esc(e.id)}">
-      <span class="sf-live-dot" aria-hidden="true"></span>
-      <span class="sf-entry-txt"><span class="sf-entry-ttl">Here now</span><span class="tiny">See who's at this show and add friends</span></span>
-      <span class="sf-chev" aria-hidden="true">›</span></button>`;
+  // Called when a show page opens or the RSVP changes. Members who aren't going never load it.
+  async function loadForEvent(e) {
+    const s = state();
+    if (!e || !e.imGoing) { if (s.hereNow && String(s.hereNow.eventId) === String(e && e.id)) s.hereNow = null; return; }
+    await loadHere(e.id);
   }
 
   // Buttons for the Friends section and your own profile.
@@ -313,7 +328,6 @@
     if (o.type === "myCode") return myCodeHtml(s, o);
     if (o.type === "friendScan") return scanHtml(s, o);
     if (o.type === "scanResult") return resultHtml(s, o);
-    if (o.type === "hereNow") return hereHtml(s, o);
     return "";
   }
 
@@ -349,34 +363,27 @@
       if (s.friendCode && s.friendCode.payload) toast("New code ready. Your old one no longer works.");
       return true;
     }
-    if (act === "sf-open-here") {
-      open({ type: "hereNow", eventId: id });
-      if (!(s.hereNow && String(s.hereNow.eventId) === String(id))) s.hereNow = null;
-      render();
-      await loadHere(id);
-      render();
-      return true;
-    }
     if (act === "sf-here-refresh") {
-      if (o && o.eventId) { await loadHere(o.eventId); render(); }
+      if (id) { await loadHere(id); render(); }
       return true;
     }
     if (act === "sf-here-on" || act === "sf-here-off") {
-      if (!(o && o.eventId)) return true;
+      if (!id) return true;
       try {
-        await api("/api/events/" + encodeURIComponent(o.eventId) + "/here-now", { method: "POST", body: { visible: act === "sf-here-on" } });
+        await api("/api/events/" + encodeURIComponent(id) + "/here-now", { method: "POST", body: { visible: act === "sf-here-on" } });
       } catch (err) {
         toast((err && err.message) || "Couldn't update Here now.", "err");
       }
-      await loadHere(o.eventId);
+      await loadHere(id);
       render();
       if (act === "sf-here-off") toast("You're hidden from Here now.");
       return true;
     }
     if (act === "sf-here-add") {
-      if (!(o && o.eventId)) return true;
+      const eid = s.hereNow && s.hereNow.eventId;
+      if (!eid) return true;
       try {
-        const data = await api("/api/events/" + encodeURIComponent(o.eventId) + "/here-now/add", { method: "POST", body: { userId: Number(id) } });
+        const data = await api("/api/events/" + encodeURIComponent(eid) + "/here-now/add", { method: "POST", body: { userId: Number(id) } });
         const d = s.hereNow;
         if (d && d.people) d.people = d.people.map((p) => Number(p.id) === Number(id) ? Object.assign({}, p, { state: data.state }) : p);
         toast(data.state === "matched" ? "You're friends now." : "Friend request sent.");
@@ -405,5 +412,5 @@
     getState = helpers.getState;
   }
 
-  window.KandiShowFriends = { attach, INSTANT, TYPES, overlayHtml, handle, afterRender, eventEntryHtml, friendsButtonsHtml, parsePayload, stopScan };
+  window.KandiShowFriends = { attach, INSTANT, TYPES, overlayHtml, handle, afterRender, goingSectionHtml, loadForEvent, friendsButtonsHtml, parsePayload, stopScan };
 })();

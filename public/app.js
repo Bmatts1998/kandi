@@ -2064,7 +2064,7 @@
       <div class="rsvp-item"><div class="grow"><div class="rsvp-label">Open to meet up</div>
         <div class="tiny">Let people at this show know they can say hi</div></div>
         <button type="button" class="toggle${e.imOpenToMeet ? " on" : ""}" data-act="toggle-meet" data-id="${esc(e.id)}" aria-pressed="${e.imOpenToMeet ? "true" : "false"}" aria-label="Open to meet up"><i></i></button></div>
-    </div>${window.KandiShowFriends ? KandiShowFriends.eventEntryHtml(e) : ""}`;
+    </div>`;
   }
   function hasLiked(id) {
     const n = Number(id);
@@ -2113,6 +2113,16 @@
     if (f === "pending_in") return like + `<button type="button" class="btn sm primary" data-act="friend-accept" data-id="${u.id}">Accept friend request</button>`;
     if (f === "pending_out") return like + `<span class="tiny friend-sent">Friend request sent</span>`;
     return like;
+  }
+  // One "Who's going" section: a Here now group on top (opt-in only), then Who's going and Open to meet.
+  function goingSectionHtml(e, v2) {
+    const head = (label, n, sub) => v2
+      ? `<div class="np-sec-head"${sub ? ' style="margin-top:20px"' : ""}><h3>${esc(label === "Who's going" ? "Going" : label)}</h3><span class="muted">${n || ""}</span></div>`
+      : `<div class="label"${sub ? ' style="margin-top:16px"' : ""}>${esc(label)} (${n})</div>`;
+    if (window.KandiShowFriends) return KandiShowFriends.goingSectionHtml(e, { goerRow, head, v2 });
+    return head("Who's going", e.goingCount != null ? e.goingCount : (e.going || []).length)
+      + ((e.going || []).length ? e.going.map((p) => goerRow(p)).join("") : `<p class="tiny">No one has marked this show yet. Be the first.</p>`)
+      + ((e.openToMeet || []).length ? head("Open to meet", e.openCount != null ? e.openCount : e.openToMeet.length, true) + e.openToMeet.map((p) => goerRow(p)).join("") : "");
   }
   function goerRow(p) {
     const note = p.openToMeet
@@ -5614,9 +5624,7 @@
         : `<p class="muted">No photos yet.</p>`)
       : `<div class="post-grid np-sk-grid" aria-busy="true"><i class="np-sk"></i><i class="np-sk"></i><i class="np-sk"></i></div>`);
     const goingN = e.goingCount != null ? e.goingCount : (e.going || []).length;
-    const goers = `<div class="np-sec-head"><h3>Going</h3><span class="muted">${goingN || ""}</span></div>`
-      + ((e.going || []).length ? e.going.map((p) => goerRow(p)).join("") : `<p class="muted">Be the first.</p>`)
-      + ((e.openToMeet || []).length ? `<div class="np-sec-head" style="margin-top:20px"><h3>Open to meet</h3><span class="muted">${e.openCount != null ? e.openCount : e.openToMeet.length}</span></div>` + e.openToMeet.map((p) => goerRow(p)).join("") : "");
+    const goers = goingSectionHtml(e, true);
     const admin = state.me && state.me.isAdmin ? `<div class="suggest-set np-sec"><div class="label" style="margin:0 0 6px">Show end time</div>
           <div class="row" style="gap:8px"><input type="datetime-local" data-field="adminEndsAt" value="${esc(denverLocalInput(e.endsAt || ""))}" />
             <button type="button" class="btn sm primary" data-act="admin-save-ends" data-id="${esc(e.id)}">Save</button></div></div>` : "";
@@ -7255,9 +7263,7 @@
                 : `<button data-act="open-post" data-id="${post.id}"><span class="txt">${esc((post.caption || "").slice(0, 80))}</span></button>`).join("")}</div>`
             : `<p class="tiny" style="margin-bottom:16px">No photos yet. Going? Be the first to share the vibe.</p>`)
           : `<p class="tiny" style="margin-bottom:16px"><span class="spin"></span> Loading photos…</p>`}
-        <div class="label">Who's going (${e.goingCount != null ? e.goingCount : (e.going || []).length})</div>
-        ${(e.going || []).length ? e.going.map((p) => goerRow(p)).join("") : `<p class="tiny">No one has marked this show yet. Be the first.</p>`}
-        ${(e.openToMeet || []).length ? `<div class="label" style="margin-top:16px">Open to meet (${e.openCount != null ? e.openCount : e.openToMeet.length})</div>` + e.openToMeet.map((p) => goerRow(p)).join("") : ""}
+        ${goingSectionHtml(e, false)}
         <button type="button" class="btn ghost" style="margin-top:8px" data-act="open-safety" data-id="${esc(e.id)}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
         <button type="button" class="btn primary" style="margin-top:8px" data-act="open-live" data-id="${e.id}">Open at-the-show live mode</button></div></div>`;    }
     if (o.type === "live") {
@@ -9631,7 +9637,7 @@
         if (state.overlay && state.overlay.type !== "event") state.overlayBack = state.overlay;
         state.overlay = { type: "event", id };
         render();
-        await Promise.all([loadEventPosts(id), loadEventSets(id)]);
+        await Promise.all([loadEventPosts(id), loadEventSets(id), (window.KandiShowFriends && findEvent(id)) ? KandiShowFriends.loadForEvent(findEvent(id)) : null]);
         if (state.overlay && state.overlay.type === "event" && state.overlay.id === id) render();
         return;
       }
@@ -9777,6 +9783,7 @@
         const data = await api("/api/events/" + encodeURIComponent(id) + "/going", { method: "POST", body: { going } });
         applyRsvpResult(id, going, data);
         try { await loadEvents(); } catch (_) {}
+        if (window.KandiShowFriends && findEvent(id)) { try { await KandiShowFriends.loadForEvent(findEvent(id)); } catch (_) {} }
         render(); return;
       }
       if (act === "open-live") {
