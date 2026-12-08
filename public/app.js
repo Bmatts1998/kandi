@@ -3319,9 +3319,15 @@
     if (!person || !person.ambassador) return "";
     return ` <span class="ambassador-badge">Ambassador</span>`;
   }
+  // "DEMO PROFILE" tag on sample (is_demo) profiles. Only Apple's review account can see those profiles,
+  // so this is what tells the reviewer a profile is a sample.
+  function demoProfileBadge(person) {
+    if (!person || !person.isDemo) return "";
+    return ` <span class="demo-profile-badge">DEMO PROFILE</span>`;
+  }
   function personName(person) {
     if (!person) return "";
-    return `${esc(person.name)}${person.age ? ", " + person.age : ""}${verifiedBadge(person)}${ambassadorBadge(person)}${founderBadge(person)}`;
+    return `${esc(person.name)}${person.age ? ", " + person.age : ""}${verifiedBadge(person)}${ambassadorBadge(person)}${founderBadge(person)}${demoProfileBadge(person)}`;
   }
   function maybeShowAmbassadorNotice() {
     if (!state.me || !state.me.ambassadorNotice) return false;
@@ -6102,7 +6108,7 @@
     const fresh = state.matches.filter((m) => !m.lastMessage);
     if (fresh.length) {
       html += `<div class="label">${esc((meetCopy().newChatsLabel && meetCopy().newChatsLabel()) || "New chats")}</div><div class="stories" style="padding:0 0 12px">${fresh.map((m) =>
-        `<button class="story" data-act="chat" data-id="${m.user.id}" aria-label="Chat with ${esc(m.user.name)}">${personAvatar(m.user, "av")}<div class="nm">${esc(m.user.name)}</div>${m.matchKind ? `<div class="tiny">${esc(matchKindLabel(m.matchKind))}</div>` : ""}</button>`).join("")}</div>
+        `<button class="story" data-act="chat" data-id="${m.user.id}" aria-label="Chat with ${esc(m.user.name)}">${personAvatar(m.user, "av")}<div class="nm">${esc(m.user.name)}${demoProfileBadge(m.user)}</div>${m.matchKind ? `<div class="tiny">${esc(matchKindLabel(m.matchKind))}</div>` : ""}</button>`).join("")}</div>
         <div class="label">Messages</div>`;
     }
     state.matches.forEach((m) => {
@@ -6110,7 +6116,7 @@
       const last = m.lastMessage;
       html += `<button class="nearby card row" style="margin-bottom:8px;width:100%;text-align:left" data-act="chat" data-id="${p.id}">
         ${personAvatar(p, "av sm")}
-        <div class="grow"><div style="font-weight:600">${esc(p.name)}${matchKindChip(m)}${state.unreadByUser[p.id] ? ` <span class="unread-pill">${state.unreadByUser[p.id]} new</span>` : ""}</div>${genreRow(p, { compact: true, max: 2, tappable: false })}
+        <div class="grow"><div style="font-weight:600">${esc(p.name)}${demoProfileBadge(p)}${matchKindChip(m)}${state.unreadByUser[p.id] ? ` <span class="unread-pill">${state.unreadByUser[p.id]} new</span>` : ""}</div>${genreRow(p, { compact: true, max: 2, tappable: false })}
         <div class="muted${state.unreadByUser[p.id] ? " unread-text" : ""}">${esc(last ? (Number(last.fromId) === Number(state.me.id) ? "You: " : "") + lastPreview(last) : ((meetCopy().listPreview && meetCopy().listPreview(m.matchKind)) || (isFriendKind(m.matchKind) ? "You're friends now. Say hi." : (m.matchKind === "date" ? "Date match. Say hi." : "You matched. Say hi."))))}</div>
         ${m.sharedEvents && m.sharedEvents[0] ? `<div class="tiny meet-mini">Both going to ${esc(m.sharedEvents[0].name)}</div>` : ""}
         ${m.sharedSetChip ? `<div class="tiny meet-mini">${esc(m.sharedSetChip)}</div>` : ""}
@@ -7784,6 +7790,7 @@
           <button type="button" class="icon-btn ghost-btn${ghostOn ? " on" : ""}" data-act="open-disappear" aria-label="Disappearing messages" aria-pressed="${ghostOn}" title="Disappearing messages">👻</button>
           <button class="icon-btn" data-act="chat-menu" data-id="${p.id}" aria-label="More options">⋯</button>
         </div></div>
+        ${demoProfileBadge(p) ? `<div class="chat-demo-row">${demoProfileBadge(p)}</div>` : ""}
         ${bothGoingLine(state.chatShared, state.chatMeetPlan)}
         <div class="chat-quick" style="padding:0 16px 8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>${state.chatShared && state.chatShared.length ? `<button type="button" class="btn sm ghost" data-act="pick-meet" data-id="${p.id}">${state.chatMeetPlan && (state.chatMeetPlan.spot || state.chatMeetPlan.time) ? "Edit meet spot" : "Pick a meet spot"}</button>` : ""}</div>
         ${ghostOn ? `<div class="tiny" style="text-align:center;padding:0 16px 8px;color:var(--muted)">Disappearing messages are on. Screenshots are still possible.</div>` : ""}

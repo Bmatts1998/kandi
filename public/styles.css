@@ -1091,3 +1091,11 @@ body.sp-dock-on #app { padding-bottom: 130px; }
     .explainer-post .explainer-av { background: #000 url("/icons/icon-192.png") center/cover no-repeat; border: 1.5px solid rgba(255, 92, 0, .7); box-shadow: 0 0 10px rgba(255, 92, 0, .35); }
     .explainer-post .explainer-img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: contain; background: #000; }
     .explainer-post .explainer-body { padding-top: 12px; }
+
+    /* "DEMO PROFILE" tag on sample profiles (visible only to the review account, which alone can see them). */
+    .demo-profile-badge { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 2px 8px;
+      border-radius: 999px; background: #000000; border: 1px solid #ff5c00; color: #ff5c00;
+      font-size: 10px; font-weight: 800; letter-spacing: .08em; line-height: 1.5; text-transform: uppercase;
+      text-shadow: none; white-space: nowrap; }
+    .chat-demo-row { padding: 0 16px 6px 68px; }
+    .chat-demo-row .demo-profile-badge { margin-left: 0; }
