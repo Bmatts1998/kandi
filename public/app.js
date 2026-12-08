@@ -2395,7 +2395,9 @@
     return Promise.resolve(promise).then(() => { if (!isTypingInField()) render(); }).catch(() => {});
   }
   // ---- Push notifications (native app only). Every function here is a no-op in a normal browser. ----
-  const pushState = { listening: false, pending: null };
+  // wantAsk: the "Get notified?" sheet is due and shows as soon as no other sheet is open.
+  // dismissed: closed without choosing this session (asked again next launch, not marked asked).
+  const pushState = { listening: false, pending: null, wantAsk: false, dismissed: false };
   function pushPlugin() {
     try {
       const cap = window.Capacitor;
@@ -2457,24 +2459,30 @@
     let perm = "";
     try { perm = (await p.checkPermissions()).receive; } catch (_) { return; }
     if (perm === "granted") { try { await p.register(); } catch (_) {} return; }
-    if (perm === "prompt") {
-      // Not on the first launch: ask from the second time they open the app.
-      let opens = 0;
-      try { opens = Number(localStorage.getItem("rh_opens") || 0) + 1; localStorage.setItem("rh_opens", String(opens)); } catch (_) {}
-      if (opens >= 2) setTimeout(() => { if (!state.overlay) pushMaybeAsk(); }, 4000);
-    }
+    // First launch too: ask once the app has settled.
+    if (perm === "prompt") setTimeout(pushMaybeAsk, 2500);
   }
   // Friendly heads-up first, because iOS only lets us show the real prompt once.
+  // "Asked" is saved only when they tap Not now. Tapping outside, or the sheet never
+  // getting a chance to show, leaves it due for the next launch.
+  function pushAskedBefore() {
+    try { return Boolean(localStorage.getItem("rh_push_asked")); } catch (_) { return false; }
+  }
   function pushMaybeAsk() {
     const p = pushPlugin();
-    if (!p || !state.me || state.view !== "app" || state.me.pushEnabled === false) return;
-    try { if (localStorage.getItem("rh_push_asked")) return; } catch (_) {}
+    if (!p || !state.me || state.me.pushEnabled === false || pushState.dismissed || pushAskedBefore()) return;
     p.checkPermissions().then((r) => {
-      if (r.receive !== "prompt") return;
-      try { localStorage.setItem("rh_push_asked", String(Date.now())); } catch (_) {}
-      state.overlay = { type: "confirm", title: "Get notified?", body: "Turn on notifications to hear about new messages, matches and likes. You can change this anytime in Settings.", okLabel: "Turn on notifications", okAct: "push-allow", returnTo: state.overlay };
-      render();
+      if (r.receive !== "prompt") { pushState.wantAsk = false; return; }
+      pushState.wantAsk = true;
+      // Another sheet is open (or they're typing): render() shows it once that closes.
+      if (!state.overlay && state.view === "app" && !isTypingInField()) render();
     }).catch(() => {});
+  }
+  function pushAskOverlay() {
+    if (!pushState.wantAsk || pushState.dismissed || !state.me || state.view !== "app") return null;
+    if (state.me.pushEnabled === false || pushAskedBefore() || !pushPlugin()) { pushState.wantAsk = false; return null; }
+    pushState.wantAsk = false;
+    return { type: "pushAsk" };
   }
   async function pushAllow() {
     const p = pushPlugin();
@@ -7457,6 +7465,13 @@
         <button class="btn danger" style="margin-top:8px;width:100%" data-act="report" data-id="${p.id}">Report or block</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
+    if (o.type === "pushAsk") {
+      return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Get notified?" data-testid="push-ask"><div class="grab"></div>
+        <h2 class="h2" style="font-size:22px">Get notified?</h2>
+        <p class="sub">Turn on notifications to hear about new messages, matches and likes. You can change this anytime in Settings.</p>
+        <button class="btn primary" style="margin-top:16px;width:100%" data-act="push-ask-allow">Turn on notifications</button>
+        <button class="btn ghost" style="margin-top:8px" data-act="push-ask-cancel">Not now</button></div></div>`;
+    }
     if (o.type === "confirm") {
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1" role="alertdialog" aria-label="${esc(o.title)}"><div class="grab"></div>
         <h2 class="h2" style="font-size:22px">${esc(o.title)}</h2>
@@ -7829,6 +7844,7 @@
     }
     if (state.view === "app" && !state.overlay) { const pn = pendingNoticeOverlay(); if (pn) state.overlay = pn; }
     if (state.view === "app" && state.pendingShare && !state.pendingShare.shown && !state.overlay) { state.pendingShare.shown = true; state.overlay = { type: "shareCard" }; }
+    if (state.view === "app" && !state.overlay && pushState.wantAsk) { const pa = pushAskOverlay(); if (pa) state.overlay = pa; }
     try { document.body.classList.toggle("nav-v2", navV2()); } catch (_) {}
     try {
       renderScreen();
@@ -8337,6 +8353,18 @@
       if (act === "ask-logout") {
         state.overlay = { type: "confirm", title: "Log out of Raveheart?", body: "You can log back in anytime with your username and password.", okLabel: "Log out", okAct: "logout", returnTo: state.overlay };
         render(); return;
+      }
+      if (act === "push-ask-cancel") {
+        try { localStorage.setItem("rh_push_asked", String(Date.now())); } catch (_) {}
+        pushState.wantAsk = false;
+        state.overlay = null; render(); return;
+      }
+      if (act === "push-ask-allow") {
+        pushState.wantAsk = false;
+        state.overlay = null; render();
+        const ok = await pushAllow();
+        if (!ok) toast("Notifications are off. You can turn them on for Raveheart in your phone's Settings.");
+        return;
       }
       if (act === "confirm-ok") {
         const o = state.overlay || {};
@@ -9265,6 +9293,7 @@
       }
       if (act === "close") {
         if (state.photoViewer) { closePhotoViewer(); return; }
+        if (state.overlay && state.overlay.type === "pushAsk") { pushState.dismissed = true; state.overlay = null; render(); return; }
         if (state.overlay && state.overlay.type === "ambassadorNotice") {
           try { api("/api/referral/notice-seen", { method: "POST", body: {} }); } catch (_) {}
           if (state.me) state.me.ambassadorNotice = false;
