@@ -6189,8 +6189,9 @@
     </div>`;
   }
   // ---- Raveheart "how it works" explainer post (pinned Home feed card, proposal) ----
-  // Caption is the Facebook Page explainer caption word for word, minus "Join at raveheart.app · ".
-  const EXPLAINER_POST_CAPTION = "Raveheart is for the ravers 🖤🧡\n\nMake friends, find a date, and go to shows together. 18+ only, real people, and PLUR always: ask before you touch, wait for a yes, and look out for each other.\n\nHow it works ⚡\n1️⃣ Set up your profile with your sound and photos, then take a quick selfie to get verified.\n2️⃣ Choose Friends, Dating or both, and find your people in Discover.\n3️⃣ Open Shows, mark the Salt Lake City raves and concerts you're going to, and see who's catching the same night.\n4️⃣ At the show, regroup with Find My Crew and trade kandi in the PLUR Trade tab.\n\n💘 Founding members: the first 3,000 get 3 months of Plus free, then $4.99/mo.\n\n18+";
+  // Caption is the Facebook Page explainer caption word for word, minus the "Join at raveheart.app · 18+" line,
+  // with "Open Shows" changed to "Open Shows (Events on the website)" (Boston approved, 9:03 PM MT Dec 7).
+  const EXPLAINER_POST_CAPTION = "Raveheart is for the ravers 🖤🧡\n\nMake friends, find a date, and go to shows together. 18+ only, real people, and PLUR always: ask before you touch, wait for a yes, and look out for each other.\n\nHow it works ⚡\n1️⃣ Set up your profile with your sound and photos, then take a quick selfie to get verified.\n2️⃣ Choose Friends, Dating or both, and find your people in Discover.\n3️⃣ Open Shows (Events on the website), mark the Salt Lake City raves and concerts you're going to, and see who's catching the same night.\n4️⃣ At the show, regroup with Find My Crew and trade kandi in the PLUR Trade tab.\n\n💘 Founding members: the first 3,000 get 3 months of Plus free, then $4.99/mo.";
   function explainerPostHtml() {
     return `<article class="post explainer-post" aria-label="Raveheart: how it works">
       <div class="post-hd">
