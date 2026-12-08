@@ -2323,6 +2323,15 @@
             state.bannedMessage = data.error || "";
             if (state.view !== "banned") { state.view = "banned"; state.overlay = null; render(); }
           }
+          if (res.status === 403 && data && data.code === "invite_only" && data.signedIn) {
+            // Invite-only: this account isn't approved yet. Only the invite-only screen (log out / delete account) works.
+            state.inviteUsername = data.username || (state.me && state.me.username) || state.inviteUsername || "";
+            if (state.view !== "inviteOnly") {
+              state.view = "inviteOnly"; state.overlay = null; state.err = ""; state.info = ""; state.inviteDelete = false;
+              if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+              render();
+            }
+          }
           if (res.status === 403 && data && data.code === "age_blocked") {
             if (data.user) state.me = Object.assign({}, state.me || {}, data.user);
             else if (state.me) state.me.ageCheck = data.ageCheck || { status: "under18" };
@@ -2960,9 +2969,10 @@
     }
   }
   function isAdminPath() {
-    return /^\/admin\/(verify|invites|lineups|reports)\/?$/.test(location.pathname || "");
+    return /^\/admin\/(verify|invites|lineups|reports|access)\/?$/.test(location.pathname || "");
   }
   function adminSectionFromPath() {
+    if (/\/admin\/access\/?$/.test(location.pathname || "")) return "access";
     if (/\/admin\/reports\/?$/.test(location.pathname || "")) return "reports";
     if (/\/admin\/invites\/?$/.test(location.pathname || "")) return "invites";
     if (/\/admin\/lineups\/?$/.test(location.pathname || "")) return "lineups";
@@ -2978,6 +2988,19 @@
     } catch (err) {
       state.adminVerify = { status: st, loading: false, requests: [], error: err.message || "Couldn't load requests." };
       toast(err.message || "Couldn't load requests.", "err");
+      if (err.status === 404) { state.view = "app"; history.replaceState({}, "", "/"); }
+    }
+    render();
+  }
+  async function loadAdminAccess() {
+    state.adminAccess = Object.assign({ invites: [], accounts: [], counts: {} }, state.adminAccess || {}, { loading: true });
+    render();
+    try {
+      const data = await api("/api/admin/access");
+      state.adminAccess = { loading: false, gateOn: data.gateOn, invites: data.invites || [], accounts: data.accounts || [], counts: data.counts || {} };
+    } catch (err) {
+      state.adminAccess = { loading: false, invites: [], accounts: [], counts: {}, error: err.message || "Couldn't load access." };
+      toast(err.message || "Couldn't load access.", "err");
       if (err.status === 404) { state.view = "app"; history.replaceState({}, "", "/"); }
     }
     render();
@@ -3029,12 +3052,13 @@
     render();
   }
   async function openAdminSection(section) {
-    const sec = ["invites", "lineups", "reports"].includes(section) ? section : "verify";
+    const sec = ["invites", "lineups", "reports", "access"].includes(section) ? section : "verify";
     state.adminSection = sec;
     state.view = "adminVerify";
     history.replaceState({}, "", "/admin/" + sec);
     render();
-    if (sec === "reports") await loadAdminReports();
+    if (sec === "access") await loadAdminAccess();
+    else if (sec === "reports") await loadAdminReports();
     else if (sec === "invites") await loadAdminReferrals();
     else if (sec === "lineups") {
       if (!state.eventsLoaded) try { await loadEvents(); } catch (_) {}
@@ -3126,6 +3150,11 @@
       return;
     }
     loadAuthConfig();
+    // Invite link (https://raveheart.app/invite/CODE): remember the code; it fills the sign-up form when signed out.
+    {
+      const im = (location.pathname || "").match(/^\/invite\/([A-Za-z0-9-]{6,40})\/?$/);
+      if (im) { state.pendingInvite = im[1]; try { history.replaceState({}, "", "/"); } catch (_) {} }
+    }
     // App-open intro (nav v2 only, every open, no skip). Browser preview (?nav=v2) is known right away;
     // the iOS build gate is known once the App plugin answers.
     if (navV2() && window.KandiIntro) window.KandiIntro.play();
@@ -3204,7 +3233,9 @@
       me = await api("/api/me", { timeout: 20000 });
     } catch (e) {
       clearTimeout(slow1); clearTimeout(slow2); state.bootSlow = 0;
-      state.view = e && e.status === 401 ? "auth" : "offline";
+      state.view = e && e.status === 401 ? "auth" : (e && e.status === 403 && e.data && e.data.code === "invite_only" ? "inviteOnly" : "offline");
+      if (state.view === "inviteOnly") { state.inviteUsername = (e.data && e.data.username) || ""; state.err = ""; render(); return; }
+      if (state.view === "auth" && state.pendingInvite) { state.drafts.inviteCode = state.pendingInvite; state.overlay = { type: "signup" }; state.pendingInvite = ""; }
       if (state.view === "auth" && isAdminPath()) { state.pendingAdmin = true; state.pendingAdminSection = adminSectionFromPath(); }
       if (state.view === "auth") setTimeout(() => { requestLaunchAgeSignal(); }, 800);
       state.err = state.view === "offline" ? (e.message || "Can't reach Raveheart right now.") : "";
@@ -4824,6 +4855,26 @@
     </div></div>`;
   }
 
+  // Signed in, but not approved yet (invite-only). Nothing else loads; only log out and delete account.
+  function viewInviteOnly() {
+    const del = state.inviteDelete;
+    return `<div class="screen splash top-pad"><div class="inner auth-card">
+      ${beads(8, "lg")}
+      <h1 class="wordmark grad">Raveheart</h1>
+      <h2 class="h2" style="margin-top:18px">Raveheart is invite-only right now.</h2>
+      <p class="sub" data-testid="invite-only-note">This account isn't approved yet. You can log out, or delete your account and data.</p>
+      ${del ? `<p class="muted" style="margin-top:16px">This permanently deletes your profile, photos, likes, matches, and messages. You can't undo it.</p>
+        <input data-field="deleteUser" placeholder="Type your username" value="${esc(state.drafts.deleteUser || "")}" style="margin-top:12px" autocapitalize="none" autocorrect="off" spellcheck="false" />
+        <input data-field="deleteConfirm" placeholder="Type DELETE in all caps" value="${esc(state.drafts.deleteConfirm || "")}" style="margin-top:8px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />
+        ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+        <button class="btn danger" style="margin-top:16px;width:100%" data-act="delete-account-confirm">Delete my account</button>
+        <button class="btn ghost" style="margin-top:8px" data-act="invite-delete-close">Keep my account</button>` : `
+        <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
+        <button class="btn ghost" data-act="invite-delete-open" style="margin-top:8px">Delete my account</button>`}
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
+    </div></div>`;
+  }
+
   function viewBanned() {
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
@@ -5388,9 +5439,37 @@
       <div class="scroll pad">${sectionBar}${tabBar}${takedownQueueHtml(when)}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it.</p>${list}</div></div>`;
   }
 
+  function viewAdminAccess(sectionBar) {
+    const a = state.adminAccess || { loading: true, invites: [], accounts: [], counts: {} };
+    const day = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : ""; };
+    const status = a.gateOn === false ? `<div class="notice" style="margin:0 0 12px">The invite-only gate is OFF (INVITE_ONLY=0). Everyone can use Raveheart.</div>`
+      : `<div class="notice ok" style="margin:0 0 12px">Invite-only is ON. ${a.counts && a.counts.approved != null ? a.counts.approved + " approved, " + a.counts.blocked + " blocked." : ""}</div>`;
+    const create = `<div class="admin-verify-card">
+      <div class="nm">Make an invite link</div>
+      <input data-field="accessLabel" placeholder="Who is it for? (optional note)" value="${esc(state.drafts.accessLabel || "")}" style="margin-top:8px" maxlength="80" />
+      <input data-field="accessUses" inputmode="numeric" placeholder="How many people? (default 1)" value="${esc(state.drafts.accessUses || "")}" style="margin-top:8px" />
+      <button type="button" class="btn sm primary" data-act="access-create" style="margin-top:8px">Create invite link</button></div>`;
+    const invites = (a.invites || []).map((i) => `<div class="admin-verify-card">
+        <div class="nm">${esc(i.label || "Invite")} <span class="muted">${esc(i.state)} · ${i.uses}/${i.maxUses} used${i.expiresAt ? " · expires " + esc(day(i.expiresAt)) : ""}</span></div>
+        <p class="tiny" style="margin-top:6px;word-break:break-all">${esc(i.url)}</p>
+        <div style="margin-top:8px">${i.state === "open" ? `<button type="button" class="btn sm ghost" data-act="access-copy" data-id="${esc(i.url)}">Copy link</button>
+        <button type="button" class="btn sm danger-ghost" data-act="access-revoke-invite" data-id="${i.id}">Revoke</button>` : ""}</div></div>`).join("") || `<p class="muted">No invites yet.</p>`;
+    const accounts = (a.accounts || []).map((u) => `<div class="admin-verify-card">
+        <div class="nm">${esc(u.name || "")} <span class="muted">@${esc(u.username || "")}</span> <span class="admin-flag">${u.approved ? "Approved" : "Blocked"}</span></div>
+        <p class="tiny" style="margin-top:6px">${u.createdAt ? "Joined " + esc(day(u.createdAt)) : ""}${u.banned ? " · banned" : ""}</p>
+        <div style="margin-top:8px">${u.approved
+          ? (u.isAdmin ? "" : `<button type="button" class="btn sm danger-ghost" data-act="access-user" data-id="${u.id}" data-action="revoke" data-username="${esc(u.username || "")}">Revoke access</button>`)
+          : `<button type="button" class="btn sm primary" data-act="access-user" data-id="${u.id}" data-action="approve" data-username="${esc(u.username || "")}">Approve</button>`}</div></div>`).join("") || `<p class="muted">No accounts.</p>`;
+    return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Invite-only access</span></div></div>
+      <div class="scroll pad">${sectionBar}${a.loading && !(a.accounts || []).length ? `<p class="muted">Loading…</p>` : ""}${status}${create}
+        <div class="label" style="margin-top:18px">Invite links</div>${invites}
+        <div class="label" style="margin-top:18px">Accounts (blocked first)</div>${accounts}</div></div>`;
+  }
+
   function viewAdminVerify() {
     const section = state.adminSection || adminSectionFromPath() || "verify";
-    const sectionBar = `<div class="mode-toggle" style="margin:0 0 14px"><button type="button" class="${section === "reports" ? "on" : ""}" data-act="admin-section" data-id="reports">Reports</button><button type="button" class="${section === "verify" ? "on" : ""}" data-act="admin-section" data-id="verify">Verifications</button><button type="button" class="${section === "invites" ? "on" : ""}" data-act="admin-section" data-id="invites">Invites</button><button type="button" class="${section === "lineups" ? "on" : ""}" data-act="admin-section" data-id="lineups">Lineups</button></div>`;
+    const sectionBar = `<div class="mode-toggle" style="margin:0 0 14px"><button type="button" class="${section === "access" ? "on" : ""}" data-act="admin-section" data-id="access">Access</button><button type="button" class="${section === "reports" ? "on" : ""}" data-act="admin-section" data-id="reports">Reports</button><button type="button" class="${section === "verify" ? "on" : ""}" data-act="admin-section" data-id="verify">Verifications</button><button type="button" class="${section === "invites" ? "on" : ""}" data-act="admin-section" data-id="invites">Invites</button><button type="button" class="${section === "lineups" ? "on" : ""}" data-act="admin-section" data-id="lineups">Lineups</button></div>`;
+    if (section === "access") return viewAdminAccess(sectionBar);
     if (section === "lineups") return viewAdminLineups(sectionBar);
     if (section === "reports") return viewAdminReports(sectionBar);
     if (section === "invites") {
@@ -5692,14 +5771,17 @@
       <button class="btn ghost" data-act="show-login" style="margin-top:8px">Back to log in</button>
     </div></div>`;
     }
-    return `<div class="screen splash top-pad">${launchBannerHtml({ site: true })}<div class="inner auth-card">
+    const invOnly = cfg.inviteOnly !== false; // invite-only until launch (default on until the server says otherwise)
+    return `<div class="screen splash top-pad">${invOnly ? "" : launchBannerHtml({ site: true })}<div class="inner auth-card">
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
-      <p class="tagline">Rave friends &amp; dating.</p>
+      ${invOnly ? `<h2 class="h2" style="margin-top:18px">Raveheart is invite-only right now.</h2>
+      <p class="sub" data-testid="invite-only-note">${mode === "signup" ? "Enter your invite code to create an account." : "If you have an account, log in. If someone invited you, tap \"I have an invite\"."}</p>` : `<p class="tagline">Rave friends &amp; dating.</p>
       <p class="sub tag-sub">Make friends, find a date, go to shows together.</p>
       <div class="demo-tag">${isNativeApp() ? "18+ only" : "18+ only · installable web app"}</div>
-      ${trustNote()}
+      ${trustNote()}`}
       ${mode === "signup" ? `
+        ${invOnly ? `<input id="f-invite" data-field="inviteCode" aria-label="Invite code" placeholder="Invite code" value="${esc(state.drafts.inviteCode || "")}" style="margin-top:24px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />` : ""}
         <input id="f-name" data-field="name" aria-label="Name" autocomplete="given-name" placeholder="Name" value="${esc(state.drafts.name)}" style="margin-top:24px" />
         <label class="label" for="f-dob" style="margin-top:16px">Date of birth</label>
         <input id="f-dob" data-field="dateOfBirth" type="date" aria-label="Date of birth" autocomplete="bday" value="${esc(state.drafts.dateOfBirth || "")}" style="margin-top:8px" max="${esc(maxAdultDob())}" />
@@ -5716,8 +5798,8 @@
           `<button type="button" class="chip${state.drafts.meetIntent === v.id ? " on" : ""}" data-act="set-signup-intent" data-id="${v.id}">${esc(v.label)}</button>`
         ).join("")}</div>
         <p class="tiny" style="margin-top:6px">You can change this later in your profile.</p>
-        ${state.pendingReferral && state.pendingReferral.name ? `<div class="invite-banner"><div class="nm">${esc(state.pendingReferral.name)} invited you</div></div>` : ""}
-        <input id="f-ref" data-field="referralCode" aria-label="Invite code (optional)" placeholder="Invite code (optional)" value="${esc(state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "")}" style="margin-top:12px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />
+        ${invOnly ? "" : `${state.pendingReferral && state.pendingReferral.name ? `<div class="invite-banner"><div class="nm">${esc(state.pendingReferral.name)} invited you</div></div>` : ""}
+        <input id="f-ref" data-field="referralCode" aria-label="Invite code (optional)" placeholder="Invite code (optional)" value="${esc(state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "")}" style="margin-top:12px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />`}
         <label class="agree-row">
           <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
           <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
@@ -5736,9 +5818,9 @@
         ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
         <button class="btn primary" data-act="login" style="margin-top:16px">Log in</button>
         ${cfg.passwordReset ? `<button class="btn ghost" data-act="show-forgot" style="margin-top:8px">Forgot password?</button>` : ""}
-        <button class="btn ghost" data-act="show-signup" style="margin-top:8px">Create an account</button>
+        <button class="btn ghost" data-act="show-signup" style="margin-top:8px">${invOnly ? "I have an invite" : "Create an account"}</button>
         <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
-        ${iosTip()}
+        ${invOnly ? "" : iosTip()}
       `}
     </div></div>`;
   }
@@ -6734,6 +6816,7 @@
         ${row("open-safety", state.safetyCheck ? "Safety Buddy is on" : "Safety Buddy", state.safetyCheck ? "Tap I'm good, or tell them you made it home" : "Pick someone to look out for you at a show")}
         ${row("open-get-verified", p.verified ? "You're verified" : "Get verified", p.verified ? "Selfie-verified badge is on your profile" : (p.verificationStatus === "pending" ? "Selfie submitted — we're reviewing it" : (p.verificationStatus === "stale" ? "Your main photo changed — verify again" : "Take a live selfie so people know you're real")))}
         ${p.isAdmin ? row("open-admin-reports", "Reports queue", "Review reports: dismiss, warn, or ban") : ""}
+        ${p.isAdmin ? row("open-admin-access", "Invite-only access", "Invite links, approve or revoke people") : ""}
         ${p.isAdmin ? row("open-admin-verify", "Review verifications", "Approve or reject selfie checks") : ""}
         ${p.isAdmin ? row("open-admin-invites", "Invite leaderboard", "Top referrers") : ""}
         ${p.isAdmin ? row("open-admin-lineups", "Show lineups", "Re-sync artists from listings") : ""}
@@ -8235,6 +8318,7 @@
     else if (state.view === "auth") html = viewAuth();
     else if (state.view === "ageBlocked") html = viewAgeBlocked();
     else if (state.view === "banned") html = viewBanned();
+    else if (state.view === "inviteOnly") html = viewInviteOnly();
     else if (state.view === "verify") html = viewVerify();
     else if (state.view === "termsAccept") html = viewTermsAccept();
     else if (state.view === "shareLanding") html = viewShareLanding();
@@ -9105,6 +9189,8 @@
         state.me = data.user;
         render(); return;
       }
+      if (act === "invite-delete-open") { state.inviteDelete = true; state.err = ""; state.drafts.deleteUser = ""; state.drafts.deleteConfirm = ""; render(); return; }
+      if (act === "invite-delete-close") { state.inviteDelete = false; state.err = ""; render(); return; }
       if (act === "show-signup") { state.overlay = { type: "signup" }; state.info = ""; render(); return; }
       if (act === "show-forgot") { state.overlay = { type: "forgot" }; state.info = ""; state.err = ""; state.drafts.forgotLogin = state.drafts.forgotLogin || state.drafts.user || ""; render(); return; }
       if (act === "forgot-send") {
@@ -9209,7 +9295,7 @@
         if (!state.drafts.meetIntent) { state.err = "Choose whether you're here for friends, dating, or both."; render(); return; }
         if (!state.drafts.gender || !state.drafts.showMe) { state.err = "Pick one under \"I am\" and one under \"Show me\"."; render(); return; }
         if (!state.drafts.signupHome) { state.err = "Pick the city you live in."; render(); return; }
-        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, homeLocation: state.drafts.signupHome, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "").trim() } });
+        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, homeLocation: state.drafts.signupHome, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.authConfig && state.authConfig.inviteOnly === false ? (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "") : "").trim(), inviteCode: (state.drafts.inviteCode || "").trim() } });
         applyMe({ user: data.user, likesLeft: DAILY });
         state.drafts.pass = "";
         resetPickDrafts();
@@ -9278,7 +9364,7 @@
         closeSpDock();
         if (pushApi()) { try { await pushForgetToken(); } catch (_) {} }
         try { await api("/api/logout", { method: "POST", body: {} }); } catch (_) { /* still sign out locally */ }
-        state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = ""; resetPickDrafts();
+        state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = ""; resetPickDrafts(); state.err = ""; state.inviteDelete = false;
         state.adminVerify = null; state.pendingAdmin = false;
         if (isAdminPath()) history.replaceState({}, "", "/");
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
@@ -9381,6 +9467,39 @@
         if (!state.me || !state.me.isAdmin) { toast("Not found.", "err"); return; }
         state.overlay = null;
         await openAdminSection("invites");
+        return;
+      }
+      if (act === "open-admin-access") {
+        if (!state.me || !state.me.isAdmin) { toast("Not found.", "err"); return; }
+        state.overlay = null;
+        await openAdminSection("access");
+        return;
+      }
+      if (act === "access-create") {
+        try {
+          const r = await api("/api/admin/access/invites", { method: "POST", body: { label: state.drafts.accessLabel || "", maxUses: Number(state.drafts.accessUses) || 1 } });
+          state.drafts.accessLabel = ""; state.drafts.accessUses = "";
+          try { await navigator.clipboard.writeText(r.invite.url); toast("Invite link created and copied"); } catch (_) { toast("Invite link created"); }
+        } catch (err) { toast((err && err.message) || "Couldn't create that invite.", "err"); return; }
+        await loadAdminAccess();
+        return;
+      }
+      if (act === "access-copy") {
+        try { await navigator.clipboard.writeText(id); toast("Link copied"); } catch (_) { toast(id); }
+        return;
+      }
+      if (act === "access-revoke-invite") {
+        if (!window.confirm("Revoke this invite? The link stops working.")) return;
+        try { await api("/api/admin/access/invites/" + encodeURIComponent(id) + "/revoke", { method: "POST", body: {} }); } catch (err) { toast((err && err.message) || "Couldn't revoke that invite.", "err"); return; }
+        await loadAdminAccess();
+        return;
+      }
+      if (act === "access-user") {
+        const action = el.getAttribute("data-action") === "revoke" ? "revoke" : "approve";
+        const who = el.getAttribute("data-username") || "this account";
+        if (!window.confirm(action === "revoke" ? "Revoke access for @" + who + "? They'll be locked out." : "Approve @" + who + "? They'll be able to use Raveheart.")) return;
+        try { await api("/api/admin/access/users/" + encodeURIComponent(id) + "/" + action, { method: "POST", body: {} }); toast(action === "revoke" ? "Access revoked." : "Approved."); } catch (err) { toast((err && err.message) || "Couldn't update that account.", "err"); return; }
+        await loadAdminAccess();
         return;
       }
       if (act === "admin-section") {

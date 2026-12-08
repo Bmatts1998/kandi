@@ -65,6 +65,7 @@ const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
 const californiaBlock = require("./california-block");
 const utahOnly = require("./utah-only");
+const inviteOnly = require("./invite-only");
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
 const { installShowFriends } = require("./show-friends");
@@ -196,6 +197,8 @@ app.use((req, res, next) => {
 // Stripe webhooks need the raw body for signature verification. Mount before express.json.
 billing.mountStripeWebhook(app, () => db);
 app.use(express.json({ limit: "1mb" }));
+// Invite-only gate (Boston, Dec 8 2026): until launch only approved accounts get any data. INVITE_ONLY=0 turns it off.
+app.use(inviteOnly.gate({ getUser: (req) => getUserFromReq(req) }));
 app.get("/uploads/:id", async (req, res, next) => {
   try {
     // Videos are too big for the photo cache; keep a few in memory so iPhone range requests stay fast.
@@ -648,6 +651,13 @@ function parseProfileDob(raw, { required = false } = {}) {
 
 // ---- auth ----
 app.post("/api/signup", async (req, res) => {
+  // Invite-only: a valid invite code is required to create an account (checked before anything else is stored).
+  const inviteGateOn = inviteOnly.isOn();
+  let inviteRow = null;
+  if (inviteGateOn) {
+    inviteRow = await inviteOnly.findValidInvite(db, req.body && (req.body.inviteCode || req.body.invite_code));
+    if (!inviteRow) return res.status(403).json(inviteOnly.refusal({ message: inviteOnly.SIGNUP_MESSAGE, field: "inviteCode" }));
+  }
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
   const name = String(req.body.name || "").trim().replace(/\s+/g, " ");
@@ -703,14 +713,21 @@ app.post("/api/signup", async (req, res) => {
   const mustVerify = mailer.verificationActive() ? 1 : 0;
   // Accounts created while the selfie gate is on must be verified before liking or messaging.
   const selfieGate = selfieGateActive() ? 1 : 0;
+  // Take the invite's use now (atomic, so one code can't be spent twice); give it back if the account isn't created.
+  if (inviteRow && !(await inviteOnly.consumeInvite(db, inviteRow))) {
+    return res.status(403).json(inviteOnly.refusal({ message: inviteOnly.SIGNUP_MESSAGE, field: "inviteCode" }));
+  }
   let info;
   try {
     const terms = stampAcceptance();
     info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,interested_in,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, email, mustVerify, meetIntent, gender, interestedIn, selfieGate, terms.at, terms.version);
   } catch (err) {
+    if (inviteRow) await inviteOnly.releaseInvite(db, inviteRow);
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });
     throw err;
   }
+  // The invite (or the gate being off) approves the new account; it is not blocked later if the gate is turned back on.
+  await inviteOnly.approveUser(db, Number(info.lastInsertRowid), inviteRow ? inviteRow.id : null);
   const token = crypto.randomBytes(24).toString("hex");
   await db.prepare(`INSERT INTO sessions (token, user_id) VALUES (?,?)`).run(token, Number(info.lastInsertRowid));
   setSessionCookie(res, token, req);
@@ -753,6 +770,10 @@ app.post("/api/login", async (req, res) => {
   const token = crypto.randomBytes(24).toString("hex");
   await db.prepare(`INSERT INTO sessions (token, user_id) VALUES (?,?)`).run(token, user.id);
   setSessionCookie(res, token, req);
+  // Invite-only: a blocked account can sign in (to log out or delete itself) but gets no data.
+  if (inviteOnly.isOn() && !inviteOnly.isApproved(user)) {
+    return res.status(403).json(inviteOnly.refusal({ signedIn: true, username: user.username }));
+  }
   try { await referrals.touchUser(db, req, res, user); } catch (_) {}
   res.json({ user: publicUser(user, { ...selfBillingExtra(user, req), notices: await moderationLib.publicNotices(user, moderation) }), likesLeft: isPlus(user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(user.id)) });
 });
@@ -2166,6 +2187,7 @@ app.get("/api/auth/config", (_req, res) => {
     emailRequired: true,
     emailVerification: st.verificationActive,
     passwordReset: st.canSend,
+    inviteOnly: inviteOnly.isOn(),
     launchBanner: launchBanner.publicState(),
   });
 });
@@ -2482,6 +2504,12 @@ installTrades({
   broadcastToUser: (userId, payload) => broadcastToUser(userId, payload),
 });
 
+inviteOnly.install({
+  app, getDb: () => db, auth, isAdminUser,
+  publicBase: (req) => mailer.publicBase(req),
+  closeSockets: (userId) => { const set = sockets.get(Number(userId)); if (set) for (const w of set) { try { w.close(4005, "invite_only"); } catch (_) {} } },
+});
+
 app.get("/api/health", (_req, res) => res.json({ ok: true, name: "kandi" }));
 // Cheap DB ping for diagnosis. Liveness stays on /api/health so Render (or a
 // keep-awake ping) is not blocked if Postgres is slow.
@@ -2530,6 +2558,10 @@ wss.on("connection", (ws, req) => {
     const user = await getUserFromReq(req);
     if (!user) {
       ws.close(4001, "auth");
+      return;
+    }
+    if (inviteOnly.isOn() && !inviteOnly.isApproved(user)) {
+      ws.close(4005, "invite_only");
       return;
     }
     if (mailer.isLocked(user)) {
