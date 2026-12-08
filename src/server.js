@@ -42,6 +42,7 @@ const { buildIcs, googleCalendarUrl, icsFilename } = require("./event-calendar")
 const { venueFor } = require("./venue-presets");
 const { createEngagement, compareDiscover, compareGoers } = require("./engagement");
 const { createDemoChat } = require("./demo-chat");
+const demoHide = require("./demo-hide");
 const { catalog: genreCatalog, normalizeGenreIds, publicGenres, sharedGenreIds, sharedGenreChip, eventMatchesGenre, getGenre, MAX_GENRES } = require("./genres");
 const billing = require("./stripe-billing");
 const nativeClient = require("./native-client");
@@ -601,6 +602,8 @@ async function blockedSet(userId) {
     const banned = await db.prepare(`SELECT id FROM users WHERE banned_at IS NOT NULL OR age_check_minor_at IS NOT NULL OR age_check_status='under18'`).all();
     for (const r of banned || []) if (Number(r.id) !== Number(userId)) set.add(Number(r.id));
   } catch (_) { /* column added at boot */ }
+  // Sample (demo) profiles are visible only to Apple's App Review account.
+  for (const id of await demoHide.hiddenDemoIds(db, userId)) set.add(id);
   return set;
 }
 
@@ -722,7 +725,8 @@ app.post("/api/signup", async (req, res) => {
     try { emailSent = (await sendVerification(user, req)).sent; } catch (err) { console.error("Verification email on signup failed:", err && err.message); }
   }
   user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(user.id);
-  const demos = await db.prepare(`SELECT id FROM users WHERE is_demo=1 AND id != ? LIMIT 2`).all(user.id);
+  // Sample profiles are hidden from real members, so they no longer send them welcome likes.
+  const demos = demoHide.canSeeDemos(user) ? await db.prepare(`SELECT id FROM users WHERE is_demo=1 AND id != ? LIMIT 2`).all(user.id) : [];
   for (const d of demos) {
     try {
       await db.prepare(`INSERT INTO likes (from_id,to_id,target_type,target_id,comment) VALUES (?,?,?,?,?)`)
@@ -1496,7 +1500,8 @@ app.post("/api/like", auth, async (req, res) => {
 app.post("/api/pass", auth, async (req, res) => {
   const toId = Number(req.body.userId);
   if (!toId || toId === req.user.id) return res.status(400).json({ error: "Invalid pass." });
-  if (!(await db.prepare(`SELECT id FROM users WHERE id=?`).get(toId))) return res.status(404).json({ error: "That profile isn't available." });
+  const passTarget = await db.prepare(`SELECT id, is_demo FROM users WHERE id=?`).get(toId);
+  if (!passTarget || demoHide.demoHiddenFrom(req.user, passTarget)) return res.status(404).json({ error: "That profile isn't available." });
   await db.prepare(`INSERT OR REPLACE INTO passes (from_id, to_id) VALUES (?,?)`).run(req.user.id, toId);
   res.json({ ok: true });
 });
@@ -1536,7 +1541,7 @@ app.get("/api/likes-received", auth, async (req, res) => {
     AND NOT EXISTS (SELECT 1 FROM passes ps WHERE ps.from_id=l.to_id AND ps.to_id=l.from_id AND ps.created_at >= l.created_at)
     ORDER BY l.created_at DESC
   `).all(req.user.id, req.user.id, req.user.id);
-  const visible = rows.filter((r) => canConnect(req.user, r));
+  const visible = rows.filter((r) => !demoHide.demoHiddenFrom(req.user, r) && canConnect(req.user, r));
   const count = visible.length;
   if (!isPlus(req.user)) {
     return res.json({ locked: true, count, people: visible.slice(0, 4).map((r) => ({ blurred: true, photos: publicUser(r).photos })) });
@@ -1846,7 +1851,7 @@ app.post("/api/report", auth, async (req, res) => {
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: "Invalid user." });
   if (id === Number(req.user.id)) return res.status(400).json({ error: "You can't report yourself." });
   const target = await db.prepare(`SELECT * FROM users WHERE id=?`).get(id);
-  if (!target) return res.status(404).json({ error: "That account doesn't exist." });
+  if (!target || demoHide.demoHiddenFrom(req.user, target)) return res.status(404).json({ error: "That account doesn't exist." });
   let messageId = body.messageId != null ? Number(body.messageId) : null;
   if (messageId) {
     // Only a message from the reported person in a chat with the reporter.
@@ -1872,7 +1877,7 @@ app.post("/api/report", auth, async (req, res) => {
 
 app.get("/api/blocks", auth, async (req, res) => {
   const rows = await db.prepare(`SELECT u.* FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=?`).all(req.user.id);
-  res.json({ blocked: rows.map((u) => publicUser(u)) });
+  res.json({ blocked: rows.filter((u) => !demoHide.demoHiddenFrom(req.user, u)).map((u) => publicUser(u)) });
 });
 
 app.post("/api/blocks/:id/unblock", auth, async (req, res) => {
@@ -2125,6 +2130,7 @@ app.get("/api/share/:username", async (req, res) => {
   const invalid = { error: "This profile link isn't working anymore. Ask them for a new one." };
   if (!target || !followRules.linkTokenValid(target, token) || mailer.isLocked(target)) return res.status(404).json(invalid);
   const me = await getUserFromReq(req);
+  if (demoHide.demoHiddenFrom(me, target)) return res.status(404).json(invalid);
   if (me && Number(me.id) !== Number(target.id) && await followRules.isBlockedEitherWay(db, me.id, target.id)) return res.status(404).json(invalid);
   if (me && Number(me.id) !== Number(target.id) && await followRules.isUnmatchedPair(db, me.id, target.id) && !(await followRules.isMutualMatch(db, me.id, target.id))) return res.status(404).json(invalid);
   const full = publicUser(target);

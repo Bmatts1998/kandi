@@ -6,6 +6,7 @@ const { normalizePhoto, sniffImageMime, savePhotoFile, removePhotoFile } = requi
 const { listUpcomingForProfile, goingEventIds } = require("./meetup");
 const { contentRejected } = require("./content-filter");
 const { finishVideo } = require("./video");
+const demoHide = require("./demo-hide");
 
 const MAX_POST_PHOTOS = 10;
 
@@ -492,8 +493,8 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
   app.post("/api/users/:id/follow", auth, async (req, res) => {
     const id = Number(req.params.id);
     if (!id || id === Number(req.user.id)) return res.status(400).json({ error: "You can't follow yourself." });
-    const user = await db().prepare(`SELECT id, username, share_token, share_follow FROM users WHERE id=?`).get(id);
-    if (!user) return res.status(404).json({ error: "User not found." });
+    const user = await db().prepare(`SELECT id, username, share_token, share_follow, is_demo FROM users WHERE id=?`).get(id);
+    if (!user || demoHide.demoHiddenFrom(req.user, user)) return res.status(404).json({ error: "User not found." });
     const already = await db().prepare(`SELECT follower_id FROM follows WHERE follower_id=? AND following_id=?`).get(req.user.id, id);
     if (already && !(await followRules.isBlockedEitherWay(db(), req.user.id, id))) {
       return res.json({ ok: true, following: true, ...(await followCounts(id)) });

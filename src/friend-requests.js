@@ -12,6 +12,7 @@
 const { isAdult } = require("./meetup");
 const mailer = require("./email");
 const followRules = require("./follow-rules");
+const demoHide = require("./demo-hide");
 const { allowedModes, visibleInMode } = require("./meet-intent");
 
 const DECLINE_COOLDOWN_MS = 30 * 24 * 3600 * 1000;
@@ -94,6 +95,7 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
 
   // One of: matched | pending_in | pending_out | can_add
   async function stateFor(me, other, blocked, opts) {
+    if (demoHide.demoHiddenFrom(me, other)) return null; // sample profiles: App Review account only
     const m = await matchBetween(me.id, other.id);
     if (m) return { state: "matched", matchId: m.id, matchKind: m.match_kind || "" };
     const incRow = await requestRow(other.id, me.id);

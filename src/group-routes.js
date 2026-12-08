@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const { normalizePhoto, savePhotoFile } = require("./photo");
 const { contentRejected } = require("./content-filter");
 const { eventIsListed } = require("./event-end");
+const demoHide = require("./demo-hide");
 
 const MAX_NAME = 40;
 const MAX_BIO = 280;
@@ -169,9 +170,16 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     return { membership: null, myRole: null, request: null };
   }
 
+  // Sample crews (is_demo=1) belong to the sample profiles: only Apple's App Review account sees them.
+  async function hidesDemoCrews(viewerId) {
+    const viewer = await db().prepare(`SELECT id, username FROM users WHERE id=?`).get(Number(viewerId));
+    return !demoHide.canSeeDemos(viewer);
+  }
+
   async function shapeGroup(crewId, viewerId) {
     const crew = await getCrew(crewId);
     if (!crew) return null;
+    if (Number(crew.is_demo) && await hidesDemoCrews(viewerId)) return null;
     const blocked = await blockedSet(viewerId);
     const mine = await membershipState(crewId, viewerId);
     const members = await visibleMembers(crewId, viewerId, blocked);
@@ -240,7 +248,8 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         WHERE m.user_id=?
       `).all(userId);
     }
-    return (rows || []).map((r) => publicCrew(r, {
+    const hideDemo = await hidesDemoCrews(viewerId);
+    return (rows || []).filter((r) => !(hideDemo && Number(r.is_demo))).map((r) => publicCrew(r, {
       myRole: Number(userId) === Number(viewerId) ? r.role : undefined,
     }));
   }
@@ -256,8 +265,9 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         FROM crews c
         ORDER BY lower(c.name)
       `).all();
+      const hideDemo = await hidesDemoCrews(req.user.id);
       discover = (rows || [])
-        .filter((r) => !mineIds.has(Number(r.id)))
+        .filter((r) => !mineIds.has(Number(r.id)) && !(hideDemo && Number(r.is_demo)))
         .map((r) => publicCrew(r))
         .slice(0, 60);
     } catch (_) {
@@ -268,6 +278,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
 
   app.get("/api/groups/inbox", auth, async (req, res) => {
     const blocked = await blockedSet(req.user.id);
+    const hideDemoCrews = await hidesDemoCrews(req.user.id);
     const invites = (await db().prepare(`
       SELECT r.id, r.kind, r.created_at, r.invited_by, c.id AS crew_id, c.name, c.emoji, c.photo_id, c.bio, c.home_scene, c.join_mode, c.is_demo,
              (SELECT COUNT(*) FROM crew_members m2 WHERE m2.crew_id=c.id) AS member_count,
@@ -279,6 +290,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
       ORDER BY r.created_at DESC
     `).all(req.user.id))
       .filter((r) => !r.invited_by || !blocked.has(Number(r.invited_by)))
+      .filter((r) => !(hideDemoCrews && Number(r.is_demo)))
       .map((r) => ({
         id: Number(r.id),
         kind: "invite",
@@ -456,6 +468,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     const id = Number(req.params.id);
     const crew = await getCrew(id);
     if (!crew) return res.status(404).json({ error: "Crew not found." });
+    if (Number(crew.is_demo) && await hidesDemoCrews(req.user.id)) return res.status(404).json({ error: "Crew not found." });
     const existing = await memberRow(id, req.user.id);
     if (existing) return res.json(await shapeGroup(id, req.user.id));
     const pending = await requestRow(id, req.user.id);

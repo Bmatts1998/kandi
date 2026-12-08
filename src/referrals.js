@@ -485,7 +485,7 @@ function installReferrals({ app, getDb, auth }) {
     await ensureTables(db);
     const code = normalizeCode(req.params.code);
     const inviter = await findInviterByCode(db, code);
-    if (!inviter) return res.status(404).json({ error: "That invite code isn't valid." });
+    if (!inviter || Number(inviter.is_demo)) return res.status(404).json({ error: "That invite code isn't valid." });
     const first = String(inviter.name || inviter.username || "A friend").trim().split(/\s+/)[0];
     res.json({ code: inviter.referral_code, name: first });
   });
