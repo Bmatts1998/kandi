@@ -118,6 +118,57 @@
     return { value: titled + ", " + st, known: false };
   }
 
+  // ---- Utah-only rule (Boston, Dec 7 2026) ----
+  const UTAH_ONLY_MESSAGE = "Raveheart is only open in Utah right now. We'll let you know when we expand.";
+  const PICK_MESSAGE = "Pick your city from the list, like Provo, UT.";
+  const STATE_ALIASES = { calif: "CA", cali: "CA" };
+  const byNameCache = new WeakMap();
+  function statesByName(index) {
+    let m = byNameCache.get(index);
+    if (!m) {
+      m = new Map();
+      index.list.forEach((c) => { if (!m.has(c.key)) m.set(c.key, new Map()); m.get(c.key).set(c.st, c); });
+      byNameCache.set(index, m);
+    }
+    return m;
+  }
+  // Classify a typed or picked home location.
+  //   { status: "utah", value }   a Utah city, canonical "City, UT"
+  //   { status: "not_utah" }      clearly somewhere else (a non-Utah state, or a city only found outside Utah)
+  //   { status: "unclear" }       can't tell (no state, state missing, ambiguous bare name like "Sandy", typo, empty)
+  // Only "not_utah" is blocked with the Utah message; "unclear" asks the member to pick from the list.
+  function utahCheck(index, input) {
+    let raw = String(input == null ? "" : input).replace(/\s+/g, " ").trim();
+    raw = raw.replace(/[, ]+(usa|u\.s\.a\.?|us|u\.s\.|united states( of america)?)$/i, "").replace(/[.,\s]+$/, "").trim();
+    raw = raw.replace(/[, ]+\d{5}(-\d{4})?$/, "").trim();
+    if (!raw) return { status: "unclear", reason: "empty" };
+    // A bare state: "California", "CA", "Utah", "UT".
+    const bare = stateCode(raw) || STATE_ALIASES[raw.toLowerCase().replace(/\./g, "")] || "";
+    if (bare) {
+      if (bare === "UT") return { status: "unclear", reason: "state_only" };
+      // "Washington" is also a Utah city: a bare name that is both a state and a Utah city is ambiguous.
+      const asCity = index && statesByName(index).get(fold(raw));
+      return asCity && asCity.has("UT") ? { status: "unclear", reason: "ambiguous" } : { status: "not_utah" };
+    }
+    const parts = splitQuery(raw);
+    if (parts.st) {
+      const st = stateCode(parts.st) || STATE_ALIASES[parts.st.toLowerCase().replace(/\./g, "")] || "";
+      if (!st) return { status: "unclear", reason: "state" };
+      if (st !== "UT") return { status: "not_utah" };
+      const n = normalize(index, raw);
+      return n.value ? { status: "utah", value: n.value, known: n.known } : { status: "unclear", reason: "city" };
+    }
+    // No state given: decide from the bundled city list when every listed match agrees.
+    if (!index) return { status: "unclear", reason: "state" };
+    const hit = statesByName(index).get(fold(parts.city));
+    if (!hit || !hit.size) return { status: "unclear", reason: "state" };
+    if (hit.size === 1) {
+      const c = hit.values().next().value;
+      return c.st === "UT" ? { status: "utah", value: label(c), known: true } : { status: "not_utah" };
+    }
+    return hit.has("UT") ? { status: "unclear", reason: "ambiguous" } : { status: "not_utah" };
+  }
+
   function distanceMiles(lat1, lng1, lat2, lng2) {
     const R = 3958.8, toRad = (d) => d * Math.PI / 180;
     const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
@@ -145,5 +196,5 @@
     return { city: pick, miles: pickD, label: label(pick) };
   }
 
-  return { STATES, POPULAR, fold, stateCode, splitQuery, makeIndex, lookup, search, normalize, nearest, distanceMiles, label, MAX_LEN };
+  return { STATES, POPULAR, fold, stateCode, splitQuery, makeIndex, lookup, search, normalize, nearest, distanceMiles, label, MAX_LEN, utahCheck, UTAH_ONLY_MESSAGE, PICK_MESSAGE };
 });

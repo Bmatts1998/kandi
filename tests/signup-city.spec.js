@@ -60,15 +60,20 @@ test("picking a Utah city on signup saves it and onboarding skips Where do you l
   expect(me.user.homeLocation).toBe("Provo, UT");
 });
 
-test("picking a California city on signup is refused and no account is created", async ({ page }) => {
+test("picking a California city on signup is refused with the Utah-only message and no account is created", async ({ page }) => {
   await openSignup(page);
   const u = "scca" + (Date.now() % 100000);
   await fillSignupExceptCity(page, u);
-  await pickSignupCity(page, "los angeles", "Los Angeles, CA");
-  const resp = page.waitForResponse((r) => r.url().includes("/api/signup"));
+  const inp = page.locator('[data-city-input="signup"]');
+  await inp.fill("los angeles");
+  await page.locator('[data-city-results="signup"] [data-act="city-pick"][data-label="Los Angeles, CA"]').first().click();
+  await expect(page.locator('[data-city-err="signup"]')).toContainText("Raveheart is only open in Utah right now. We'll let you know when we expand.");
+  await expect(page.locator('[data-testid="signup-city"]')).toHaveCount(0);
+  let sent = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/signup")) sent++; });
   await page.locator('[data-act="signup"]').click();
-  expect((await resp).status()).toBe(403);
-  await expect(page.locator(".err", { hasText: "Raveheart isn't available in California yet." })).toBeVisible();
+  await expect(page.locator(".err", { hasText: "Pick the city you live in." })).toBeVisible();
+  expect(sent).toBe(0);
   const login = await page.request.post("/api/login", { data: { username: u, password: "test-pass-123" } });
   expect(login.status()).toBe(401);
 });

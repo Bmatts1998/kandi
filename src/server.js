@@ -59,6 +59,7 @@ const followRules = require("./follow-rules");
 const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
 const californiaBlock = require("./california-block");
+const utahOnly = require("./utah-only");
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
 const { installShowFriends } = require("./show-friends");
@@ -649,15 +650,25 @@ app.post("/api/signup", async (req, res) => {
   // Home city is required on the Create account form (Boston, Dec 7 2026). Same strict "City, ST" check
   // as the old onboarding "Where do you live?" step.
   const caEntered = req.body.homeLocation != null ? req.body.homeLocation : (req.body.home_location || "");
-  // California signup block: refuse new sign-ups when the entered home location or the IP region is California.
-  // Checked before the city-format check so "California" gets the California message.
-  if (californiaBlock.isCaliforniaLocation(caEntered) || californiaBlock.checkSignup(req, "").blocked) {
+  // Utah-only (Boston, Dec 7 2026): a home location outside Utah can't finish signup. This replaces the old
+  // entered-location California check (California is just one of the non-Utah places now). The earlier
+  // California IP-region block below is kept as is.
+  const utahEntered = utahOnly.checkLocation(clipText(caEntered, 80, ""));
+  if (utahEntered.status === "not_utah") {
+    return res.status(403).json({ error: utahOnly.UTAH_ONLY_MESSAGE, code: utahOnly.UTAH_ONLY_CODE, field: "homeLocation" });
+  }
+  if (californiaBlock.checkSignup(req, "").blocked) {
     return res.status(403).json({ error: californiaBlock.CALIFORNIA_BLOCK_MESSAGE, code: californiaBlock.CALIFORNIA_BLOCK_CODE });
   }
-  const cityCheck = homeCity.validateHomeCity(clipText(caEntered, 80, ""));
+  // A recognized Utah place goes in as its canonical "City, UT" ("Provo, Utah, USA" is fine).
+  const cityCheck = homeCity.validateHomeCity(utahEntered.status === "utah" ? utahEntered.value : clipText(caEntered, 80, ""));
   if (cityCheck.error) return res.status(400).json({ error: cityCheck.error, field: "homeLocation" });
   const cityBad = cityCheck.known ? "" : contentRejected(cityCheck.value);
   if (cityBad) return res.status(400).json({ error: cityBad, field: "homeLocation" });
+  // Belt and braces: the picked "City, ST" must resolve to Utah (bare names the list can't place never get here).
+  if (utahOnly.checkLocation(cityCheck.value).status !== "utah") {
+    return res.status(403).json({ error: utahOnly.UTAH_ONLY_MESSAGE, code: utahOnly.UTAH_ONLY_CODE, field: "homeLocation" });
+  }
   const homeLocation = cityCheck.value;
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
@@ -991,15 +1002,21 @@ app.put("/api/me", auth, async (req, res) => {
   let homeLocation = req.user.home_location || "";
   if (body.homeLocation !== undefined || body.home_location !== undefined) {
     const rawCity = body.homeLocation != null ? body.homeLocation : body.home_location;
-    if (body.homeCityStrict) {
+    // Utah-only (Dec 7 2026): a change must land in Utah. Saving the same location again, or clearing it, is fine,
+    // so members already outside Utah can still edit the rest of their profile.
+    const utahRule = utahOnly.checkChange(clipText(rawCity, 80, ""), req.user.home_location);
+    if (!utahRule.ok) return res.status(utahRule.status).json(utahRule.body);
+    if (utahRule.value === null) {
+      // unchanged: keep the saved value exactly as is
+    } else if (body.homeCityStrict) {
       // Sign-up's "Where do you live?" step: must be a real "City, ST".
-      const city = homeCity.validateHomeCity(rawCity);
+      const city = homeCity.validateHomeCity(utahRule.value);
       if (city.error) return res.status(400).json({ error: city.error, field: "homeLocation" });
       const bad = city.known ? "" : contentRejected(city.value);
       if (bad) return res.status(400).json({ error: bad, field: "homeLocation" });
       homeLocation = city.value;
     } else {
-      homeLocation = homeCity.cleanHomeLocation(clipText(rawCity, 80, ""), 80);
+      homeLocation = utahRule.value ? homeCity.cleanHomeLocation(utahRule.value, 80) : "";
     }
   }
   let instagram = req.user.instagram || "";
@@ -1884,8 +1901,13 @@ app.post("/api/plus/claim-founding", auth, async (req, res) => {
     vals.push(dob.value, dob.age);
   }
   if (body.homeLocation != null || body.home_location != null) {
-    updates.push("home_location=?");
-    vals.push(homeCity.cleanHomeLocation(clipText(body.homeLocation != null ? body.homeLocation : body.home_location, 80, ""), 80));
+    // Utah-only (Dec 7 2026): same rule as the profile edit.
+    const utahRule = utahOnly.checkChange(clipText(body.homeLocation != null ? body.homeLocation : body.home_location, 80, ""), req.user.home_location);
+    if (!utahRule.ok) return res.status(utahRule.status).json(utahRule.body);
+    if (utahRule.value !== null) {
+      updates.push("home_location=?");
+      vals.push(utahRule.value ? homeCity.cleanHomeLocation(utahRule.value, 80) : "");
+    }
   }
   if (updates.length) {
     vals.push(req.user.id);

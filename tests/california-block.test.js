@@ -12,6 +12,8 @@ const CA_IP = "1.178.100.5"; // DB-IP Lite: San Jose, California
 const CA_IP6 = "2001:0:1::5"; // DB-IP Lite: Los Angeles, California
 const UT_IP = "2.26.33.1"; // DB-IP Lite: Orem, Utah
 const MSG = "Raveheart isn't available in California yet.";
+// Utah-only rule (Dec 7 2026): a California location typed or picked at signup now gets the Utah message.
+const UTAH_MSG = "Raveheart is only open in Utah right now. We'll let you know when we expand.";
 
 function startServer(extraEnv) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kandi-ca-"));
@@ -27,7 +29,7 @@ function startServer(extraEnv) {
     const t = setTimeout(() => reject(new Error("server did not start:\n" + out)), 60000);
     const iv = setInterval(() => { if (/listening on/.test(out)) { clearInterval(iv); clearTimeout(t); resolve(); } }, 100);
   });
-  return { child, base, ready, dir, stop: () => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { child, base, ready, dir, dbFile: path.join(dir, "k.sqlite"), stop: () => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 function client(base) {
@@ -71,14 +73,14 @@ describe("California signup block (server)", () => {
   before(async () => { srv = startServer(); await srv.ready; });
   after(() => srv && srv.stop());
 
-  test("California entered location is blocked and no account is created", async () => {
+  test("California entered location is blocked (Utah-only message) and no account is created", async () => {
     const call = client(srv.base);
     for (const loc of ["Los Angeles, CA", "California", "San Diego, California"]) {
       const u = "ca_entered_" + Math.random().toString(36).slice(2, 8);
       const r = await call("POST", "/api/signup", signupBody(u, { homeLocation: loc }));
       assert.equal(r.status, 403, loc + " " + JSON.stringify(r.data));
-      assert.equal(r.data.error, MSG);
-      assert.equal(r.data.code, "california_unavailable");
+      assert.equal(r.data.error, UTAH_MSG);
+      assert.equal(r.data.code, "utah_only");
       const login = await call("POST", "/api/login", { username: u, password: "test-pass-123" });
       assert.equal(login.status, 401, "account must not exist");
     }
@@ -105,8 +107,11 @@ describe("California signup block (server)", () => {
     const call = client(srv.base);
     let r = await call("POST", "/api/signup", signupBody("existing_ca", { homeLocation: "Provo, UT" }), { "CF-Connecting-IP": UT_IP });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    r = await call("PUT", "/api/me", { homeLocation: "Beaumont, CA" });
-    assert.equal(r.status, 200, "later profile edits are not blocked: " + JSON.stringify(r.data));
+    // (Moving a profile to a non-Utah place is refused now; the existing member's location is set in the database.)
+    const { DatabaseSync } = require("node:sqlite");
+    const sdb = new DatabaseSync(srv.dbFile);
+    sdb.prepare("UPDATE users SET home_location=? WHERE lower(username)=?").run("Beaumont, CA", "existing_ca");
+    sdb.close();
     await call("POST", "/api/logout");
     // Log in from a California IP: login is unchanged.
     r = await call("POST", "/api/login", { username: "existing_ca", password: "test-pass-123" }, { "CF-Connecting-IP": CA_IP });
@@ -133,7 +138,7 @@ describe("California signup block: IP lookup failure falls back to entered locat
     const call = client(srv.base);
     const r = await call("POST", "/api/signup", signupBody("fallback_entered", { homeLocation: "Los Angeles, CA" }), { "CF-Connecting-IP": UT_IP });
     assert.equal(r.status, 403, JSON.stringify(r.data));
-    assert.equal(r.data.error, MSG);
+    assert.equal(r.data.error, UTAH_MSG);
   });
 });
 
@@ -168,12 +173,12 @@ describe("Home city required on the Create account form (server)", () => {
     assert.equal(r.data.user.homeLocation, "Springville, UT");
   });
 
-  test("California city is refused with the California message, before the format check", async () => {
+  test("California city is refused with the Utah-only message, before the format check", async () => {
     const call = client(srv.base);
     for (const loc of ["Los Angeles, CA", "California"]) {
       const r = await call("POST", "/api/signup", signupBody("careq_" + Math.random().toString(36).slice(2, 7), { homeLocation: loc }));
       assert.equal(r.status, 403, loc);
-      assert.equal(r.data.error, MSG);
+      assert.equal(r.data.error, UTAH_MSG);
     }
   });
 });

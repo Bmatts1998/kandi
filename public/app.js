@@ -1191,6 +1191,11 @@
       spotify: String(state.drafts.editSpotify || "").trim(),
       topArtists: (d.artists || []).slice(0, MAX_ARTISTS),
     };
+    // Utah-only: changing home location to somewhere outside Utah is refused (saving the same location is fine).
+    if (body.homeLocation && body.homeLocation !== String((state.me && state.me.homeLocation) || "").trim() && window.RaveCities && window.RaveCities.utahCheck) {
+      const u = window.RaveCities.utahCheck(cityIndex, body.homeLocation);
+      if (u.status === "not_utah") return { error: window.RaveCities.UTAH_ONLY_MESSAGE };
+    }
     const socialErr = socialFieldError("instagram", body.instagram) || socialFieldError("facebook", body.facebook) || socialFieldError("spotify", body.spotify);
     if (socialErr) return { error: socialErr };
     return { body, parsedTunes };
@@ -5331,9 +5336,23 @@
       else if (state.cityTyping && state.cityTyping[ctx]) paintCityResults(ctx, { typed: true });
     });
   }
+  // Utah-only (Boston, Dec 7 2026): the same check the server runs. Returns the message when a place is clearly outside Utah.
+  function utahOnlyBlock(value) {
+    const C = window.RaveCities;
+    if (!C || !C.utahCheck) return "";
+    return C.utahCheck(cityIndex, value).status === "not_utah" ? C.UTAH_ONLY_MESSAGE : "";
+  }
   async function pickHomeCity(ctx, value) {
     setCityErr(ctx, "");
     if (state.cityTyping) state.cityTyping[ctx] = false;
+    // Outside Utah: refuse the pick and say why. (An existing member's own saved location is left alone.)
+    const keepSaved = ctx === "edit" && state.me && String(state.me.homeLocation || "") === value;
+    const blockMsg = keepSaved ? "" : utahOnlyBlock(value);
+    if (blockMsg) {
+      setCityErr(ctx, blockMsg);
+      if (state.cityTyping) state.cityTyping[ctx] = true;
+      return;
+    }
     if (ctx === "signup") {
       // Create account form: keep the pick in a draft; it's sent as homeLocation with POST /api/signup.
       state.drafts.signupHome = value;
