@@ -1497,6 +1497,10 @@
     const g = item.gradient || "linear-gradient(160deg,#111,#ff5c00)";
     return `<div class="mv-media mv-emoji" style="background:${esc(g)}"><span>${esc(item.emoji || "")}</span></div>`;
   }
+  // TAKE IT DOWN Act entry point: opens the public request form with this item filled in.
+  function ncImageLink(ref) {
+    return `<a class="nc-image-link" data-testid="nc-image-link" href="/report-image?ref=${encodeURIComponent(ref || "")}">Report an intimate image shared without consent <span aria-hidden="true">›</span></a>`;
+  }
   function photoViewerHtml() {
     const pv = state.photoViewer;
     if (!pv || !pv.items || !pv.items.length) return "";
@@ -3012,8 +3016,13 @@
     state.adminReports = Object.assign({}, state.adminReports || {}, { status: st, loading: true, reports: (state.adminReports && state.adminReports.reports) || [] });
     render();
     try {
-      const data = await api("/api/admin/reports?status=" + encodeURIComponent(st));
+      const [data, td] = await Promise.all([
+        api("/api/admin/reports?status=" + encodeURIComponent(st)),
+        api("/api/admin/takedowns?status=" + (st === "resolved" ? "closed" : st)).catch(() => null),
+      ]);
       state.adminReports = { status: st, loading: false, open: data.open || 0, reports: data.reports || [] };
+      state.adminTakedowns = td ? { open: td.open || 0, requests: td.requests || [], retentionDays: td.retentionDays, loadedAt: Date.now() } : null;
+      startTakedownClock();
     } catch (err) {
       state.adminReports = { status: st, loading: false, reports: [], error: err.message || "Couldn't load reports." };
     }
@@ -4730,7 +4739,7 @@
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       ${state.pendingShare ? shareCardHtml(state.pendingShare, false) : `<p class="sub" style="margin-top:18px">${esc(state.err || "This profile link isn't working anymore.")}</p><button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>`}
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -4742,7 +4751,7 @@
         <h1 class="wordmark grad">Raveheart</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That show link isn't working anymore.")}</p>
         <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
       </div></div>`;
     }
     const when = ev.date || ev.startsAt || "";
@@ -4769,7 +4778,7 @@
       <p class="sub" style="margin-top:14px">Someone invited you to this show. Create an account or log in to join them on Raveheart.</p>
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -4781,7 +4790,7 @@
         <h1 class="wordmark grad">Raveheart</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That invite code isn't valid.")}</p>
         <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
       </div></div>`;
     }
     return `<div class="screen splash top-pad"><div class="inner auth-card">
@@ -4796,7 +4805,7 @@
       ${trustNote()}
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -4822,7 +4831,7 @@
       <h2 class="h2" style="margin-top:18px">Account removed</h2>
       <p class="sub">${esc(state.bannedMessage || "This account was removed for breaking the Raveheart community rules.")}</p>
       <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
-      <p class="tiny" style="margin-top:16px"><a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
+      <p class="tiny" style="margin-top:16px"><a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
     </div></div>`;
   }
 
@@ -5268,6 +5277,63 @@
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Show lineups</span></div></div>
       <div class="scroll pad">${sectionBar}${picker}${body}</div></div>`;
   }
+  function takedownLeft(ms) {
+    if (ms == null) return "";
+    if (ms <= 0) { const over = -ms; return "OVERDUE " + Math.floor(over / 3600000) + "h " + Math.floor((over % 3600000) / 60000) + "m"; }
+    return Math.floor(ms / 3600000) + "h " + String(Math.floor((ms % 3600000) / 60000)).padStart(2, "0") + "m left";
+  }
+  function takedownTone(ms) { return ms == null ? "" : (ms <= 0 ? " overdue" : (ms <= 8 * 3600000 ? " urgent" : (ms <= 24 * 3600000 ? " soon" : ""))); }
+  let takedownClock = null;
+  function startTakedownClock() {
+    if (takedownClock) return;
+    takedownClock = setInterval(() => {
+      const els = document.querySelectorAll("[data-td-deadline]");
+      if (!els.length) return;
+      els.forEach((el) => {
+        const ms = Date.parse(el.getAttribute("data-td-deadline")) - Date.now();
+        el.textContent = takedownLeft(ms);
+        el.className = "td-clock" + takedownTone(ms);
+      });
+    }, 20000);
+  }
+  function takedownQueueHtml(when) {
+    const t = state.adminTakedowns;
+    if (!t) return "";
+    const reqs = t.requests || [];
+    const head = `<div class="td-head"><div class="nm">Intimate image takedowns</div><span class="chip on" style="pointer-events:none">${t.open || 0} open</span></div>
+      <p class="tiny" style="margin:2px 0 10px">Top priority. TAKE IT DOWN Act: remove valid requests within 48 hours of receipt. Reported images are already hidden from members. Evidence copies are admin-only${t.retentionDays ? " (keep-until date set " + t.retentionDays + " days out; nothing is deleted automatically)" : ""}.</p>`;
+    if (!reqs.length) return `<section class="td-queue" data-testid="takedown-queue">${head}<p class="tiny muted">No takedown requests here.</p></section>`;
+    const cards = reqs.map((r) => {
+      const open = r.status === "open";
+      const ms = open ? Date.parse(r.deadlineAt) - Date.now() : null;
+      const clock = open ? `<span class="td-clock${takedownTone(ms)}" data-td-deadline="${esc(r.deadlineAt)}" data-testid="td-clock">${esc(takedownLeft(ms))}</span>` : `<span class="chip" style="pointer-events:none">${esc(r.status)}</span>`;
+      const thumbs = (r.targets || []).map((x) => {
+        const label = x.source === "message" ? "text message " + x.messageId : (x.source + (x.matchedBy && x.matchedBy !== "reported" ? " · copy (" + x.matchedBy + ")" : " · reported"));
+        const img = x.previewUrl && x.source !== "message" ? `<a href="${esc(x.previewUrl)}" target="_blank" rel="noopener"><img src="${esc(x.previewUrl)}" alt="" class="td-thumb"></a>` : `<div class="td-thumb td-none">${x.removedAt ? "removed" : (x.restoredAt ? "restored" : "—")}</div>`;
+        return `<div class="td-target">${img}<div class="tiny">${esc(label)}${x.ownerId ? " · user " + x.ownerId : ""}</div></div>`;
+      }).join("");
+      const ev = (r.evidence || []).filter((e) => e.url).map((e) => `<a class="tiny" href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.kind === "screenshot" ? "Reporter screenshot" : "Evidence copy #" + e.id)}</a>`).join(" · ");
+      const log = (r.events || []).map((e) => `<div class="tiny"><span class="muted">${esc(when(e.at))}</span> ${esc(e.event)}${e.detail ? " · " + esc(e.detail) : ""}</div>`).join("");
+      const actions = open ? `<input data-field="tdNote${r.id}" placeholder="Note (sent to the reporter if dismissed)" value="${esc(state.drafts["tdNote" + r.id] || "")}" style="margin-top:10px" />
+        <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+          <button type="button" class="btn sm danger" data-act="admin-takedown" data-id="${r.id}" data-action="remove">Valid: remove ${(r.targets || []).length > 1 ? "all " + r.targets.length : "image"}</button>
+          <button type="button" class="btn sm ghost" data-act="admin-takedown" data-id="${r.id}" data-action="dismiss">Not valid: restore</button>
+        </div>` : (r.uploader ? `<div class="row" style="margin-top:8px"><button type="button" class="btn sm ghost" data-act="admin-takedown" data-id="${r.id}" data-action="lift">Lift uploader suspension</button></div>` : "");
+      return `<div class="admin-verify-card td-card${open ? "" : " closed"}" data-testid="takedown-card">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px"><div class="nm">#${r.id} · Intimate image</div>${clock}</div>
+        <p class="tiny" style="margin-top:4px">Received ${esc(when(r.receivedAt))} · remove by ${esc(when(r.deadlineAt))}${r.hiddenAt ? " · hidden " + esc(when(r.hiddenAt)) : " · nothing found to hide yet"}${r.removedAt ? " · removed " + esc(when(r.removedAt)) : ""}</p>
+        <p class="tiny">Uploader: ${r.uploader ? "@" + esc(r.uploader.username || "") + " (id " + r.uploader.id + ", suspended pending review)" : "not identified"} · via ${esc(r.source || "web")}</p>
+        <p class="tiny">Reference: ${esc(r.reference || "(screenshot only)")}</p>
+        <p class="sub" style="margin-top:6px">“${esc(r.statement || "")}”</p>
+        <p class="tiny">Signed: ${esc(r.reporter.name || "")} · ${esc(r.reporter.email || "")} · attested ${esc(when(r.reporter.attestedAt))}</p>
+        ${thumbs ? `<div class="td-targets">${thumbs}</div>` : `<p class="tiny" style="color:#ff8a1a">No image matched yet. Find it from the reference or screenshot.</p>`}
+        ${ev ? `<p style="margin-top:6px">${ev}</p>` : ""}
+        <details style="margin-top:6px"><summary class="tiny">Clock log (${(r.events || []).length})</summary>${log}</details>
+        ${actions}
+      </div>`;
+    }).join("");
+    return `<section class="td-queue" data-testid="takedown-queue">${head}${cards}</section><div class="label" style="margin:16px 0 8px">Other reports</div>`;
+  }
   function viewAdminReports(sectionBar) {
     const o = state.adminReports || { status: "open", reports: [], loading: true };
     const tabs = [["open", "Open"], ["resolved", "Resolved"], ["all", "All"]];
@@ -5313,7 +5379,7 @@
       </div>`;
     }).join("");
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Reports queue</span></div></div>
-      <div class="scroll pad">${sectionBar}${tabBar}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it.</p>${list}</div></div>`;
+      <div class="scroll pad">${sectionBar}${tabBar}${takedownQueueHtml(when)}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it.</p>${list}</div></div>`;
   }
 
   function viewAdminVerify() {
@@ -5656,7 +5722,7 @@
         ${state.drafts.gender && state.drafts.showMe ? "" : `<p class="tiny" style="margin-top:12px">Pick one under "I am" and one under "Show me" to continue.</p>`}
         <button class="btn primary" data-act="signup" style="margin-top:16px" ${state.drafts.gender && state.drafts.showMe ? "" : "disabled"}>Create account</button>
         <button class="btn ghost" data-act="show-login" style="margin-top:8px">I already have an account</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
       ` : `
         <input id="f-user" data-field="user" aria-label="Username" placeholder="Username" value="${esc(state.drafts.user)}" style="margin-top:24px" autocapitalize="none" autocomplete="username" autocorrect="off" spellcheck="false" inputmode="text" />
         <input id="f-pass" data-field="pass" type="password" aria-label="Password" autocomplete="current-password" placeholder="Password" value="${esc(state.drafts.pass)}" style="margin-top:8px" />
@@ -5665,7 +5731,7 @@
         <button class="btn primary" data-act="login" style="margin-top:16px">Log in</button>
         ${cfg.passwordReset ? `<button class="btn ghost" data-act="show-forgot" style="margin-top:8px">Forgot password?</button>` : ""}
         <button class="btn ghost" data-act="show-signup" style="margin-top:8px">Create an account</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
         ${iosTip()}
       `}
     </div></div>`;
@@ -6658,6 +6724,7 @@
       <div class="label">Safety &amp; privacy</div><div class="set-group">
         ${row("open-misconduct", "Report misconduct", "Report violence, a scam, or anyone who broke the rules")}
         ${row("open-safety-tips", "Safety tips", "Online dating safety, hotlines, and how we handle reports")}
+        <a class="set-row" href="/report-image" data-testid="nc-image-settings"><div class="grow"><div>Report an intimate image</div><div class="tiny set-hint">Shared without consent? We remove it within 48 hours.</div></div><span aria-hidden="true">›</span></a>
         ${row("open-safety", state.safetyCheck ? "Safety Buddy is on" : "Safety Buddy", state.safetyCheck ? "Tap I'm good, or tell them you made it home" : "Pick someone to look out for you at a show")}
         ${row("open-get-verified", p.verified ? "You're verified" : "Get verified", p.verified ? "Selfie-verified badge is on your profile" : (p.verificationStatus === "pending" ? "Selfie submitted — we're reviewing it" : (p.verificationStatus === "stale" ? "Your main photo changed — verify again" : "Take a live selfie so people know you're real")))}
         ${p.isAdmin ? row("open-admin-reports", "Reports queue", "Review reports: dismiss, warn, or ban") : ""}
@@ -7372,6 +7439,7 @@
       const reasons = ["Human trafficking / exploitation", "Under 18", "Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"];
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2">Report post</h2>
+        ${ncImageLink("post:" + o.postId)}
         <p class="muted" style="margin-top:8px">This also blocks the person who posted it. You won't see their posts anymore.</p>
         <div class="chips" style="margin-top:14px">${reasons.map((r) => `<button class="chip${state.drafts.reportReason === r ? " on" : ""}" data-act="report-reason" data-id="${esc(r)}">${esc(r)}</button>`).join("")}</div>
         <button class="btn danger" style="margin-top:16px;width:100%" data-act="submit-report-post">Report and block</button>
@@ -7889,8 +7957,10 @@
         ? ["Human trafficking / exploitation", "Nudity or sexual content", "Not them / fake", "Under 18", "Violence or hate", "Something else"]
         : ["Human trafficking / exploitation", "Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", "Under 18", "Feels unsafe", "Something else"];
       const title = o.context === "message" ? "Report this message" : (o.context === "photo" ? "Report this photo" : "Report misconduct or block");
+      const ncRef = o.context === "message" && o.messageId ? "message:" + o.messageId : (o.context === "photo" && o.photoUrl ? o.photoUrl : "profile:" + o.id);
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2" style="font-size:22px">${esc(title)}</h2>
+        ${ncImageLink(ncRef)}
         <p class="sub">Reporting also blocks them. They'll disappear from Discover, Likes, Events, and chat. We keep a copy of ${o.context === "photo" ? "the photo and " : ""}your chat for our safety team, who review every report within 24 hours.</p>
         <div class="chips" style="margin-top:12px">${reasons.map((r) => `<button class="chip${o.reason === r ? " on" : ""}" data-act="report-reason" data-id="${esc(r)}">${esc(r)}</button>`).join("")}</div>
         <textarea data-field="reportDetails" aria-label="Anything else we should know (optional)" placeholder="Anything else we should know? (optional)" rows="3" style="margin-top:10px;width:100%">${esc(state.drafts.reportDetails || "")}</textarea>
@@ -9319,6 +9389,19 @@
         return;
       }
       if (act === "admin-reports-filter") { await loadAdminReports(id); return; }
+      if (act === "admin-takedown") {
+        const action = el.getAttribute("data-action");
+        const note = String(state.drafts["tdNote" + id] || "").trim();
+        const ask = action === "remove" ? "Remove every hidden image in this request? A private evidence copy is kept for admins."
+          : (action === "dismiss" ? "Restore the hidden images and lift the uploader's suspension?" : "Lift the uploader's suspension?");
+        if (!window.confirm(ask)) return;
+        try {
+          await api("/api/admin/takedowns/" + id, { method: "POST", body: { action, note } });
+          toast(action === "remove" ? "Removed. The reporter gets an email." : (action === "dismiss" ? "Restored. The reporter gets an email." : "Suspension lifted."));
+        } catch (err) { toast((err && err.message) || "Couldn't update that request.", "err"); return; }
+        await loadAdminReports();
+        return;
+      }
       if (act === "admin-report-action") {
         const action = el.getAttribute("data-action");
         const fraud = el.getAttribute("data-fraud") === "1";

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>Report an intimate image shared without consent · Raveheart</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    html, body { height: auto !important; min-height: 100%; overflow: auto !important; overscroll-behavior: auto; position: static !important; inset: auto; display: block !important; width: 100%; }
+    body { background:#000; color:#fff7f0; font: 16px/1.55 -apple-system, BlinkMacSystemFont, sans-serif; margin:0; }
+    main { max-width: 640px; margin: 0 auto; padding: 48px 20px 80px; }
+    h1 { font-size: 30px; line-height: 1.15; margin: 12px 0 8px; }
+    h2 { font-size: 18px; margin: 28px 0 8px; color: #ff8a1a; }
+    p, li { color: #c8b8aa; }
+    a { color: #ff8a1a; }
+    .wordmark { font-weight: 800; letter-spacing: -0.03em; background: linear-gradient(90deg,#ff8a1a,#ff5c00); -webkit-background-clip:text; background-clip:text; color:transparent; }
+    .callout { border:1px solid #ff5c00; border-radius:12px; padding:12px 14px; margin:16px 0; color:#fff7f0; }
+    ol, ul { padding-left: 20px; }
+    form { margin-top: 12px; }
+    label.f { display:block; font-weight:600; color:#fff7f0; margin:16px 0 6px; }
+    .hint { font-size: 13px; color:#8a7a6c; margin: 4px 0 0; }
+    input[type=text], input[type=email], textarea, input[type=file] { width:100%; box-sizing:border-box; background:#0d0d0d; color:#fff7f0; border:1px solid #3a2414; border-radius:12px; padding:12px; font: inherit; }
+    input:focus, textarea:focus { outline: none; border-color:#ff5c00; }
+    textarea { min-height: 110px; resize: vertical; }
+    .check { display:flex; gap:10px; align-items:flex-start; margin-top:18px; color:#fff7f0; }
+    .check input { width:22px; height:22px; flex:0 0 22px; margin-top:2px; accent-color:#ff5c00; }
+    .submit { margin-top:20px; width:100%; border:0; border-radius:999px; padding:15px 20px; font: 700 17px/1 -apple-system, sans-serif; color:#fff; background: linear-gradient(90deg,#ff8a1a,#ff5c00); }
+    .submit[disabled] { opacity:.6; }
+    .err { margin-top:14px; border:1px solid #a3202f; background:#2a0a10; color:#ffd0d0; border-radius:12px; padding:10px 12px; }
+    .ok { border:1px solid #ff5c00; border-radius:16px; padding:18px; margin-top:16px; }
+    .ok h2 { margin-top: 0; }
+    .hp { position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="wordmark">Raveheart</div>
+  <h1 id="report-image">Report an intimate image shared without consent</h1>
+  <p class="callout"><strong>We remove valid requests within 48 hours.</strong> As soon as we get your request, we hide the image from everyone on Raveheart while we review it. You don't need a Raveheart account.</p>
+
+  <h2 id="how-it-works">How it works</h2>
+  <ol>
+    <li><strong>Tell us where the image is.</strong> Paste a link or ID for the profile, photo, or chat message, or upload a screenshot.</li>
+    <li><strong>We hide it right away.</strong> If we can find it, the image is hidden from everyone on Raveheart while our safety team reviews it. The account that posted it is suspended while we review.</li>
+    <li><strong>We remove it within 48 hours.</strong> If the request is valid, we remove the image and any identical copies we can find on Raveheart.</li>
+    <li><strong>We email you twice:</strong> once to confirm we got your request, and again when we're done.</li>
+  </ol>
+  <p>We never tell the person who posted the image who reported it. We keep a private copy of removed images and the details of your request, which only our safety team can see, so we can help law enforcement if asked.</p>
+  <p>You can also report this to the police. In Utah, sharing intimate images without consent is a crime (Utah Code 76-5b-203). If you are in danger, call 911.</p>
+
+  <h2 id="request">Your request</h2>
+  <form id="td-form" novalidate>
+    <label class="f" for="td-ref">Where is the image?</label>
+    <input type="text" id="td-ref" name="reference" autocomplete="off" placeholder="Profile, photo, or message link or ID" />
+    <p class="hint">For example raveheart.app/u/username, a photo link, or a message ID. If you don't have one, upload a screenshot below.</p>
+
+    <label class="f" for="td-shot">Screenshot (optional)</label>
+    <input type="file" id="td-shot" name="screenshot" accept="image/*" />
+
+    <label class="f" for="td-statement">Your statement</label>
+    <textarea id="td-statement" name="statement" maxlength="2000" placeholder="In a sentence or two, tell us that this image is intimate and was shared without consent."></textarea>
+    <p class="hint">Example: "This is an intimate image of me that was shared without my consent."</p>
+
+    <label class="f" for="td-email">Your email</label>
+    <input type="email" id="td-email" name="email" autocomplete="email" inputmode="email" placeholder="you@example.com" />
+    <p class="hint">We only use this to update you about this request.</p>
+
+    <label class="f" for="td-name">Signature: type your full name</label>
+    <input type="text" id="td-name" name="fullName" autocomplete="name" placeholder="First and last name" />
+
+    <label class="check"><input type="checkbox" id="td-attest" name="attest" value="1" />
+      <span>I state in good faith that this image is an intimate image of me (or of someone I'm authorized to act for) and that it was shared without consent. Typing my name above is my electronic signature.</span></label>
+
+    <div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off" /></label></div>
+
+    <div id="td-err" class="err" role="alert" hidden></div>
+    <button type="submit" class="submit" id="td-submit">Send request</button>
+  </form>
+
+  <div id="td-ok" class="ok" hidden role="status">
+    <h2>We got your request</h2>
+    <p id="td-ok-text"></p>
+    <p>If we found the image, it's already hidden while we review it. Check your email for a confirmation.</p>
+  </div>
+
+  <h2 id="other-ways">Other ways to reach us</h2>
+  <p>Email <a href="mailto:raveheart.app@gmail.com?subject=Intimate%20image%20removal%20request">raveheart.app@gmail.com</a> with a link or screenshot. You can also read our <a href="/safety">Safety Center</a> and <a href="/terms">Terms</a>.</p>
+
+  <p style="margin-top:28px"><a href="/">Back to Raveheart</a> · <a href="/terms">Terms</a> · <a href="/acceptable-use">Acceptable Use</a> · <a href="/privacy">Privacy</a> · <a href="/safety">Safety</a> · <a href="/law-enforcement">Law enforcement</a> · <a href="/contact">Contact</a> · <a href="/support">Support</a></p>
+</main>
+<script src="/report-image.js" defer></script>
+</body>
+</html>

@@ -50,6 +50,7 @@ const policyPages = require("./policy-pages");
 const ticketLinks = require("./ticket-links");
 const ticketRefresh = require("./ticket-refresh");
 const complianceJobs = require("./compliance-jobs");
+const takedownLib = require("./takedown");
 const emailPrefs = require("./email-prefs");
 const subCompliance = require("./subscription-compliance");
 const founding = require("./founding");
@@ -201,10 +202,13 @@ app.get("/uploads/:id", async (req, res, next) => {
     const vid = String(req.params.id || "");
     if (await mediaScan.isFileHeld(db, vid)) {
       const viewer = await getUserFromReq(req);
-      const row = await db.prepare(`SELECT user_id FROM photo_files WHERE id=?`).get(vid);
+      const row = await db.prepare(`SELECT user_id, takedown_at FROM photo_files WHERE id=?`).get(vid);
       const owner = row && viewer && Number(row.user_id) === Number(viewer.id);
       const admin = viewer && isAdminUser(viewer);
+      // Intimate-image takedown: hidden from everyone but admins, the uploader included.
+      if (row && row.takedown_at && !admin) { res.setHeader("Cache-Control", "no-store"); return res.status(404).end(); }
       if (!owner && !admin) return res.status(404).end();
+      res.setHeader("Cache-Control", "private, no-store");
     }
     if (await sendUploadedMedia(req, res, db)) return;
     const cached = videoTools.cacheGet(vid);
@@ -364,13 +368,17 @@ function allowedWhileBanned(req) {
   return false;
 }
 const BANNED_ERROR = "This account was removed for breaking the Raveheart community rules. If you think this is a mistake, email raveheart.app@gmail.com.";
+// Takedown suspensions get a neutral message that never says who reported.
+function bannedError(user) {
+  return user && user.takedown_suspended_id ? takedownLib.SUSPENDED_ERROR + "raveheart.app@gmail.com." : BANNED_ERROR;
+}
 
 async function auth(req, res, next) {
   try {
     const user = await getUserFromReq(req);
     if (!user) return res.status(401).json({ error: "Sign in required" });
     if (moderationLib.isBanned(user) && !allowedWhileBanned(req)) {
-      return res.status(403).json({ error: BANNED_ERROR, code: "banned" });
+      return res.status(403).json({ error: bannedError(user), code: "banned" });
     }
     if (ageCheck.isUnder18(user) && !allowedWhileAgeBlocked(req)) {
       return res.status(403).json({ error: "Raveheart is 18+, so this account can't be used.", code: "age_blocked" });
@@ -602,6 +610,14 @@ const moderation = moderationLib.createModeration({
   notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
   publicBase: () => mailer.publicBase(null),
 });
+const takedown = takedownLib.createTakedown({
+  getDb: () => db,
+  isAdminUser,
+  notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
+  publicBase: () => mailer.publicBase(null),
+  removePhotoFile: (d, id) => removePhotoFile(d, id),
+  uploadDir,
+});
 setMediaScanHook(async ({ db: hookDb, fileId, userId, buffer, mime }) => {
   let user = null;
   try { user = await hookDb.prepare(`SELECT * FROM users WHERE id=?`).get(userId); } catch (_) {}
@@ -728,7 +744,7 @@ app.post("/api/login", async (req, res) => {
     return res.status(401).json({ error: "Wrong username or password." });
   }
   if (moderationLib.isBanned(user)) {
-    return res.status(403).json({ error: BANNED_ERROR, code: "banned" });
+    return res.status(403).json({ error: bannedError(user), code: "banned" });
   }
   const token = crypto.randomBytes(24).toString("hex");
   await db.prepare(`INSERT INTO sessions (token, user_id) VALUES (?,?)`).run(token, user.id);
@@ -2405,6 +2421,16 @@ moderationLib.installModeration({
   deleteSessions: (userId) => db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(userId),
 });
 
+takedownLib.installTakedown({
+  app,
+  auth,
+  getDb: () => db,
+  getUserFromReq,
+  isAdminUser,
+  takedown,
+  upload,
+});
+
 referrals.installReferrals({
   app,
   getDb: () => db,
@@ -2630,6 +2656,7 @@ async function boot() {
     console.error("Founding backfill failed:", err && err.message);
   }
   try { ticketRefresh.start({ getDb: () => db }); } catch (err) { console.error("ticket refresh failed to start:", err && err.message); }
+  try { takedown.start(); } catch (err) { console.error("takedown jobs failed to start:", err && err.message); }
   try { complianceJobs.start({ getDb: () => db, moderation }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {

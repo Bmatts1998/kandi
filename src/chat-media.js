@@ -126,6 +126,7 @@ function parseShowInvite(row) {
 }
 
 function previewText(row) {
+  if (row && row.takedown_at) return TAKEDOWN_TEXT;
   const typ = row.attach_type || row.attachType || "";
   if (typ === "voice") return "🎤 Voice message";
   if (typ === "photo") return "📷 Photo";
@@ -139,8 +140,23 @@ function previewText(row) {
   return row.text || "";
 }
 
+const TAKEDOWN_TEXT = "This message is hidden while our safety team reviews a report.";
+
 function publicMessage(row) {
   if (!row) return null;
+  if (row.takedown_at) {
+    return {
+      id: Number(row.id),
+      fromId: row.from_id != null ? Number(row.from_id) : Number(row.fromId),
+      text: TAKEDOWN_TEXT,
+      at: row.created_at || row.at,
+      attachType: "removed",
+      mediaId: null, mediaUrl: null, duration: 0, mime: "", linkUrl: null, waveform: [],
+      posterId: null, posterUrl: null, music: null, showInvite: null,
+      disappear: Boolean(Number(row.disappear)),
+      readAt: row.read_at || row.readAt || null,
+    };
+  }
   const typ = row.attach_type || row.attachType || "";
   const mediaId = row.media_id || row.mediaId || "";
   const posterId = row.poster_id || row.posterId || "";

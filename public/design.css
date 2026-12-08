@@ -802,3 +802,20 @@ button.photo-strip-item[data-act="photo-view"] {
 @media (prefers-reduced-motion: reduce) {
   .launch-banner { box-shadow: 0 0 0 1px rgba(255, 92, 0, .35); }
 }
+
+/* TAKE IT DOWN Act: report entry point + admin takedown queue */
+.nc-image-link { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0 2px; padding: 11px 14px; border: 1px solid #ff5c00; border-radius: 12px; color: #ff8a1a; font-weight: 600; font-size: 14px; line-height: 1.3; text-decoration: none; background: rgba(255,92,0,.08); }
+.nc-image-link span { flex: 0 0 auto; }
+.td-queue { border: 1px solid #ff5c00; border-radius: 16px; padding: 12px; margin: 0 0 8px; background: rgba(255,92,0,.06); }
+.td-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.td-head .nm { font-weight: 700; color: #ff8a1a; }
+.td-card { border-color: #ff5c00 !important; }
+.td-card.closed { opacity: .8; border-color: #3a2414 !important; }
+.td-clock { flex: 0 0 auto; font-weight: 800; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #2a1a0d; color: #ffb066; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.td-clock.soon { background: #ff5c00; color: #fff; }
+.td-clock.urgent { background: #ff2a00; color: #fff; }
+.td-clock.overdue { background: #a3202f; color: #fff; }
+.td-targets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.td-target { width: 92px; }
+.td-thumb { width: 92px; height: 92px; object-fit: cover; border-radius: 10px; display: block; background: #111; }
+.td-none { display: flex; align-items: center; justify-content: center; color: #8a7a6c; font-size: 12px; }

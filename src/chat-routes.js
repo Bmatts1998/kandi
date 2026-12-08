@@ -114,6 +114,7 @@ async function saveChatFile(db, { userId, matchId, buffer, mime, ext }) {
   }
   await db.prepare(`INSERT INTO chat_files (id, user_id, match_id, mime, data, thumb_data, thumb_mime, storage, object_key, thumb_key) VALUES (?,?,?,?,?,?,?,?,?,?)`)
     .run(id, userId, matchId, outMime, dataVal, thumbVal, thumbMime, storage, objectKey, thumbKey);
+  try { await require("./takedown").recordHash(db, "chat_files", id, outBuf, outMime); } catch (_) { /* best effort */ }
   try { fs.writeFileSync(cachePath(id), outBuf); } catch (_) { /* ephemeral disk is ok */ }
   return { id, mime: outMime };
 }
@@ -239,6 +240,8 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     if (!id) return res.status(404).json({ error: "Not found." });
     const file = await db().prepare(`SELECT * FROM chat_files WHERE id=?`).get(id);
     if (!file) return res.status(404).json({ error: "That media is gone." });
+    // Hidden for an intimate-image takedown request: nobody but admins (admin route) sees it.
+    if (file.takedown_at) { res.setHeader("Cache-Control", "no-store"); return res.status(404).json({ error: "That media is gone." }); }
     const msg = await db().prepare(`SELECT * FROM messages WHERE media_id=? OR poster_id=?`).get(id, id);
     const match = msg
       ? await db().prepare(`SELECT * FROM matches WHERE id=?`).get(msg.match_id)

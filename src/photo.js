@@ -502,6 +502,8 @@ async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir, sca
     objectKey,
     thumbKey
   );
+  // Image hash for TAKE IT DOWN duplicate matching (src/takedown.js).
+  try { await require("./takedown").recordHash(db, "photo_files", fileId, outBuf, outMime); } catch (_) { /* best effort */ }
   if (uploadDir && !objectKey) {
     try { fs.writeFileSync(path.join(uploadDir, fileId), outBuf); } catch (_) { /* ephemeral disk is ok */ }
   }
