@@ -4927,6 +4927,7 @@
     if (n.fraudNotices && n.fraudNotices.length) return { type: "fraudNotice", notice: n.fraudNotices[0] };
     if (n.warning) return { type: "modWarning", warning: n.warning };
     if (!n.safetyNoticeAt && !state.safetyNoticeDeferred) return { type: "safetyNotice" };
+    if (n.betaNotice) return { type: "betaNotice", notice: n.betaNotice };
     return null;
   }
   async function ackNotice(body) {
@@ -4944,6 +4945,7 @@
         if (body.screening) state.me.notices.screeningNoticeAt = state.me.notices.screeningNoticeAt || "local";
         if (body.warning) state.me.notices.warning = null;
         if (body.fraudNoticeId) state.me.notices.fraudNotices = (state.me.notices.fraudNotices || []).filter((x) => Number(x.id) !== Number(body.fraudNoticeId));
+        if (body.beta) state.me.notices.betaNotice = null;
       }
     }
   }
@@ -4993,6 +4995,19 @@
         <h2 class="h2" style="font-size:22px">${esc(n.subject || "Safety notice about someone you messaged on Raveheart")}</h2>
         ${paras}
         <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-fraud-notice" data-id="${esc(String(n.id || ""))}">Got it</button>
+      </div></div></div>`;
+  }
+
+  // One-time "Beta testers" notice (Boston approved Dec 8, 2026, 4:07 PM MT). The server decides who sees it
+  // (access-approved beta testers while invite-only is on, until they dismiss it) and stores the dismissal.
+  const BETA_NOTICE_TEXT = "Beta testers: If you joined Raveheart during the invite-only beta, your account, profile and matches carry over when we launch. You don't need to sign up again.";
+  function viewBetaNotice(o) {
+    const n = o.notice || {};
+    return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">${esc(n.title || "Beta testers")}</span></div></div>
+      <div class="scroll pad"><div class="invite-card" data-testid="beta-notice">
+        <h2 class="h2" style="font-size:22px">${esc(n.title || "Beta testers")}</h2>
+        <p class="sub" style="margin-top:10px">${esc(n.text || BETA_NOTICE_TEXT)}</p>
+        <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-beta-notice">Got it</button>
       </div></div></div>`;
   }
 
@@ -7570,6 +7585,7 @@
     if (o.type === "safetyNotice") return viewSafetyNotice(o);
     if (o.type === "fraudNotice") return viewFraudNotice(o);
     if (o.type === "modWarning") return viewModWarning(o);
+    if (o.type === "betaNotice") return viewBetaNotice(o);
     if (o.type === "misconduct") return viewMisconduct(o);
     if (o.type === "post") {
       const p = state.openPost || findPost(o.id);
@@ -8438,6 +8454,11 @@
       state.overlay = null;
       await ackNotice({ fraudNoticeId: Number(id) });
       maybeShowPrefsCard();
+      render(); return;
+    }
+    if (act === "ack-beta-notice") {
+      state.overlay = null;
+      await ackNotice({ beta: true });
       render(); return;
     }
     if (act === "ack-mod-warning") {

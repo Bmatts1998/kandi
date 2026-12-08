@@ -689,6 +689,7 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
     if (body.screening) await db().prepare(`UPDATE users SET screening_notice_at=COALESCE(screening_notice_at, ?) WHERE id=?`).run(at, req.user.id);
     if (body.warning) await db().prepare(`UPDATE users SET warn_seen_at=? WHERE id=?`).run(at, req.user.id);
     if (body.fraudNoticeId) await db().prepare(`UPDATE fraud_notices SET seen_at=? WHERE id=? AND user_id=?`).run(at, Number(body.fraudNoticeId), req.user.id);
+    if (body.beta) await require("./beta-notice").markSeen(db(), req.user.id);
     const u = await db().prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
     res.json({ ok: true, notices: await publicNotices(u, moderation) });
   });
@@ -728,6 +729,8 @@ async function publicNotices(user, moderation) {
     warning: user && user.warned_at && !user.warn_seen_at ? { at: user.warned_at, note: user.warn_note || "" } : null,
     fraudNotices: user && moderation ? await moderation.fraudNoticesFor(user.id) : [],
     significantChange: user && user.significant_change_id ? { id: user.significant_change_id, status: user.significant_change_status || "", at: user.significant_change_at || null } : null,
+    // One-time "Beta testers" notice for invite-only beta testers (src/beta-notice.js).
+    betaNotice: require("./beta-notice").publicBetaNotice(user),
   };
 }
 
