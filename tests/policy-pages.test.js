@@ -90,7 +90,10 @@ describe("Stripe dating-services public policy pages", () => {
     const html = readPublic("refund-policy.html");
     assert.match(html, /Stripe/);
     assert.match(html, /Manage membership/);
-    assert.match(html, /do not automatically refund the unused part/i);
+    // Civ. 1694.1/1694.2: every buyer gets the 3-business-day cancellation with a full refund in 10 days.
+    assert.doesNotMatch(html, /do not automatically refund/i);
+    assert.match(html, /You, the buyer, may cancel this agreement, without any penalty or obligation/);
+    assert.match(html, /refunded within 10 days/i);
     assert.match(html, /raveheart\.app@gmail\.com/);
     assert.match(html, /Apple/);
     assert.match(html, /delete your Raveheart account/i);
