@@ -380,6 +380,68 @@ describe("TAKE IT DOWN request flow", () => {
     assert.match(srv.log(), new RegExp("to=ginarep@example\\.com subject=\"Your request #" + id + " is complete"));
   });
 
+  test("48-hour auto-close with nothing found: not_found outcome, nobody suspended, 'couldn't find it' email", async () => {
+    const r = await submit(srv.base, "10.0.0.30", { ...GOOD, email: "nfrep@example.com", reference: "@nobody_here" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const id = r.data.requestId;
+    assert.equal(q(srv.sqlite, "SELECT COUNT(*) c FROM takedown_targets WHERE request_id=?", id)[0].c, 0);
+    q(srv.sqlite, "UPDATE takedown_requests SET deadline_at=? WHERE id=?", new Date(Date.now() - 60000).toISOString(), id);
+    let row;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((res) => setTimeout(res, 500));
+      row = q(srv.sqlite, "SELECT * FROM takedown_requests WHERE id=?", id)[0];
+      if (row.status !== "open") break;
+    }
+    assert.equal(row.status, "not_found");
+    assert.equal(row.removed_at, null);
+    assert.equal(row.auto_removed_at, null);
+    const events = q(srv.sqlite, "SELECT event FROM takedown_events WHERE request_id=?", id).map((e) => e.event);
+    assert.ok(events.includes("auto_closed_not_found"), events.join(","));
+    assert.ok(!events.includes("auto_removed") && !events.includes("removed"));
+    assert.equal(q(srv.sqlite, "SELECT COUNT(*) c FROM users WHERE takedown_suspended_id=?", id)[0].c, 0, "nobody suspended");
+    let log = "";
+    for (let i = 0; i < 20; i++) {
+      await new Promise((res) => setTimeout(res, 300));
+      log = srv.log();
+      if (log.includes("to=nfrep@example.com subject=\"Your request #" + id + " is complete\"")) break;
+    }
+    const i = log.indexOf("to=nfrep@example.com subject=\"Your request #" + id + " is complete\"");
+    assert.ok(i >= 0, "closing email sent");
+    const body = log.slice(i, i + 900).split("\n").slice(1);
+    const text = body.slice(0, body.findIndex((l) => l.startsWith("[email:dev]") || l.startsWith("[takedown]") || l.startsWith("[http]"))).join("\n");
+    assert.ok(text.includes("We've finished reviewing request #" + id + ". We couldn't find the image you reported."), text);
+    assert.ok(text.includes("Please reply with a link or a screenshot so we can find and remove it."), text);
+    assert.ok(!/We removed/.test(text), text);
+  });
+
+  test("48-hour auto-removal when the image was found keeps the 'removed' email unchanged", async () => {
+    const h = await signup(srv.base, "tdhana");
+    const hPhoto = await uploadPhoto(h, await demoImage(9));
+    const r = await submit(srv.base, "10.0.0.31", { ...GOOD, email: "hanarep@example.com", reference: hPhoto });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const id = r.data.requestId;
+    assert.ok(q(srv.sqlite, "SELECT COUNT(*) c FROM takedown_targets WHERE request_id=?", id)[0].c >= 1);
+    q(srv.sqlite, "UPDATE takedown_requests SET deadline_at=? WHERE id=?", new Date(Date.now() - 60000).toISOString(), id);
+    let row;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((res) => setTimeout(res, 500));
+      row = q(srv.sqlite, "SELECT * FROM takedown_requests WHERE id=?", id)[0];
+      if (row.status !== "open") break;
+    }
+    assert.equal(row.status, "removed");
+    let log = "";
+    for (let i = 0; i < 20; i++) {
+      await new Promise((res) => setTimeout(res, 300));
+      log = srv.log();
+      if (log.includes("to=hanarep@example.com subject=\"Your request #" + id + " is complete\"")) break;
+    }
+    const i = log.indexOf("to=hanarep@example.com subject=\"Your request #" + id + " is complete\"");
+    assert.ok(i >= 0);
+    const text = log.slice(i, i + 900);
+    assert.ok(text.includes("We've finished reviewing request #" + id + ". We removed the image and any identical copies we found from Raveheart."), text);
+    assert.ok(!text.includes("couldn't find"), text);
+  });
+
   test("public page and links", async () => {
     const page = await (await fetch(srv.base + "/report-image")).text();
     assert.match(page, /Report an intimate image shared without consent/);

@@ -301,6 +301,16 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         "",
         "Questions or more details: reply to " + support + " and include request #" + reqRow.id + ".",
       ].join("\n");
+    } else if (reqRow.status === "not_found") {
+      subject = "Your request #" + reqRow.id + " is complete";
+      text = [
+        "Hi " + reqRow.signature_name + ",",
+        "",
+        "We've finished reviewing request #" + reqRow.id + ". We couldn't find the image you reported.",
+        "",
+        "Please reply with a link or a screenshot so we can find and remove it.",
+        "You can also report this to the police. In Utah, sharing intimate images without consent is a crime (Utah Code 76-5b-203).",
+      ].join("\n");
     } else {
       subject = "Your request #" + reqRow.id + " is complete";
       const removed = reqRow.status === "removed";
@@ -589,6 +599,15 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
 
   // Remove every hidden image in the request, keep a private evidence copy of each,
   // and close the request as removed. Used by "Valid: remove" and by the 48-hour auto-removal.
+  // 48-hour auto-close when the reported image was never found: nothing to remove.
+  async function autoCloseNotFound(id, at) {
+    await logEvent(id, "auto_closed_not_found", "no admin review within " + DEADLINE_HOURS + " hours; the reported image was never found; nothing removed");
+    await db().prepare(`UPDATE takedown_requests SET status='not_found', closed_at=?, closed_by=NULL, retain_until=? WHERE id=?`)
+      .run(at, plusDays(at, retentionDays(E)), id);
+    const row = await db().prepare(`SELECT uploader_id FROM takedown_requests WHERE id=?`).get(id);
+    if (row && await liftSuspension(id, row.uploader_id)) await logEvent(id, "suspension_lifted", "auto-closed as not found");
+  }
+
   async function removeAllAndClose(id, at, byAdminId, note, auto) {
     const targets = await db().prepare(`SELECT * FROM takedown_targets WHERE request_id=?`).all(id);
     for (const t of targets) {
@@ -668,9 +687,17 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         }
       }
       if (now >= Date.parse(r.deadline_at)) {
-        // No admin review within 48 hours: remove the image and every hidden copy,
-        // keep the evidence copies, close as removed, email the reporter.
+        // No admin review within 48 hours. If the reported image was never found, close
+        // the request honestly as not found. Otherwise remove the image and every hidden
+        // copy, keep the evidence copies, close as removed. Either way, email the reporter.
         try {
+          const n = await db().prepare(`SELECT COUNT(*) AS c FROM takedown_targets WHERE request_id=?`).get(r.id);
+          if (!Number(n && n.c)) {
+            await autoCloseNotFound(r.id, nowIso());
+            await sendDoneEmail(r.id);
+            console.log("[takedown] request #" + r.id + " auto_closed_not_found at the " + DEADLINE_HOURS + "-hour deadline");
+            continue;
+          }
           await removeAllAndClose(r.id, nowIso(), null, "Automatically removed after " + DEADLINE_HOURS + " hours without review.", true);
           await sendDoneEmail(r.id);
           console.log("[takedown] request #" + r.id + " auto_removed at the " + DEADLINE_HOURS + "-hour deadline");
