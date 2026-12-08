@@ -64,12 +64,13 @@ test("fraud-ban notice shows the banned username, ID, last message time, and how
   exec(`INSERT INTO fraud_notices (user_id, banned_id, banned_username, channels, created_at, last_message_at, deadline_at, source) VALUES (?,?,?,?,?,?,?,?)`,
     me.id, 999999, "scammer" + tag, "in_app,email", new Date().toISOString(), "2026-12-07 03:15:00", new Date(Date.now() + 86400000).toISOString(), "chat");
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "An account you messaged was banned for fraud" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Safety notice about someone you messaged on Raveheart" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("@scammer" + tag)).toBeVisible();
-  await expect(page.getByText(/member ID 999999/)).toBeVisible();
-  await expect(page.getByText(/The most recent message between you was sent or received on Dec 6, 2026, 8:15 PM Mountain Time/)).toBeVisible();
+  await expect(page.getByText(/\(profile ID 999999\)/)).toBeVisible();
+  await expect(page.getByText(/You last exchanged messages with them on Dec 6, 2026, 8:15 PM MT\./)).toBeVisible();
   await expect(page.getByText(/may have been using a false identity/)).toBeVisible();
-  await expect(page.getByText(/Contact Raveheart customer service/)).toBeVisible();
+  await expect(page.getByText(/contact us at raveheart\.app@gmail\.com and consider reporting it to the FTC at reportfraud\.ftc\.gov/)).toBeVisible();
+  await expect(page.getByText(/— Raveheart LLC, 227 N 250 E, Salem, UT 84653/)).toBeVisible();
   await shot(page, "02-fraud-notice.png");
   await page.locator('[data-act="ack-fraud-notice"]').click();
 });

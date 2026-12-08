@@ -475,7 +475,9 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
 
   async function fraudNoticesFor(userId) {
     const rows = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND seen_at IS NULL ORDER BY id ASC`).all(userId);
-    return (rows || []).map((r) => ({ id: Number(r.id), bannedUsername: r.banned_username || "", bannedId: Number(r.banned_id), at: r.created_at, lastMessageAt: toIsoLoose(r.last_message_at), helpUrl: FRAUD_HELP_URL, contactEmail: contact.contactEmail(E) }));
+    return (rows || []).map((r) => ({ id: Number(r.id), bannedUsername: r.banned_username || "", bannedId: Number(r.banned_id), at: r.created_at, lastMessageAt: toIsoLoose(r.last_message_at), helpUrl: FRAUD_HELP_URL, contactEmail: contact.contactEmail(E),
+      subject: FRAUD_NOTICE_SUBJECT,
+      paragraphs: fraudNoticeParagraphs({ id: Number(r.banned_id), username: r.banned_username || "" }, { lastMessageAt: r.last_message_at, contactEmail: contact.contactEmail(E) }) }));
   }
 
   return { createReport, onAccountDeleted, fraudBanNotify, fraudRecipients, fraudNoticeSweep, fraudNoticesFor, alertAdmins, adminIds };
@@ -502,24 +504,42 @@ function formatMt(iso) {
 // username and ID, when messages were last sent or received, possible false
 // identity / fraud, never send money or financial info, anti-fraud best practices
 // (link), and customer-service contact information.
-function fraudNoticeText(banned, base, opts = {}) {
-  const who = "@" + (banned.username || ("member " + banned.id));
+// Fraud-ban notice wording approved by Boston, Dec 7, 2026, 10:38 PM MT.
+// Used for the email and (as paragraphs) the in-app notice.
+const FRAUD_NOTICE_SUBJECT = "Safety notice about someone you messaged on Raveheart";
+
+function formatMtShort(iso) {
+  const t = Date.parse(toIsoLoose(iso) || "");
+  if (!Number.isFinite(t)) return "";
+  try {
+    return new Date(t).toLocaleString("en-US", { timeZone: "America/Denver", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " MT";
+  } catch (_) { return new Date(t).toISOString(); }
+}
+
+function fraudNoticeParagraphs(banned, opts = {}) {
+  const username = banned.username ? "@" + banned.username : "member " + banned.id;
   const contactEmail = opts.contactEmail || contact.contactEmail();
-  const when = formatMt(opts.lastMessageAt);
-  const subject = "Raveheart safety notice: an account you messaged was banned for fraud";
-  const lines = [
-    "Raveheart banned the account " + who + " (member ID " + banned.id + ") because we believe there is a significant risk it was trying to get money from members through fraud.",
-    "You exchanged messages with this account" + (when ? ". The most recent message between you was sent or received on " + when + "." : "."),
-    "This account may have been using a false identity or attempting to defraud members.",
-    "Never send money or personal financial information (bank, card, gift card, crypto, or wire transfer details) to another member, even if they say it's an emergency.",
-    "Learn how to avoid online dating fraud: " + FRAUD_HELP_URL,
-    "Safety tips and how to report: " + base + "/safety",
-    "If you sent money, report it to your bank, to the FTC at https://reportfraud.ftc.gov, and to the FBI at https://www.ic3.gov.",
-    "Questions? Contact Raveheart customer service at " + contactEmail + " or " + base + "/support.",
+  const when = formatMtShort(opts.lastMessageAt);
+  return [
+    "Raveheart has banned the member " + username + " (profile ID " + banned.id + ")."
+      + (when ? " You last exchanged messages with them on " + when + "." : ""),
+    "This member may have been using a false identity or trying to defraud members. Never send cash, gift cards, crypto or any other form of money, or personal financial information (bank, card or account details), to anyone you meet on Raveheart, no matter what reason they give.",
+    "Learn how to spot and avoid romance scams: raveheart.app/safety.",
+    "If you sent this member money or information, or have questions, contact us at " + contactEmail + " and consider reporting it to the FTC at reportfraud.ftc.gov.",
+    "\u2014 " + contact.mailingAddress(),
   ];
-  const text = lines.join("\n\n");
-  const html = lines.map((l) => "<p>" + l.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])).replace(/(https?:\/\/[^\s<]+?)(\.?)(?=\s|$)/g, "<a href=\"$1\">$1</a>$2") + "</p>").join("");
-  return { subject, text, html };
+}
+
+function fraudNoticeText(banned, base, opts = {}) {
+  const escHtml = (l) => l.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))
+    .replace(/(^|[\s(])((?:https?:\/\/)?(?:raveheart\.app\/[a-z]+|reportfraud\.ftc\.gov))(?=[\s.,)]|$)/g, (m, pre, url) => pre + '<a href="' + (url.startsWith("http") ? url : "https://" + url) + '">' + url + "</a>");
+  const paras = fraudNoticeParagraphs(banned, opts);
+  return {
+    subject: FRAUD_NOTICE_SUBJECT,
+    text: paras.join("\n\n"),
+    html: paras.map((l) => "<p>" + escHtml(l) + "</p>").join(""),
+    paragraphs: paras,
+  };
 }
 
 function publicReport(r) {

@@ -115,7 +115,8 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
 
       const e = mail.sent.find((x) => x.to === replied.email);
       assert.ok(e, "email to the member who replied");
-      for (const re of [new RegExp("@" + scam.username), new RegExp("member ID " + scam.id), /most recent message between you was sent or received on Dec \d+, 2026/, /false identity/, /Never send money or personal financial information/, /consumer\.ftc\.gov/, new RegExp(contact.contactEmail().replace(".", "\\.")), /customer service/]) {
+      assert.equal(e.subject, "Safety notice about someone you messaged on Raveheart");
+      for (const re of [new RegExp("Raveheart has banned the member @" + scam.username + " \\(profile ID " + scam.id + "\\)\\."), /You last exchanged messages with them on Dec \d+, 2026, [\d:]+ [AP]M MT\./, /trying to defraud members/, /Never send cash, gift cards, crypto or any other form of money, or personal financial information \(bank, card or account details\), to anyone you meet on Raveheart, no matter what reason they give\./, /Learn how to spot and avoid romance scams: raveheart\.app\/safety\./, /contact us at raveheart\.app@gmail\.com and consider reporting it to the FTC at reportfraud\.ftc\.gov\./, /\u2014 Raveheart LLC, 227 N 250 E, Salem, UT 84653$/]) {
         assert.ok(re.test(e.text), "content has " + re);
       }
       assert.ok(/9:00 PM/.test(e.text) || /Dec 6, 2026, 9:00 PM/.test(e.text), "last message time in Mountain Time: " + e.text);

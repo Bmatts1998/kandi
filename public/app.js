@@ -4902,20 +4902,40 @@
     if (Number.isNaN(d.getTime())) return "";
     try { return d.toLocaleString("en-US", { timeZone: "America/Denver", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " Mountain Time"; } catch (_) { return d.toISOString(); }
   }
+  // Fraud-ban notice wording approved by Boston, Dec 7, 2026, 10:38 PM MT. The server
+  // sends the paragraphs (same template as the email); this is the fallback copy.
+  function fraudParagraphs(n) {
+    if (Array.isArray(n.paragraphs) && n.paragraphs.length) return n.paragraphs;
+    const username = n.bannedUsername ? "@" + n.bannedUsername : "member " + (n.bannedId || "");
+    const when = n.lastMessageAt ? fraudWhenShort(n.lastMessageAt) : "";
+    return [
+      "Raveheart has banned the member " + username + " (profile ID " + (n.bannedId || "") + ")." + (when ? " You last exchanged messages with them on " + when + "." : ""),
+      "This member may have been using a false identity or trying to defraud members. Never send cash, gift cards, crypto or any other form of money, or personal financial information (bank, card or account details), to anyone you meet on Raveheart, no matter what reason they give.",
+      "Learn how to spot and avoid romance scams: raveheart.app/safety.",
+      "If you sent this member money or information, or have questions, contact us at " + (n.contactEmail || CONTACT_EMAIL) + " and consider reporting it to the FTC at reportfraud.ftc.gov.",
+      "\u2014 Raveheart LLC, 227 N 250 E, Salem, UT 84653",
+    ];
+  }
+  function fraudWhenShort(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    try { return d.toLocaleString("en-US", { timeZone: "America/Denver", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " MT"; } catch (_) { return d.toISOString(); }
+  }
+  function fraudLinkify(text) {
+    return esc(text).replace(/(^|[\s(])((?:raveheart\.app\/[a-z]+|reportfraud\.ftc\.gov))(?=[\s.,)]|$)/g, (m, pre, url) => `${pre}<a href="https://${url}" target="_blank" rel="noopener">${url}</a>`)
+      .replace(/([\w.+-]+@[\w-]+\.[\w.]+\w)/g, (m) => `<a href="mailto:${m}">${m}</a>`);
+  }
   function viewFraudNotice(o) {
     const n = o.notice || {};
+    const paras = fraudParagraphs(n).map((p, i) => `<p class="${i >= 3 ? "tiny" : "sub"}" style="margin-top:${i ? 8 : 10}px">${fraudLinkify(p)}</p>`).join("");
     return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">Safety notice</span></div></div>
-      <div class="scroll pad"><div class="invite-card">
-        <h2 class="h2" style="font-size:22px">An account you messaged was banned for fraud</h2>
-        <p class="sub" style="margin-top:10px">We banned <strong>@${esc(n.bannedUsername || "")}</strong> (member ID ${esc(String(n.bannedId || ""))}) because we believe there is a significant risk it was trying to get money from members through fraud. You exchanged messages with this account${n.lastMessageAt ? ". The most recent message between you was sent or received on " + esc(fraudWhen(n.lastMessageAt)) : ""}.</p>
-        <p class="sub" style="margin-top:8px">This account may have been using a false identity or attempting to defraud members.</p>
-        <p class="sub" style="margin-top:8px"><strong>Never send money or personal financial information to another member</strong>, even if they say it's an emergency.</p>
-        <p class="sub" style="margin-top:8px"><a href="${esc(n.helpUrl || "https://consumer.ftc.gov/articles/what-know-about-romance-scams")}" target="_blank" rel="noopener">How to avoid online dating fraud</a> · <a href="/safety">Safety tips</a></p>
-        <p class="tiny" style="margin-top:8px">If you sent money, contact your bank and report it at reportfraud.ftc.gov and ic3.gov.</p>
-        <p class="tiny" style="margin-top:8px">Questions? Contact Raveheart customer service at <a href="mailto:${esc(n.contactEmail || CONTACT_EMAIL)}">${esc(n.contactEmail || CONTACT_EMAIL)}</a> or <a href="/support">Support</a>.</p>
+      <div class="scroll pad"><div class="invite-card" data-testid="fraud-notice">
+        <h2 class="h2" style="font-size:22px">${esc(n.subject || "Safety notice about someone you messaged on Raveheart")}</h2>
+        ${paras}
         <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-fraud-notice" data-id="${esc(String(n.id || ""))}">Got it</button>
       </div></div></div>`;
   }
+
   function viewModWarning(o) {
     const w = o.warning || {};
     return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">Message from Raveheart</span></div></div>
