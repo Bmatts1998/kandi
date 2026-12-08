@@ -410,7 +410,7 @@ describe("TAKE IT DOWN request flow", () => {
     const body = log.slice(i, i + 900).split("\n").slice(1);
     const text = body.slice(0, body.findIndex((l) => l.startsWith("[email:dev]") || l.startsWith("[takedown]") || l.startsWith("[http]"))).join("\n");
     assert.ok(text.includes("We've finished reviewing request #" + id + ". We couldn't find the image you reported."), text);
-    assert.ok(text.includes("Please reply with a link or a screenshot so we can find and remove it."), text);
+    assert.ok(text.includes("Please reply to raveheart.app@gmail.com with a link or a screenshot so we can find and remove it."), text);
     assert.ok(!/We removed/.test(text), text);
   });
 
@@ -452,5 +452,76 @@ describe("TAKE IT DOWN request flow", () => {
     const safety = await (await fetch(srv.base + "/safety")).text();
     assert.match(safety, /Nonconsensual intimate images/);
     assert.match(safety, /76-5b-203/);
+  });
+});
+
+describe("reporter takedown emails: reply address and Reply-To (fake Resend)", () => {
+  const http = require("node:http");
+  let srv, fake;
+  const calls = [];
+  before(async () => {
+    fake = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => { body += d; });
+      req.on("end", () => {
+        try { calls.push(JSON.parse(body)); } catch (_) {}
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ id: "fake_" + calls.length }));
+      });
+    });
+    await new Promise((r) => fake.listen(0, "127.0.0.1", r));
+    srv = startServer({
+      NODE_ENV: "production", EMAIL_VERIFICATION: "off", KANDI_ADMINS: "tdmailadmin", TAKEDOWN_SWEEP_MS: "1500",
+      RESEND_API_KEY: "re_test_fake_key", RESEND_API_BASE: "http://127.0.0.1:" + fake.address().port, EMAIL_FROM: "Raveheart <noreply@raveheart.app>",
+    });
+    await srv.ready;
+  });
+  after(() => { srv && srv.stop(); fake && fake.close(); });
+
+  async function waitFor(pred) {
+    for (let i = 0; i < 30; i++) {
+      const hit = calls.find(pred);
+      if (hit) return hit;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return null;
+  }
+  const replyTo = (m) => m && m.headers && m.headers["Reply-To"];
+
+  test("confirmation on arrival: names raveheart.app@gmail.com and sets Reply-To", async () => {
+    const r = await submit(srv.base, "10.1.0.1", { ...GOOD, email: "arr@example.com", reference: "@nobody_here" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const m = await waitFor((c) => (c.to || []).includes("arr@example.com") && /We received your request/.test(c.subject || ""));
+    assert.ok(m, "confirmation sent");
+    assert.ok(m.text.includes("Questions or more details: reply to raveheart.app@gmail.com and include request #" + r.data.requestId + "."), m.text);
+    assert.equal(replyTo(m), "raveheart.app@gmail.com");
+  });
+
+  test("closing email, removed: adds 'Questions? Reply to raveheart.app@gmail.com.' and sets Reply-To", async () => {
+    const up = await signup(srv.base, "tdmailup");
+    const photo = await uploadPhoto(up, await demoImage(21));
+    const r = await submit(srv.base, "10.1.0.2", { ...GOOD, email: "rem@example.com", reference: photo });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const admin = await signup(srv.base, "tdmailadmin");
+    const rem = await admin.c("POST", "/api/admin/takedowns/" + r.data.requestId, { action: "remove" });
+    assert.equal(rem.status, 200, JSON.stringify(rem.data));
+    const m = await waitFor((c) => (c.to || []).includes("rem@example.com") && /is complete/.test(c.subject || ""));
+    assert.ok(m, "closing email sent");
+    assert.ok(m.text.includes("We removed the image and any identical copies we found from Raveheart."));
+    assert.ok(m.text.trimEnd().endsWith("Questions? Reply to raveheart.app@gmail.com."), m.text);
+    assert.ok(m.html.includes("Questions? Reply to raveheart.app@gmail.com."));
+    assert.equal(replyTo(m), "raveheart.app@gmail.com");
+  });
+
+  test("closing email, not found: 'Please reply to raveheart.app@gmail.com with a link or a screenshot…' and Reply-To", async () => {
+    const r = await submit(srv.base, "10.1.0.3", { ...GOOD, email: "nf2@example.com", reference: "@nobody_else" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    q(srv.sqlite, "UPDATE takedown_requests SET deadline_at=? WHERE id=?", new Date(Date.now() - 60000).toISOString(), r.data.requestId);
+    const m = await waitFor((c) => (c.to || []).includes("nf2@example.com") && /is complete/.test(c.subject || ""));
+    assert.ok(m, "not-found closing email sent");
+    assert.ok(m.text.includes("We couldn't find the image you reported."));
+    assert.ok(m.text.includes("Please reply to raveheart.app@gmail.com with a link or a screenshot so we can find and remove it."), m.text);
+    assert.ok(!m.text.includes("We removed"));
+    assert.equal(replyTo(m), "raveheart.app@gmail.com");
   });
 });

@@ -299,7 +299,7 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         "",
         "You can also report this to the police. In Utah, sharing intimate images without consent is a crime (Utah Code 76-5b-203).",
         "",
-        "Questions or more details: reply to " + support + " and include request #" + reqRow.id + ".",
+        "Questions or more details: reply to raveheart.app@gmail.com and include request #" + reqRow.id + ".",
       ].join("\n");
     } else if (reqRow.status === "not_found") {
       subject = "Your request #" + reqRow.id + " is complete";
@@ -308,7 +308,7 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         "",
         "We've finished reviewing request #" + reqRow.id + ". We couldn't find the image you reported.",
         "",
-        "Please reply with a link or a screenshot so we can find and remove it.",
+        "Please reply to raveheart.app@gmail.com with a link or a screenshot so we can find and remove it.",
         "You can also report this to the police. In Utah, sharing intimate images without consent is a crime (Utah Code 76-5b-203).",
       ].join("\n");
     } else {
@@ -323,12 +323,12 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         "",
         removed ? "" : "If you have a link, an ID, or a screenshot that helps us find it, send a new request at " + base() + "/report-image or email " + support + ".",
         "You can also report this to the police. In Utah, sharing intimate images without consent is a crime (Utah Code 76-5b-203).",
-      ].filter((l, i) => !(l === "" && i === 3)).join("\n");
+      ].filter((l, i) => !(l === "" && i === 3)).join("\n") + (removed ? "\n\nQuestions? Reply to raveheart.app@gmail.com." : "");
     }
     if (!mailer.canSend(E)) { console.log("[takedown] reporter email (" + kind + ") for #" + reqRow.id + " not sent: no mail provider"); return false; }
     try {
       const html = "<div style=\"background:#000;color:#fff7f0;padding:24px;font:15px/1.5 -apple-system,sans-serif\"><div style=\"font-size:24px;font-weight:800;color:#ff8a1a\">Raveheart</div><pre style=\"white-space:pre-wrap;font:inherit;color:#fff7f0\">" + text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])) + "</pre></div>";
-      const r = await mailer.sendMail({ to: reqRow.reporter_email, subject, text, html, tag: "takedown-" + kind }, E);
+      const r = await mailer.sendMail({ to: reqRow.reporter_email, subject, text, html, tag: "takedown-" + kind, headers: { "Reply-To": "raveheart.app@gmail.com" } }, E);
       return Boolean(r && r.sent);
     } catch (err) { console.error("[takedown] reporter email failed:", err && err.message); return false; }
   }
