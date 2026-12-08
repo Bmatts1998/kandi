@@ -51,12 +51,12 @@ test.describe("Web push (Chromium, Home Screen web app equivalent)", () => {
     await page.screenshot({ path: path.join(shotDir, "web-push-ask.png") });
     await page.mouse.click(200, 60);
     await expect(sheet).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("rh_push_asked"))).toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem("rh_push_asked_v2"))).toBeNull();
     await page.reload();
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
     await expect(sheet).toBeVisible({ timeout: 10_000 });
     await sheet.getByRole("button", { name: "Not now" }).click();
-    expect(await page.evaluate(() => Boolean(localStorage.getItem("rh_push_asked")))).toBe(true);
+    expect(await page.evaluate(() => Boolean(localStorage.getItem("rh_push_asked_v2")))).toBe(true);
     await page.reload();
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(4000);

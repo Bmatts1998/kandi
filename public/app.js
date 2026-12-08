@@ -2581,7 +2581,7 @@
   // "Asked" is saved only when they tap Not now. Tapping outside, or the sheet never
   // getting a chance to show, leaves it due for the next launch.
   function pushAskedBefore() {
-    try { return Boolean(localStorage.getItem("rh_push_asked")); } catch (_) { return false; }
+    try { return Boolean(localStorage.getItem("rh_push_asked_v2")); } catch (_) { return false; }
   }
   function pushMaybeAsk() {
     const p = pushApi();
@@ -8487,7 +8487,7 @@
         render(); return;
       }
       if (act === "push-ask-cancel") {
-        try { localStorage.setItem("rh_push_asked", String(Date.now())); } catch (_) {}
+        try { localStorage.setItem("rh_push_asked_v2", String(Date.now())); } catch (_) {}
         pushState.wantAsk = false;
         state.overlay = null; render(); return;
       }
@@ -8551,11 +8551,23 @@
         render(); return;
       }
       if (act === "toggle-push") {
-        const on = !(state.me && state.me.pushEnabled !== false);
+        const wasOn = !!(state.me && state.me.pushEnabled !== false);
+        // Shows On but the phone/browser hasn't allowed notifications: ask now instead of turning it Off.
+        let needsAsk = false;
+        if (wasOn) {
+          try {
+            const pa = pushApi();
+            // Browsers only show their prompt straight from a tap, so no await before asking on the web.
+            if (pa && pa.web) needsAsk = webPerm() !== "granted" && webPushKey !== "";
+            else if (pa) { const r = (await pa.checkPermissions()).receive; needsAsk = r !== "granted" && r !== "unavailable"; }
+          } catch (_) { needsAsk = false; }
+        }
+        const on = needsAsk ? true : !wasOn;
         if (on) {
           const ok = await pushAllow();
-          if (!ok) toast("Turn on notifications for Raveheart in your phone's Settings first.");
+          if (!ok) toast(pushPlugin() ? "Turn on notifications for Raveheart in your phone's Settings first." : "Notifications are blocked. Allow them for Raveheart in your browser or phone settings.");
         }
+        if (needsAsk) { render(); return; }
         const data = await api("/api/me/push-settings", { method: "PUT", body: { enabled: on } });
         if (state.me) state.me.pushEnabled = data.pushEnabled;
         render(); return;

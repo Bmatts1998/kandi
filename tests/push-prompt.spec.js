@@ -59,7 +59,7 @@ test.describe("Native push prompt (iPhone WebKit, mocked shell)", () => {
     await page.screenshot({ path: path.join(shotDir, "native-push-ask.png") });
     await sheet.getByRole("button", { name: "Not now" }).click();
     await expect(sheet).toHaveCount(0);
-    expect(await page.evaluate(() => Boolean(localStorage.getItem("rh_push_asked")))).toBe(true);
+    expect(await page.evaluate(() => Boolean(localStorage.getItem("rh_push_asked_v2")))).toBe(true);
     await page.reload();
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(4000);
@@ -81,7 +81,7 @@ test.describe("Native push prompt (iPhone WebKit, mocked shell)", () => {
     await expect(sheet).toBeVisible({ timeout: 10_000 });
     await page.mouse.click(200, 60); // backdrop, above the sheet
     await expect(sheet).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("rh_push_asked"))).toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem("rh_push_asked_v2"))).toBeNull();
     await page.reload();
     await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
     await expect(sheet).toBeVisible({ timeout: 10_000 });
@@ -92,6 +92,70 @@ test.describe("Native push prompt (iPhone WebKit, mocked shell)", () => {
     const calls = await page.evaluate(() => window.__pushCalls);
     expect(calls.request).toBe(1);
     expect(calls.register).toBeGreaterThanOrEqual(1);
+    await ctx.close();
+  });
+  async function openSettings(page) {
+    const ack = page.locator('[data-act="ack-safety-notice"]');
+    for (let i = 0; i < 6; i++) { if (await ack.first().isVisible().catch(() => false)) { await ack.first().click(); await page.waitForTimeout(300); } else await page.waitForTimeout(300); }
+    const sheet = page.getByTestId("push-ask");
+    if (await sheet.isVisible().catch(() => false)) await sheet.getByRole("button", { name: "Not now" }).click();
+    await page.locator('[data-act="tab"][data-id="you"]').click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const toggle = page.locator('[data-act="toggle-push"]');
+    await expect(toggle).toBeVisible({ timeout: 10_000 });
+    await toggle.scrollIntoViewIfNeeded();
+    return toggle;
+  }
+
+  test("a flag saved by the old prompt code is ignored: the sheet shows once", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(nativeMock("prompt"), "prompt");
+    await ctx.addInitScript(() => { try { localStorage.setItem("rh_push_asked", "1700000000000"); } catch (_) {} });
+    const page = await ctx.newPage();
+    await signup(page, "pp_c_" + (Date.now() % 100000));
+    await page.goto("/");
+    await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    const ack = page.locator('[data-act="ack-safety-notice"]');
+    while (await ack.first().isVisible({ timeout: 2000 }).catch(() => false)) { await ack.first().click(); await page.waitForTimeout(300); }
+    await expect(page.getByTestId("push-ask")).toBeVisible({ timeout: 10_000 });
+    await ctx.close();
+  });
+
+  test("Settings toggle that shows On asks iOS when notifications aren't allowed, and stays On", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(nativeMock("prompt"), "prompt");
+    await ctx.addInitScript(() => { try { localStorage.setItem("rh_push_asked_v2", "1"); } catch (_) {} });
+    const page = await ctx.newPage();
+    await signup(page, "pp_d_" + (Date.now() % 100000));
+    await page.goto("/");
+    await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    const toggle = await openSettings(page);
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const reg = page.waitForRequest((r) => r.url().includes("/api/push/register") && r.method() === "POST");
+    await toggle.click();
+    await reg;
+    expect(await page.evaluate(() => window.__pushCalls.request)).toBe(1);
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    // Now allowed: tapping again turns it Off as before, without asking again.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false", { timeout: 10_000 });
+    expect(await page.evaluate(() => window.__pushCalls.request)).toBe(1);
+    await ctx.close();
+  });
+
+  test("Settings toggle when iOS says denied: shows the go-to-Settings message and stays On", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(nativeMock("denied"), "denied");
+    await ctx.addInitScript(() => { try { localStorage.setItem("rh_push_asked_v2", "1"); } catch (_) {} });
+    const page = await ctx.newPage();
+    await signup(page, "pp_e_" + (Date.now() % 100000));
+    await page.goto("/");
+    await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+    const toggle = await openSettings(page);
+    await toggle.click();
+    await expect(page.getByText("Turn on notifications for Raveheart in your phone's Settings first.")).toBeVisible({ timeout: 10_000 });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(await page.evaluate(() => window.__pushCalls.request)).toBe(0);
     await ctx.close();
   });
 });
