@@ -8,6 +8,7 @@ const { contentRejected } = require("./content-filter");
 const KD = require("./kandi-design");
 const { eventIsOver, overAtIso } = require("./event-end");
 const demoHide = require("./demo-hide");
+const accessHide = require("./access-hide");
 const { parseDesign, parseStoredDesign, extraFromDesign, parseExtra } = KD;
 
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -417,6 +418,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     `).get(req.user.id, req.user.id);
     if (!row) return res.json({ offer: null });
     const hiddenDemos = await demoHide.hiddenDemoIds(db(), req.user.id);
+    for (const hid of await accessHide.hiddenBlockedIds(db(), req.user.id)) hiddenDemos.add(hid);
     if (hiddenDemos.has(Number(row.host_id)) || (row.guest_id && hiddenDemos.has(Number(row.guest_id)))) return res.json({ offer: null });
     res.json({ offer: await shapeOffer(db(), row, req.user.id, publicUser, blockedSet) });
   });
@@ -625,7 +627,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     const fromMap = new Map();
     for (const id of fromIds) {
       const u = await db().prepare(`SELECT * FROM users WHERE id=?`).get(id);
-      fromMap.set(id, u && !demoHide.demoHiddenFrom(req.user, u) ? publicUser(u) : { id, name: "Someone", username: "" });
+      fromMap.set(id, u && !demoHide.demoHiddenFrom(req.user, u) && !accessHide.accessHiddenFrom(req.user, u) ? publicUser(u) : { id, name: "Someone", username: "" });
     }
     const items = visible.map((r) => itemPublic(r, fromMap.get(Number(r.from_id)) || null, { includeMessage: true }));
     res.json({ items, count: items.filter((i) => !i.hidden).length });

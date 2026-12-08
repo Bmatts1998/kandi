@@ -369,7 +369,7 @@ function makeWebPush(env, lib) {
   return { send, publicKey: pub };
 }
 
-function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
+function createPush({ getDb, env, senders, isPlusUser, canSeeLike, accessAllowed, log }) {
   env = env || process.env;
   log = log || ((...a) => console.log("[push]", ...a));
   const db = () => getDb();
@@ -420,6 +420,8 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
       if (ctx && ctx.online) { log("skipped", "app-visible", "user", userId, "type", kind); return { skipped: "online" }; }
       const row = await db().prepare(`SELECT id, push_enabled FROM users WHERE id=?`).get(userId);
       if (!row) return { skipped: "nouser" };
+      // Invite-only gate: accounts that aren't approved get no pushes (APNs, FCM or web push).
+      if (accessAllowed && !(await accessAllowed(userId))) { log("skipped", "invite-only", "user", userId, "type", kind); return { skipped: "invite_only" }; }
       if (row.push_enabled != null && Number(row.push_enabled) === 0) { log("skipped", "disabled", "user", userId, "type", kind); return { skipped: "optout" }; }
       let note = note0;
       if (note0.kind === "like") {

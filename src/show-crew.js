@@ -203,6 +203,7 @@ async function defaultBlockedSet(db, userId) {
   const rows = await db.prepare(`SELECT blocked_id AS id FROM blocks WHERE user_id=? UNION SELECT user_id AS id FROM blocks WHERE blocked_id=?`).all(userId, userId);
   const set = new Set(rows.map((r) => Number(r.id)));
   for (const id of await require("./demo-hide").hiddenDemoIds(db, userId)) set.add(id);
+  for (const id of await require("./access-hide").hiddenBlockedIds(db, userId)) set.add(id);
   return set;
 }
 
