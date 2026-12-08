@@ -75,9 +75,9 @@ function marketingAllowed(env = process.env) {
 function marketingFooter(email, base, env = process.env) {
   const url = unsubscribeUrl(email, base, env);
   const address = contact.mailingAddress(env);
-  const text = "This is an advertisement from Raveheart LLC.\nDon't want these emails? Unsubscribe: " + url + "\nRaveheart LLC, " + address;
+  const text = "This is an advertisement from Raveheart LLC.\nDon't want these emails? Unsubscribe: " + url + "\n" + address;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const html = `<p style="color:#8a7a6c;font-size:12px;line-height:1.5;margin:20px 0 0">This is an advertisement from Raveheart LLC.<br>Don't want these emails? <a href="${esc(url)}" style="color:#c8b8aa">Unsubscribe</a> with one click.<br>Raveheart LLC, ${esc(address)}</p>`;
+  const html = `<p style="color:#8a7a6c;font-size:12px;line-height:1.5;margin:20px 0 0">This is an advertisement from Raveheart LLC.<br>Don't want these emails? <a href="${esc(url)}" style="color:#c8b8aa">Unsubscribe</a> with one click.<br>${esc(address)}</p>`;
   return { text, html, url };
 }
 

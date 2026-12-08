@@ -4113,6 +4113,21 @@
         <p class="sub">${b.inRefundWindow ? "You're within 3 business days of subscribing, so this ends Raveheart+ now and refunds your payment in full." : (b.status === "trialing" ? "Your free trial ends now and you won't be charged." : "Renewal turns off now. You keep Raveheart+ until " + esc(fmt(b.periodEnd) || "the end of your paid period") + ".")}</p>
         <button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="cancel-membership-confirm" data-testid="cancel-confirm">Cancel membership</button>
         <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="close">Go back</button>`;
+    } else if (b.store === "apple") {
+      // Apple In-App Purchase: Apple decides and issues refunds, so no automatic refund here.
+      body = `<h2 class="h2" style="margin:8px 0">Your membership</h2>
+        <p class="sub">You bought Raveheart+ through Apple.</p>
+        <div class="card" style="margin-top:12px;text-align:left" data-testid="apple-refund-steps">
+          <div class="label" style="margin:0 0 6px">Cancel or ask for a refund</div>
+          <p class="tiny" style="color:var(--text)">To stop renewal: iPhone Settings → your name → Subscriptions → Raveheart+ → Cancel Subscription.</p>
+          <p class="tiny" style="margin-top:8px;color:var(--text)">Apple handles refunds for App Store purchases. To ask Apple for a refund, including within 3 business days of buying:</p>
+          <ol class="tiny" style="margin:6px 0 0;padding-left:18px;color:var(--text)">
+            <li>Go to <a href="https://reportaproblem.apple.com" target="_blank" rel="noopener">reportaproblem.apple.com</a> and sign in with the Apple Account you used to buy.</li>
+            <li>Choose “Request a refund” and pick a reason.</li>
+            <li>Select your Raveheart+ purchase and submit. Apple emails you its decision.</li>
+          </ol>
+        </div>
+        <p class="tiny" style="margin-top:12px"><a href="/refund-policy#apple-refunds">Refund policy</a></p>`;
     } else {
       const status = b.cancelAtPeriodEnd ? "Canceled. Access ends " + esc(fmt(b.periodEnd)) + "." : (b.status === "trialing" ? "Free trial until " + esc(fmt(b.trialEnd)) + ", then it renews automatically." : (b.periodEnd ? "Renews automatically on " + esc(fmt(b.periodEnd)) + "." : "Active."));
       body = `<h2 class="h2" style="margin:8px 0">Your membership</h2>
@@ -10005,7 +10020,8 @@
         return;
       }
       if (act === "manage-billing") {
-        if (hidePurchases() || !paymentsEnabled()) return;
+        // Existing Stripe subscribers can open the portal even while new checkout is off.
+        if (hidePurchases() || !(paymentsEnabled() || (state.me && state.me.billing && state.me.billing.managed))) return;
         const data = await api("/api/billing/portal", { method: "POST", body: {} });
         if (data && data.url) { location.href = data.url; return; }
         throw new Error("Could not open the membership portal.");

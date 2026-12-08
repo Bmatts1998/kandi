@@ -264,13 +264,12 @@ describe("subscription compliance (ROSCA, Cal. B&P 17602, Utah 13-70, Civ. 1694.
 });
 
 describe("CAN-SPAM marketing guard", () => {
-  test("marketing stays off with the placeholder address; footer has unsubscribe + address", async () => {
-    assert.equal(contact.mailingAddressConfirmed({}), false);
-    assert.match(contact.mailingAddress({}), /PLACEHOLDER/);
-    assert.equal(prefs.marketingAllowed({ MARKETING_EMAIL: "on" }), false, "no real postal address yet");
+  test("marketing stays off until MARKETING_EMAIL=on; footer has unsubscribe + the LLC address", async () => {
+    assert.equal(contact.mailingAddress({}), "Raveheart LLC, 227 N 250 E, Salem, UT 84653");
+    assert.equal(prefs.marketingAllowed({}), false, "MARKETING_EMAIL unset");
     const mail = fakeMail();
-    let r = await prefs.sendMarketing(db, { to: "a@example.com", subject: "x", text: "x", html: "x", base: "https://raveheart.app", env: { MARKETING_EMAIL: "on" }, mail });
-    assert.equal(r.sent, false); assert.equal(r.reason, "no_mailing_address"); assert.equal(mail.sent.length, 0);
+    let r = await prefs.sendMarketing(db, { to: "a@example.com", subject: "x", text: "x", html: "x", base: "https://raveheart.app", env: {}, mail });
+    assert.equal(r.sent, false); assert.equal(r.reason, "marketing_off"); assert.equal(mail.sent.length, 0);
     const env = { MARKETING_EMAIL: "on", KANDI_MAILING_ADDRESS: "PO Box 1, Salem, UT 84653", KANDI_SECRET: "s" };
     r = await prefs.sendMarketing(db, { to: "b@example.com", subject: "News", text: "hi", html: "<p>hi</p>", base: "https://raveheart.app", env, mail });
     assert.equal(r.sent, true);
@@ -302,5 +301,38 @@ describe("age data stays first-party", () => {
   test("fraud and billing emails contain no age", async () => {
     const t = moderationLib.fraudNoticeText({ id: 9, username: "x", age: 31, date_of_birth: "1995-01-01" }, "https://raveheart.app", { lastMessageAt: "2026-12-07T03:00:00Z" });
     assert.ok(!/31|1995/.test(t.text));
+  });
+});
+
+describe("website checkout switch and Apple refunds (Boston, Dec 7 10:11 PM MT)", () => {
+  const billing = require("../src/stripe-billing");
+  const keys = { STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PRICE_IDS: "plus_monthly:price_a" };
+  test("STRIPE_CHECKOUT=off closes new website checkout but keeps Stripe configured", () => {
+    assert.equal(billing.getConfig(keys).checkoutOpen, true, "unset = open");
+    assert.equal(billing.getConfig(Object.assign({ STRIPE_CHECKOUT: "on" }, keys)).checkoutOpen, true);
+    const off = billing.getConfig(Object.assign({ STRIPE_CHECKOUT: "off" }, keys));
+    assert.equal(off.checkoutOpen, false);
+    assert.equal(off.enabled, true, "keys still usable for webhooks, portal, cancel");
+    assert.equal(billing.publicPlans(off, {}).paymentsEnabled, false);
+    assert.equal(billing.publicPlans(off, {}).store, "disabled");
+    assert.equal(billing.publicPlans(billing.getConfig(keys), {}).paymentsEnabled, true);
+    const sub = { stripe_subscription_id: "sub_1", stripe_customer_id: "cus_1", subscription_status: "active" };
+    const b = billing.publicBillingForUser(sub, off, {});
+    assert.equal(b.paymentsEnabled, false);
+    assert.equal(b.managed, true, "existing subscriber can still manage");
+    assert.equal(b.cancelable, true, "existing subscriber can still cancel online");
+    assert.equal(b.store, "stripe");
+  });
+
+  test("refund and terms wording: Stripe automatic refund, Apple refund steps with reportaproblem link", () => {
+    const refund = fs.readFileSync(path.join(__dirname, "..", "public", "refund-policy.html"), "utf8");
+    assert.match(refund, /When you cancel a website \(Stripe\) subscription in the app inside this period, we end it right away and refund the payment automatically/);
+    assert.ok((refund.match(/href="https:\/\/reportaproblem\.apple\.com"/g) || []).length >= 2, "web + native Apple steps");
+    assert.match(refund, /id="apple-refunds"/);
+    const terms = fs.readFileSync(path.join(__dirname, "..", "public", "terms.html"), "utf8");
+    assert.match(terms, /If you bought through Apple In-App Purchase, Apple handles the refund/);
+    const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+    assert.match(app, /b\.store === "apple"/);
+    assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-05", "no terms version bump");
   });
 });

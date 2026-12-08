@@ -165,3 +165,38 @@ test("policy pages: cancellation statement first, no conflicting refund wording,
   await expect(page.getByRole("heading", { name: "Age data" })).toBeVisible();
   await expect(page.getByText(/We never sell age data or share it with third parties/)).toBeVisible();
 });
+
+test("STRIPE_CHECKOUT=off: /api/plans says payments are off and checkout is refused even with consent", async ({ playwright, baseURL }) => {
+  const { spawn } = require("child_process");
+  const port = 8857;
+  const dbPath = path.join(require("os").tmpdir(), "kandi-checkout-off-" + Date.now() + ".sqlite");
+  const srv = spawn(process.execPath, ["src/server.js"], {
+    cwd: path.join(__dirname, ".."),
+    env: Object.assign({}, process.env, { PORT: String(port), DATABASE_URL: "", KANDI_SQLITE_PATH: dbPath, SEED_ON_BOOT: "0", EMAIL_VERIFICATION: "off",
+      STRIPE_SECRET_KEY: "sk_test_dummy_not_real", STRIPE_PRICE_IDS: "plus_monthly:price_dummy", STRIPE_CHECKOUT: "off" }),
+    stdio: "ignore",
+  });
+  const ctx = await playwright.request.newContext({ baseURL: "http://127.0.0.1:" + port });
+  try {
+    let plans = null;
+    for (let i = 0; i < 60 && !plans; i++) {
+      try { const r = await ctx.get("/api/plans"); if (r.ok()) plans = await r.json(); } catch (_) {}
+      if (!plans) await new Promise((r) => setTimeout(r, 500));
+    }
+    expect(plans, "server started").toBeTruthy();
+    expect(plans.paymentsEnabled).toBe(false);
+    expect(plans.store).toBe("disabled");
+    const tag = String(Date.now() % 100000);
+    const s = await ctx.post("/api/signup", { data: {
+      username: "offck" + tag, email: "offck" + tag + "@example.com", password: "qa-pass-1234", name: "QA", age: 26, dateOfBirth: "2000-01-15",
+      acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
+    } });
+    expect(s.ok(), await s.text()).toBeTruthy();
+    const c = await ctx.post("/api/billing/checkout", { data: { plan: "plus", interval: "monthly", consent: true } });
+    expect(c.status()).toBe(503);
+    expect((await c.json()).code).toBe("billing_disabled");
+  } finally {
+    await ctx.dispose();
+    srv.kill();
+  }
+});

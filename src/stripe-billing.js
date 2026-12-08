@@ -43,6 +43,15 @@ function parsePriceIds(raw) {
   return out;
 }
 
+// Website checkout switch. STRIPE_CHECKOUT=off closes NEW website purchases only
+// (Dec 7, 2026: off until Stripe approves the account). Stripe keys stay in place,
+// so webhooks, the customer portal, online cancellation/refunds and the
+// subscription emails keep working for existing subscribers.
+// Turn checkout back on: set STRIPE_CHECKOUT=on (or remove it) on Render.
+function checkoutOpen(env = process.env) {
+  return String(env.STRIPE_CHECKOUT || "").trim().toLowerCase() !== "off";
+}
+
 function getConfig(env = process.env) {
   const secretKey = String(env.STRIPE_SECRET_KEY || "").trim();
   const webhookSecret = String(env.STRIPE_WEBHOOK_SECRET || "").trim();
@@ -55,6 +64,7 @@ function getConfig(env = process.env) {
     prices,
     publicUrl,
     enabled: Boolean(secretKey && hasPrices),
+    checkoutOpen: checkoutOpen(env),
   };
 }
 
@@ -168,7 +178,7 @@ function publicPlans(config, { ios = false, hidePurchases = false, priceDetails 
     isFounder,
     isBeta,
     stripePrices: priceDetails,
-    stripeEnabled: Boolean(config && config.enabled),
+    stripeEnabled: Boolean(config && config.enabled && config.checkoutOpen !== false),
   });
   if (hide) {
     return {
@@ -186,7 +196,7 @@ function publicPlans(config, { ios = false, hidePurchases = false, priceDetails 
         : "Raveheart+ isn't available to purchase in this version of the app.",
     };
   }
-  const paymentsEnabled = Boolean(config && config.enabled);
+  const paymentsEnabled = Boolean(config && config.enabled && config.checkoutOpen !== false);
   return {
     paymentsEnabled,
     store: paymentsEnabled ? "stripe" : "disabled",
@@ -209,7 +219,7 @@ function publicBillingForUser(user, config, { ios = false, hidePurchases = false
   const hasSub = Boolean(user && user.stripe_subscription_id);
   const live = hasSub && ["active", "trialing", "past_due"].includes(String((user && user.subscription_status) || ""));
   return {
-    paymentsEnabled: Boolean(config.enabled) && !hide,
+    paymentsEnabled: Boolean(config.enabled) && !hide && config.checkoutOpen !== false,
     managed: Boolean(config.enabled) && hasCustomer && !hide,
     status: user && user.subscription_status ? String(user.subscription_status) : null,
     cancelable: Boolean(config.enabled) && live && !hide && !Number(user.sub_cancel_at_period_end),
@@ -217,6 +227,9 @@ function publicBillingForUser(user, config, { ios = false, hidePurchases = false
     periodEnd: (user && user.sub_period_end) || null,
     trialEnd: (user && user.sub_trial_end) || null,
     priceKey: (user && user.sub_price_key) || null,
+    // Where the membership was bought. Apple IAP isn't connected yet, so this is
+    // "stripe" or null; when IAP ships, set "apple" and the app shows Apple's refund steps.
+    store: hasSub ? "stripe" : null,
     inRefundWindow: live && !hide ? subCompliance.inCancelWindow(user) : false,
   };
 }
@@ -547,7 +560,7 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
       });
     }
     const config = getConfig();
-    if (!config.enabled) {
+    if (!config.enabled || !config.checkoutOpen) {
       return res.status(503).json({ error: "Raveheart+ payments are not available yet.", code: "billing_disabled" });
     }
     const plan = req.body && req.body.plan === "founding" ? "founding" : (req.body && req.body.plan === "vip" ? "vip" : "plus");
@@ -703,6 +716,7 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
 module.exports = {
   parsePriceIds,
   getConfig,
+  checkoutOpen,
   planKey,
   planFromPriceId,
   entitlementForStatus,
