@@ -486,7 +486,9 @@ describe("reporter takedown emails: reply address and Reply-To (fake Resend)", (
     }
     return null;
   }
-  const replyTo = (m) => m && m.headers && m.headers["Reply-To"];
+  // Resend sets Reply-To from its reply_to field (Reply-To is not allowed in custom headers).
+  const replyTo = (m) => m && m.reply_to;
+  const noReservedHeader = (m) => !(m.headers && Object.keys(m.headers).some((k) => k.toLowerCase() === "reply-to"));
 
   test("confirmation on arrival: names raveheart.app@gmail.com and sets Reply-To", async () => {
     const r = await submit(srv.base, "10.1.0.1", { ...GOOD, email: "arr@example.com", reference: "@nobody_here" });
@@ -495,6 +497,7 @@ describe("reporter takedown emails: reply address and Reply-To (fake Resend)", (
     assert.ok(m, "confirmation sent");
     assert.ok(m.text.includes("Questions or more details: reply to raveheart.app@gmail.com and include request #" + r.data.requestId + "."), m.text);
     assert.equal(replyTo(m), "raveheart.app@gmail.com");
+    assert.ok(noReservedHeader(m));
   });
 
   test("closing email, removed: adds 'Questions? Reply to raveheart.app@gmail.com.' and sets Reply-To", async () => {
@@ -511,6 +514,7 @@ describe("reporter takedown emails: reply address and Reply-To (fake Resend)", (
     assert.ok(m.text.trimEnd().endsWith("Questions? Reply to raveheart.app@gmail.com."), m.text);
     assert.ok(m.html.includes("Questions? Reply to raveheart.app@gmail.com."));
     assert.equal(replyTo(m), "raveheart.app@gmail.com");
+    assert.ok(noReservedHeader(m));
   });
 
   test("closing email, not found: 'Please reply to raveheart.app@gmail.com with a link or a screenshot…' and Reply-To", async () => {
@@ -523,5 +527,6 @@ describe("reporter takedown emails: reply address and Reply-To (fake Resend)", (
     assert.ok(m.text.includes("Please reply to raveheart.app@gmail.com with a link or a screenshot so we can find and remove it."), m.text);
     assert.ok(!m.text.includes("We removed"));
     assert.equal(replyTo(m), "raveheart.app@gmail.com");
+    assert.ok(noReservedHeader(m));
   });
 });

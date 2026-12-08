@@ -221,6 +221,16 @@ function brandFromName(from) {
   return s;
 }
 
+// Resend does not allow Reply-To inside custom headers; it has its own reply_to field.
+function resendBody({ from, to, subject, text, html, tag, headers }) {
+  const body = { from, to: [to], subject, text, html, tags: tag ? [{ name: "type", value: tag }] : undefined };
+  const h = Object.assign({}, headers || {});
+  const key = Object.keys(h).find((k) => k.toLowerCase() === "reply-to");
+  if (key) { body.reply_to = h[key]; delete h[key]; }
+  if (Object.keys(h).length) body.headers = h;
+  return body;
+}
+
 async function sendMail({ to, subject, text, html, tag, headers }, env = process.env) {
   const provider = detectProvider(env);
   const from = brandFromName(String(env.EMAIL_FROM || "").trim());
@@ -234,7 +244,7 @@ async function sendMail({ to, subject, text, html, tag, headers }, env = process
     const data = await fetchJson(String(env.RESEND_API_BASE || "https://api.resend.com").replace(/\/+$/, "") + "/emails", {
       method: "POST",
       headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, text, html, tags: tag ? [{ name: "type", value: tag }] : undefined, headers: headers || undefined }),
+      body: JSON.stringify(resendBody({ from, to, subject, text, html, tag, headers })),
     });
     return { sent: true, provider, id: data && data.id };
   }
