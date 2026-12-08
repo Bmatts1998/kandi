@@ -1086,3 +1086,8 @@ body.sp-dock-on #app { padding-bottom: 130px; }
   color: #ff8a1a; font-size: 10px; font-weight: 600; letter-spacing: .06em; line-height: 1.4;
   opacity: .85;
 }
+
+    /* Raveheart "how it works" explainer post: pinned Home feed card (proposal). */
+    .explainer-post .explainer-av { background: #000 url("/icons/icon-192.png") center/cover no-repeat; border: 1.5px solid rgba(255, 92, 0, .7); box-shadow: 0 0 10px rgba(255, 92, 0, .35); }
+    .explainer-post .explainer-img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: contain; background: #000; }
+    .explainer-post .explainer-body { padding-top: 12px; }
