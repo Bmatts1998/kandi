@@ -2327,7 +2327,11 @@
             state.view = "verify"; state.overlay = null; state.err = "";
             render();
           }
-          if (res.status === 403 && data && data.code === "terms_required" && state.me && state.view !== "termsAccept" && state.view !== "verify" && state.view !== "ageBlocked") {
+          if (res.status === 403 && data && data.code === "terms_required" && state.me && state.view !== "termsAccept" && state.view !== "verify" && state.view !== "ageBlocked" && ((method === "POST" && /^\/api\/(chats\/\d+|groups\/\d+\/messages)(\?|$)/.test(path)) || state.firstSendPending) && !state.screeningSheet && termsSendBoxApplies()) {
+            // Send-time case: keep the chat open and show the terms as a box over it.
+            state.termsSendBox = true;
+            render();
+          } else if (res.status === 403 && data && data.code === "terms_required" && state.me && state.view !== "termsAccept" && state.view !== "verify" && state.view !== "ageBlocked" && !(state.screeningSheet && termsSendBoxApplies())) {
             if (data.user) state.me = Object.assign({}, state.me, data.user);
             else state.me.needsTerms = true;
             state.view = "termsAccept"; state.overlay = null; state.err = "";
@@ -4644,8 +4648,12 @@
     try {
       const data = await api("/api/me/notices", { method: "POST", body });
       if (data && data.notices && state.me) state.me.notices = data.notices;
-    } catch (_) {
+    } catch (err) {
       // Don't trap someone behind a notice if the network blips; ask again next launch.
+      // Terms still pending: save the acknowledgement once they agree, so the notice isn't asked again.
+      if (err && err.data && err.data.code === "terms_required") {
+        state.noticeAcksPendingTerms = Object.assign({}, state.noticeAcksPendingTerms, body);
+      }
       if (state.me && state.me.notices) {
         if (body.safety) state.safetyNoticeDeferred = true;
         if (body.screening) state.me.notices.screeningNoticeAt = state.me.notices.screeningNoticeAt || "local";
@@ -4701,12 +4709,48 @@
       <button type="button" class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
   }
   function screeningSheetHtml() {
-    return `<div class="sheet-bg"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Before you message"><div class="grab"></div>
+    return `<div class="sheet-bg over-chat" data-testid="before-you-message"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Before you message"><div class="grab"></div>
       <h2 class="h2" style="font-size:22px">Before you message</h2>
       <p class="sub"><strong>${esc(NO_SCREENING_NOTICE)}</strong></p>
       <p class="sub" style="margin-top:8px">Keep personal details private at first, never send money, and meet in public. Block and report anyone who makes you uncomfortable.</p>
       <p class="tiny" style="margin-top:8px"><a href="/safety">Read the full safety tips</a></p>
       <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-act="ack-screening-notice">I understand</button></div></div>`;
+  }
+  function termsSendBoxHtml() {
+    return `<div class="sheet-bg over-chat" data-testid="terms-send-box"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Agree to our updated Terms to send this message"><div class="grab"></div>
+      <h2 class="h2" style="font-size:22px">Agree to our updated Terms to send this message</h2>
+      <p class="sub">We added sections on member safety, liability, and how disputes are handled, including arbitration with a 30-day opt-out.</p>
+      <p class="sub" style="margin-top:14px"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
+      <button type="button" class="btn primary" data-act="accept-terms" style="margin-top:20px;width:100%">I agree</button>
+      <p class="tiny" style="margin-top:10px;text-align:center">Your message is saved and will send when you agree.</p></div></div>`;
+  }
+  // The send-time terms box only applies while a 1:1 chat or crew chat is open in the app.
+  function termsSendBoxApplies() {
+    const t = state.overlay && state.overlay.type;
+    return state.view === "app" && (t === "chat" || t === "group");
+  }
+  const FIRST_SEND_ACTS = ["send-chat", "chat-attach", "hold-mic", "send-chat-music", "send-crew-chat"];
+  function rememberFirstSend(act, id) {
+    state.firstSendPending = { act, id: id || null, chatId: state.chatWith ? state.chatWith.id : null };
+  }
+  // Replay the send (or attach / mic tap) that a first-message notice held back.
+  // Returns true when a message actually went out.
+  async function resumeFirstSend() {
+    const p = state.firstSendPending;
+    state.firstSendPending = null;
+    if (!p || !termsSendBoxApplies()) return false;
+    if (p.act !== "send-crew-chat" && (!state.chatWith || Number(state.chatWith.id) !== Number(p.chatId))) return false;
+    const before = p.act === "send-crew-chat" ? (state.groupMessages || []).length : (state.chat || []).length;
+    if (p.act === "media") {
+      await sendChatMedia(p.opts);
+      refreshOpenChat({ scroll: true });
+    } else {
+      const fakeEl = { getAttribute: (n) => (n === "data-id" && p.id != null ? String(p.id) : null) };
+      await handle(p.act, fakeEl);
+    }
+    if (state.termsSendBox || state.screeningSheet) { state.firstSendPending = p; return false; }
+    const after = p.act === "send-crew-chat" ? (state.groupMessages || []).length : (state.chat || []).length;
+    return after > before;
   }
   function needsScreeningNotice() {
     const n = meNotices();
@@ -6685,7 +6729,16 @@
     if (opts.duration) fd.append("duration", String(Math.round(opts.duration)));
     if (opts.waveform && opts.waveform.length) fd.append("waveform", JSON.stringify(opts.waveform));
     if (opts.linkUrl) fd.append("linkUrl", opts.linkUrl);
-    const data = await api("/api/chats/" + state.chatWith.id, { method: "POST", body: fd, timeout: 120000 });
+    let data;
+    try {
+      data = await api("/api/chats/" + state.chatWith.id, { method: "POST", body: fd, timeout: 120000 });
+    } catch (err) {
+      // Terms needed mid-send: keep this attachment and send it once they agree.
+      if (err && err.data && err.data.code === "terms_required" && state.termsSendBox && !state.firstSendPending) {
+        state.firstSendPending = { act: "media", opts, chatId: state.chatWith.id };
+      }
+      throw err;
+    }
     if (data.message && !state.chat.some((m) => m.id === data.message.id)) state.chat.push(data.message);
     return data.message;
   }
@@ -6893,7 +6946,7 @@
       await sendChatMedia({ type: "voice", file, duration, waveform: peaks });
       state.drafts.chat = "";
     } catch (err) {
-      toast((err && err.message) || "Couldn't send that voice message.", "err");
+      if (!(err && err.data && err.data.code === "terms_required" && state.termsSendBox)) toast((err && err.message) || "Couldn't send that voice message.", "err");
     }
     voiceRec.status = "idle";
     render();
@@ -7841,7 +7894,7 @@
       const storyOpen = Boolean(state.storyViewer);
       html = `<div class="screen has-tabs${storyOpen ? " story-open" : ""}"></div>`;
       // Parse each part on its own so stray or nested tags in one screen stay contained inside .screen.
-      appParts = [body, safetyDock(), SC && SC.pillHtml ? SC.pillHtml() : "", tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : ""];
+      appParts = [body, safetyDock(), SC && SC.pillHtml ? SC.pillHtml() : "", tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : "", state.termsSendBox && termsSendBoxApplies() ? termsSendBoxHtml() : ""];
     }
     // Keep scroll position and the focused field across re-renders (likes, follows, typing feedback).
     const v = state.storyViewer;
@@ -7911,13 +7964,16 @@
   async function handle(act, el, extra) {
     const id = el && el.getAttribute("data-id");
     // Utah 13-67-103: show the no-background-screening notice before the first message.
-    if (["send-chat", "chat-attach", "hold-mic", "send-chat-music", "send-crew-chat"].includes(act) && needsScreeningNotice()) {
+    if (FIRST_SEND_ACTS.includes(act) && needsScreeningNotice()) {
+      rememberFirstSend(act, id);
       state.screeningSheet = true; render(); return;
     }
     if (act === "ack-screening-notice") {
       state.screeningSheet = false; render();
       await ackNotice({ screening: true });
-      toast("Thanks. You can message now.");
+      const sent = await resumeFirstSend();
+      if (sent) toast("Sent. Thanks for reading.");
+      else if (!state.termsSendBox && !state.screeningSheet) toast("Thanks. You can message now.");
       render(); return;
     }
     if (act === "ack-safety-notice") {
@@ -8721,6 +8777,17 @@
         if (data.user) state.me = Object.assign({}, state.me || {}, data.user);
         else if (state.me) state.me.needsTerms = false;
         state.err = ""; state.info = "";
+        if (state.termsSendBox) {
+          if (needsTermsAccept(state.me)) { render(); return; }
+          state.termsSendBox = false;
+          render();
+          connectWs();
+          const pendingAcks = state.noticeAcksPendingTerms;
+          state.noticeAcksPendingTerms = null;
+          if (pendingAcks) await ackNotice(pendingAcks);
+          await resumeFirstSend();
+          render(); return;
+        }
         if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
         if (state.me && state.me.emailLocked) { enterVerify(); return; }
         if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
@@ -10000,6 +10067,7 @@
       if (act === "send-chat") {
         const text = state.drafts.chat.trim();
         if (!text || !state.chatWith) return;
+        rememberFirstSend(act, id);
         const music = parseMusicLink(text);
         if (music && !/\s/.test(text)) {
           await sendChatMedia({ type: "music", linkUrl: music.url });
@@ -10007,6 +10075,7 @@
           const data = await api("/api/chats/" + state.chatWith.id, { method: "POST", body: { text } });
           if (!state.chat.some((m) => m.id === data.message.id)) state.chat.push(data.message);
         }
+        if (state.firstSendPending && state.firstSendPending.act === "send-chat") state.firstSendPending = null;
         clearChatDraft();
         refreshOpenChat({ scroll: true });
         setTimeout(pushMaybeAsk, 1500);
@@ -10034,9 +10103,11 @@
       }
       if (act === "send-chat-music") {
         const url = (state.drafts.musicUrl || "").trim();
+        rememberFirstSend(act, id);
         const music = parseMusicLink(url);
         if (!music) { toast("Paste a Spotify, SoundCloud, or Apple Music link.", "err"); return; }
         await sendChatMedia({ type: "music", linkUrl: music.url, text: state.drafts.chat.trim() });
+        state.firstSendPending = null;
         state.drafts.musicUrl = "";
         state.drafts.chat = "";
         state.chatSheet = null;
@@ -10458,10 +10529,12 @@
       }
       if (act === "send-crew-chat") {
         const text = (state.drafts.crewChat || "").trim();
+        if (text) rememberFirstSend(act, id);
         if (!text) return;
         const data = await api("/api/groups/" + id + "/messages", { method: "POST", body: { text } });
         const row = Object.assign({}, data.message, { from: data.from });
         state.groupMessages = (state.groupMessages || []).concat([row]);
+        state.firstSendPending = null;
         state.drafts.crewChat = "";
         const crewInput = document.querySelector('[data-field="crewChat"]');
         if (crewInput) crewInput.value = "";
@@ -10482,6 +10555,7 @@
         return;
       }
       if (e.data && e.data.code === "selfie_required") return;
+      if (e.data && e.data.code === "terms_required" && state.termsSendBox) return;
       state.err = e.message || "Something went wrong. Try again.";
       render();
       if (state.view === "app" || state.view === "onboard") toast(state.err, "err");
@@ -10504,6 +10578,7 @@
     const t = e.target;
     if (t.closest && t.closest("input[type=file], .file-sr, label[for^='kandi-file-']")) return;
     // Tapping the dimmed backdrop of a bottom sheet closes it; taps inside the sheet never do.
+    if (t.classList && t.classList.contains("sheet-bg") && t.classList.contains("over-chat")) { e.preventDefault(); return; }
     if (t.classList && t.classList.contains("sheet-bg")) { e.preventDefault(); state.err = ""; handle(t.classList.contains("show-pick-bg") ? "show-pick-cancel" : (t.classList.contains("sc-sheet-bg") ? "screw-sheet-close" : "close"), t); return; }
     let actEl = t.closest("[data-act]");
     if (!actEl || !root.contains(actEl)) return;
@@ -10838,7 +10913,7 @@
       e.target.value = "";
       state.chatSheet = null;
       if (!file) return;
-      try { await sendChatPhoto(file); } catch (err) { toast((err && err.message) || "Couldn't send that photo.", "err"); }
+      try { await sendChatPhoto(file); } catch (err) { if (!(err && err.data && err.data.code === "terms_required" && state.termsSendBox)) toast((err && err.message) || "Couldn't send that photo.", "err"); }
       return;
     }
     if (kind === "chat-video") {
@@ -10846,7 +10921,7 @@
       e.target.value = "";
       state.chatSheet = null;
       if (!file) return;
-      try { await sendChatVideo(file); } catch (err) { toast((err && err.message) || "Couldn't send that video.", "err"); }
+      try { await sendChatVideo(file); } catch (err) { if (!(err && err.data && err.data.code === "terms_required" && state.termsSendBox)) toast((err && err.message) || "Couldn't send that video.", "err"); }
       return;
     }
     if (kind === "story-media") {

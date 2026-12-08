@@ -425,7 +425,7 @@ describe("Scan to add and Here now (server)", () => {
     assert.match(APP, /data-act="sf-open-code">My code</);
     assert.equal((APP.match(/goingSectionHtml\(e, (false|true)\)/g) || []).length, 2, "classic and v2 show pages use the combined section");
     assert.ok(!/eventEntryHtml\(e\)\s*:\s*""\}`;\s*\n\s*\}/.test(APP.split("function rsvpToggles")[1].split("function hasLiked")[0].replace("SC.eventEntryHtml", "")), "no separate Here now card under the RSVP toggles");
-    assert.match(fs.readFileSync(path.join(__dirname, "..", "public", "sw.js"), "utf8"), /kandi-v71/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "public", "sw.js"), "utf8"), /kandi-v72/);
     const colors = (CSS.match(/#[0-9a-f]{6}\b/gi) || []).map((c) => c.toLowerCase());
     const allowed = new Set(["#000000", "#ffffff", "#ff5c00", "#ff8a3d", "#fff7f0", "#0b0b0c", "#120a05", "#050505", "#141414", "#a1a1a6"]);
     for (const c of colors) assert.ok(allowed.has(c), "unexpected color " + c);
