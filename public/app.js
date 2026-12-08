@@ -2398,6 +2398,24 @@
   // wantAsk: the "Get notified?" sheet is due and shows as soon as no other sheet is open.
   // dismissed: closed without choosing this session (asked again next launch, not marked asked).
   const pushState = { listening: false, pending: null, wantAsk: false, dismissed: false };
+  // A tapped web notification opens /?push=<json> when no Raveheart window was open.
+  function pushDataClean(d) {
+    const out = {};
+    if (!d || typeof d !== "object") return null;
+    ["type", "userId", "matchId", "crewId", "eventId", "kind", "checkId", "reportId"].forEach((k) => {
+      if (d[k] != null && d[k] !== "") out[k] = String(d[k]).slice(0, 80);
+    });
+    return out.type ? out : null;
+  }
+  try {
+    const qp = new URLSearchParams(location.search);
+    if (qp.has("push")) {
+      pushState.pending = pushDataClean(JSON.parse(qp.get("push") || "{}"));
+      qp.delete("push");
+      const rest = qp.toString();
+      history.replaceState({}, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+    }
+  } catch (_) { /* bad link: ignore */ }
   function pushPlugin() {
     try {
       const cap = window.Capacitor;
@@ -2409,11 +2427,103 @@
   function pushPlatform() {
     try { return window.Capacitor.getPlatform() === "android" ? "android" : "ios"; } catch (_) { return "ios"; }
   }
+  // ---- Web Push (website and Home Screen web app). Same shape as the native plugin:
+  // checkPermissions / requestPermissions / register. Only where PushManager exists,
+  // so on iPhone only the Home Screen app (iOS 16.4+), never a normal Safari tab. ----
+  let webPushApi = null;
+  let webPushKey = null; // null = not fetched yet, "" = web push is off on the server
+  function webPushSupported() {
+    try {
+      if (window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform()) return false;
+      return Boolean(window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
+    } catch (_) { return false; }
+  }
+  function isIosBrowserTab() {
+    try {
+      if (window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform()) return false;
+      const ua = navigator.userAgent || "";
+      const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      const standalone = navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+      return ios && !standalone && !("PushManager" in window);
+    } catch (_) { return false; }
+  }
+  async function webPushServerKey() {
+    if (webPushKey !== null) return webPushKey;
+    try {
+      const r = await fetch("/api/push/web/key", { cache: "no-store", credentials: "same-origin" });
+      const j = await r.json();
+      webPushKey = j && j.enabled && j.publicKey ? String(j.publicKey) : "";
+    } catch (_) { return ""; }
+    return webPushKey;
+  }
+  function b64uToBytes(b64u) {
+    const pad = "=".repeat((4 - (b64u.length % 4)) % 4);
+    const raw = atob((b64u + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function webPerm() {
+    const p = Notification.permission;
+    return p === "granted" ? "granted" : p === "denied" ? "denied" : "prompt";
+  }
+  function webPushAdapter() {
+    if (!webPushSupported()) return null;
+    if (webPushApi) return webPushApi;
+    webPushApi = {
+      web: true,
+      async checkPermissions() {
+        // Server off (no VAPID keys) means nothing to offer, so never prompt.
+        if (!(await webPushServerKey())) return { receive: "unavailable" };
+        return { receive: webPerm() };
+      },
+      async requestPermissions() {
+        const r = await Notification.requestPermission();
+        return { receive: r === "granted" ? "granted" : r === "denied" ? "denied" : "prompt" };
+      },
+      async register() {
+        const key = await webPushServerKey();
+        if (!key || webPerm() !== "granted") return;
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          // Subscribed under an older key: start over so the server can reach it.
+          try {
+            const k = sub.options && sub.options.applicationServerKey;
+            if (k) {
+              const a = new Uint8Array(k), b = b64uToBytes(key);
+              if (a.length !== b.length || a.some((v, i) => v !== b[i])) { await sub.unsubscribe(); sub = null; }
+            }
+          } catch (_) { /* keep it */ }
+        }
+        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(key) });
+        const json = sub.toJSON();
+        try { localStorage.setItem("rh_webpush_endpoint", json.endpoint || ""); } catch (_) {}
+        await api("/api/push/web/subscribe", { method: "POST", body: { subscription: { endpoint: json.endpoint, keys: json.keys || {} } } });
+      },
+    };
+    return webPushApi;
+  }
+  // Native plugin in the iOS/Android app, Web Push in a browser that supports it, else null.
+  function pushApi() {
+    return pushPlugin() || webPushAdapter();
+  }
   async function pushSendToken(token) {
     try { localStorage.setItem("rh_push_token", token); } catch (_) {}
     try { await api("/api/push/register", { method: "POST", body: { token, platform: pushPlatform() } }); } catch (_) {}
   }
   async function pushForgetToken() {
+    if (!pushPlugin() && webPushSupported()) {
+      let endpoint = "";
+      try { endpoint = localStorage.getItem("rh_webpush_endpoint") || ""; localStorage.removeItem("rh_webpush_endpoint"); } catch (_) {}
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = reg && (await reg.pushManager.getSubscription());
+        if (sub) { endpoint = endpoint || sub.endpoint; await sub.unsubscribe(); }
+      } catch (_) {}
+      if (endpoint) { try { await api("/api/push/web/unsubscribe", { method: "POST", body: { endpoint } }); } catch (_) {} }
+      return;
+    }
     let token = "";
     try { token = localStorage.getItem("rh_push_token") || ""; } catch (_) {}
     if (!token) return;
@@ -2452,9 +2562,9 @@
     } catch (_) {}
   }
   async function pushInit() {
-    const p = pushPlugin();
+    const p = pushApi();
     if (!p || !state.me) return;
-    pushListen(p);
+    if (!p.web) pushListen(p);
     if (state.me.pushEnabled === false) return;
     let perm = "";
     try { perm = (await p.checkPermissions()).receive; } catch (_) { return; }
@@ -2469,7 +2579,7 @@
     try { return Boolean(localStorage.getItem("rh_push_asked")); } catch (_) { return false; }
   }
   function pushMaybeAsk() {
-    const p = pushPlugin();
+    const p = pushApi();
     if (!p || !state.me || state.me.pushEnabled === false || pushState.dismissed || pushAskedBefore()) return;
     p.checkPermissions().then((r) => {
       if (r.receive !== "prompt") { pushState.wantAsk = false; return; }
@@ -2480,15 +2590,17 @@
   }
   function pushAskOverlay() {
     if (!pushState.wantAsk || pushState.dismissed || !state.me || state.view !== "app") return null;
-    if (state.me.pushEnabled === false || pushAskedBefore() || !pushPlugin()) { pushState.wantAsk = false; return null; }
+    if (state.me.pushEnabled === false || pushAskedBefore() || !pushApi()) { pushState.wantAsk = false; return null; }
     pushState.wantAsk = false;
     return { type: "pushAsk" };
   }
   async function pushAllow() {
-    const p = pushPlugin();
+    const p = pushApi();
     if (!p) return false;
     try {
-      let perm = (await p.checkPermissions()).receive;
+      // Browsers only show the permission prompt straight from a tap, so ask before any await.
+      const webAsk = p.web && webPerm() === "prompt" ? p.requestPermissions() : null;
+      let perm = webAsk ? (await webAsk).receive : (await p.checkPermissions()).receive;
       if (perm === "prompt") perm = (await p.requestPermissions()).receive;
       if (perm !== "granted") return false;
       await p.register();
@@ -2510,7 +2622,7 @@
       ws = null;
       return;
     }
-    ws.onopen = () => { wsRetry = 0; if (pushPlugin()) { sendVisibility(); pushInit(); } };
+    ws.onopen = () => { wsRetry = 0; sendVisibility(); if (pushApi()) pushInit(); };
     ws.onclose = (ev) => {
       ws = null;
       if (!state.me || ev.code === 4001 || ev.code === 4004 || needsTermsAccept(state.me)) return;
@@ -6377,7 +6489,8 @@
       </div>
       <div class="label">Notifications</div><div class="set-group">
         ${row("open-notifs", "Activity", (meetCopy().activitySub && meetCopy().activitySub()) || "Likes, friends, dates, comments and follows")}
-        ${pushPlugin() ? `<div class="set-row static"><div class="grow"><div>Push notifications</div><div class="tiny set-hint">New messages, matches and likes on this phone</div></div>
+        ${!pushApi() && isIosBrowserTab() ? `<div class="set-row static" data-testid="a2hs-hint"><div class="grow"><div>Get notifications</div><div class="tiny set-hint">Add Raveheart to your Home Screen (Share, then Add to Home Screen) and open it from there.</div></div></div>` : ""}
+        ${pushApi() ? `<div class="set-row static"><div class="grow"><div>Push notifications</div><div class="tiny set-hint">New messages, matches and likes on this ${pushPlugin() ? "phone" : "device"}</div></div>
           <button type="button" class="toggle${p.pushEnabled !== false ? " on" : ""}" data-act="toggle-push" aria-pressed="${p.pushEnabled !== false ? "true" : "false"}" aria-label="Push notifications"><i></i></button></div>` : ""}
       </div>
       <div class="label">Safety &amp; privacy</div><div class="set-group">
@@ -8363,7 +8476,7 @@
         pushState.wantAsk = false;
         state.overlay = null; render();
         const ok = await pushAllow();
-        if (!ok) toast("Notifications are off. You can turn them on for Raveheart in your phone's Settings.");
+        if (!ok) toast(pushPlugin() ? "Notifications are off. You can turn them on for Raveheart in your phone's Settings." : "Notifications are blocked. Allow them for Raveheart in your browser or phone settings.");
         return;
       }
       if (act === "confirm-ok") {
@@ -8912,7 +9025,7 @@
       }
       if (act === "logout") {
         closeSpDock();
-        if (pushPlugin()) { try { await pushForgetToken(); } catch (_) {} }
+        if (pushApi()) { try { await pushForgetToken(); } catch (_) {} }
         try { await api("/api/logout", { method: "POST", body: {} }); } catch (_) { /* still sign out locally */ }
         state.me = null; state.view = "auth"; state.overlay = null; state.tab = "home"; state.drafts.pass = ""; resetPickDrafts();
         state.adminVerify = null; state.pendingAdmin = false;
@@ -11260,6 +11373,13 @@
     toast((r && r.message) || "Something didn't finish. Try again.", "err");
   });
   if ("serviceWorker" in navigator) {
+    // Tapped web notification while Raveheart was already open: the service worker focuses us and says where to go.
+    try {
+      navigator.serviceWorker.addEventListener("message", (ev) => {
+        const m = ev && ev.data;
+        if (m && m.type === "push-open") { const d = pushDataClean(m.data); if (d) pushOpen(d); }
+      });
+    } catch (_) {}
     navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
       .then((reg) => { try { reg.update(); } catch (_) {} })
       .catch(() => { /* not supported inside some iOS app WebViews; the app works without it */ });

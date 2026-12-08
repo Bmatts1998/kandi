@@ -16,6 +16,8 @@
 //   APNS_BUNDLE_ID     default com.marshandbarb.kandi
 //   APNS_ENV           "production" (default; TestFlight and App Store both use it) or "sandbox"
 //   FCM_SERVICE_ACCOUNT_JSON   Firebase service account JSON (raw or base64)
+//   VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT   Web Push for the website and
+//                      Home Screen web app (web-push library). Subject is a mailto: or https: URL.
 //
 // Privacy: a push only says who it is from, never the message text. People who
 // can't see who liked them (free plan) get "Someone liked you".
@@ -314,6 +316,59 @@ function makeFcm(env) {
   return { send };
 }
 
+// ---- Web Push (VAPID) ----
+// Only real browser push services, so a subscription can't make the server POST anywhere else.
+const WEB_PUSH_HOSTS = [
+  /^fcm\.googleapis\.com$/,
+  /^android\.googleapis\.com$/,
+  /^jmt17\.google\.com$/, // Chromium builds without Google API keys (Chrome itself uses fcm.googleapis.com)
+  /^updates\.push\.services\.mozilla\.com$/,
+  /^push\.services\.mozilla\.com$/,
+  /^web\.push\.apple\.com$/,
+  /^[a-z0-9-]+\.push\.apple\.com$/,
+  /^[a-z0-9.-]+\.notify\.windows\.com$/,
+];
+const B64U_RE = /^[A-Za-z0-9_-]+={0,2}$/;
+
+function cleanWebSubscription(sub) {
+  if (!sub || typeof sub !== "object") return null;
+  const endpoint = String(sub.endpoint || "").trim();
+  const keys = sub.keys || {};
+  const p256dh = String(keys.p256dh || "").trim();
+  const auth = String(keys.auth || "").trim();
+  if (!endpoint || endpoint.length > 1024 || p256dh.length < 40 || p256dh.length > 200 || auth.length < 8 || auth.length > 100) return null;
+  if (!B64U_RE.test(p256dh) || !B64U_RE.test(auth)) return null;
+  let u;
+  try { u = new URL(endpoint); } catch (_) { return null; }
+  if (u.protocol !== "https:" || u.username || u.password || (u.port && u.port !== "443")) return null;
+  if (!WEB_PUSH_HOSTS.some((re) => re.test(u.hostname.toLowerCase()))) return null;
+  return { endpoint, p256dh, auth };
+}
+
+function makeWebPush(env, lib) {
+  const pub = String(env.VAPID_PUBLIC_KEY || "").trim();
+  const priv = String(env.VAPID_PRIVATE_KEY || "").trim();
+  const subject = String(env.VAPID_SUBJECT || "mailto:raveheart.app@gmail.com").trim();
+  if (!pub || !priv) return null;
+  const wp = lib || require("web-push");
+  const vapidDetails = { subject, publicKey: pub, privateKey: priv };
+  // Throws now (at boot) if the keys are malformed, instead of on every send.
+  wp.getVapidHeaders("https://fcm.googleapis.com", subject, pub, priv, "aes128gcm");
+  async function send(sub, note) {
+    try {
+      const payload = JSON.stringify({ title: note.title, body: note.body, tag: note.collapse || "", data: note.data || {} });
+      const res = await wp.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
+        vapidDetails, TTL: 3600, urgency: "high", topic: String(note.collapse || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || undefined, timeout: 10000,
+      });
+      return { ok: true, status: (res && res.statusCode) || 201 };
+    } catch (err) {
+      const status = Number(err && err.statusCode) || 0;
+      return { ok: false, dead: status === 404 || status === 410, status, reason: status ? "" : String(err && err.code || "error") };
+    }
+  }
+  return { send, publicKey: pub };
+}
+
 function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
   env = env || process.env;
   log = log || ((...a) => console.log("[push]", ...a));
@@ -321,19 +376,22 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
   const flag = String(env.PUSH_ENABLED || "") === "1";
   let apns = null;
   let fcm = null;
+  let web = null;
   if (senders) {
     apns = senders.ios || null;
     fcm = senders.android || null;
+    web = senders.web || null;
   } else if (flag) {
     try { apns = makeApns(env); } catch (err) { console.error("[push] APNs key unusable:", err.message); }
     try { fcm = makeFcm(env); } catch (err) { console.error("[push] FCM config unusable:", err.message); }
+    try { web = makeWebPush(env); } catch (err) { console.error("[push] VAPID keys unusable:", err.message); }
   }
   const senderFor = { ios: apns, android: fcm };
-  const active = flag && Boolean(apns || fcm);
+  const active = flag && Boolean(apns || fcm || web);
   const sent = new Map(); // throttle: userId|collapse -> ms
 
   function status() {
-    return { enabled: flag, ios: Boolean(apns), android: Boolean(fcm), active };
+    return { enabled: flag, ios: Boolean(apns), android: Boolean(fcm), web: Boolean(web), active };
   }
 
   async function tokensFor(userId) {
@@ -341,6 +399,13 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
   }
   async function dropToken(token) {
     try { await db().prepare(`DELETE FROM device_tokens WHERE token=?`).run(token); } catch (_) {}
+  }
+  async function webSubsFor(userId) {
+    if (!web) return [];
+    try { return await db().prepare(`SELECT endpoint, p256dh, auth FROM web_push_subs WHERE user_id=?`).all(Number(userId)); } catch (_) { return []; }
+  }
+  async function dropWebSub(endpoint) {
+    try { await db().prepare(`DELETE FROM web_push_subs WHERE endpoint=?`).run(endpoint); } catch (_) {}
   }
 
   // Called for every websocket event. `online` means the person has the app open and visible.
@@ -368,7 +433,8 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
       sent.set(key, now);
       if (sent.size > 5000) { for (const [k, t] of sent) if (now - t > 60000) sent.delete(k); }
       const tokens = await tokensFor(userId);
-      if (!tokens.length) { log("skipped", "no-tokens", "user", userId, "type", kind); return { sent: 0 }; }
+      const subs = await webSubsFor(userId);
+      if (!tokens.length && !subs.length) { log("skipped", "no-tokens", "user", userId, "type", kind); return { sent: 0 }; }
       let n = 0;
       for (const t of tokens) {
         const sender = senderFor[t.platform];
@@ -377,6 +443,13 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
         if (r && r.ok) { n += 1; log("sent", t.platform, "user", userId, "type", kind, "status", 200); }
         else if (r && r.dead) { log("send failed, token removed", t.platform, "user", userId, r.status || "", r.reason || ""); await dropToken(t.token); }
         else if (r) log("send failed", t.platform, "user", userId, r.status || "", r.reason || "");
+      }
+      // Never log the endpoint or keys: the endpoint is a bearer address for that browser.
+      for (const sub of subs) {
+        const r = await web.send(sub, note);
+        if (r && r.ok) { n += 1; log("sent", "web", "user", userId, "type", kind, "status", r.status || 201); }
+        else if (r && r.dead) { log("send failed, subscription removed", "web", "user", userId, r.status || ""); await dropWebSub(sub.endpoint); }
+        else if (r) log("send failed", "web", "user", userId, r.status || "", r.reason || "");
       }
       return { sent: n };
     } catch (err) {
@@ -395,7 +468,31 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
     return true;
   }
 
+  async function registerWeb(userId, subscription) {
+    const sub = cleanWebSubscription(subscription);
+    if (!sub) return false;
+    const now = new Date().toISOString();
+    await db().prepare(`DELETE FROM web_push_subs WHERE endpoint=?`).run(sub.endpoint);
+    await db().prepare(`INSERT INTO web_push_subs (endpoint, user_id, p256dh, auth, created_at, last_seen) VALUES (?,?,?,?,?,?)`).run(sub.endpoint, Number(userId), sub.p256dh, sub.auth, now, now);
+    return true;
+  }
+
   function install({ app, auth }) {
+    // Public key only; the browser needs it to subscribe. Empty when web push is off.
+    app.get("/api/push/web/key", (_req, res) => {
+      res.json({ enabled: Boolean(flag && web), publicKey: flag && web ? web.publicKey : "" });
+    });
+    app.post("/api/push/web/subscribe", auth, async (req, res) => {
+      const ok = await registerWeb(req.user.id, req.body && req.body.subscription);
+      log("register", ok ? "ok" : "invalid-subscription", "user", Number(req.user.id), "platform", "web");
+      if (!ok) return res.status(400).json({ error: "Invalid push subscription." });
+      res.json({ ok: true, enabled: req.user.push_enabled == null || Number(req.user.push_enabled) !== 0 });
+    });
+    app.post("/api/push/web/unsubscribe", auth, async (req, res) => {
+      const endpoint = String((req.body && req.body.endpoint) || "").trim().slice(0, 1024);
+      if (endpoint) await db().prepare(`DELETE FROM web_push_subs WHERE endpoint=? AND user_id=?`).run(endpoint, Number(req.user.id));
+      res.json({ ok: true });
+    });
     app.post("/api/push/register", auth, async (req, res) => {
       const ok = await register(req.user.id, req.body && req.body.token, req.body && req.body.platform);
       log("register", ok ? "ok" : "invalid-token", "user", Number(req.user.id), "platform", String((req.body && req.body.platform) || "").toLowerCase().slice(0, 10));
@@ -415,7 +512,7 @@ function createPush({ getDb, env, senders, isPlusUser, canSeeLike, log }) {
     });
   }
 
-  return { notify, register, install, status, describeEvent };
+  return { notify, register, registerWeb, install, status, describeEvent };
 }
 
 async function migratePush(db) {
@@ -428,6 +525,16 @@ async function migratePush(db) {
     last_seen TEXT
   )`);
   try { await db.exec(`CREATE INDEX IF NOT EXISTS device_tokens_user ON device_tokens (user_id)`); } catch (_) {}
+  // Web Push subscriptions (website / Home Screen web app). Additive.
+  await db.exec(`CREATE TABLE IF NOT EXISTS web_push_subs (
+    endpoint TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT,
+    last_seen TEXT
+  )`);
+  try { await db.exec(`CREATE INDEX IF NOT EXISTS web_push_subs_user ON web_push_subs (user_id)`); } catch (_) {}
   if (pg) await db.exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS push_enabled INTEGER DEFAULT 1`);
   else { try { await db.exec(`ALTER TABLE users ADD COLUMN push_enabled INTEGER DEFAULT 1`); } catch (_) {} }
 }
@@ -436,4 +543,4 @@ function publicSelf(user) {
   return { pushEnabled: !(user && user.push_enabled != null && Number(user.push_enabled) === 0) };
 }
 
-module.exports = { createPush, describeEvent, migratePush, publicSelf, makeApns, makeFcm, firstName };
+module.exports = { createPush, describeEvent, migratePush, publicSelf, makeApns, makeFcm, makeWebPush, cleanWebSubscription, firstName };

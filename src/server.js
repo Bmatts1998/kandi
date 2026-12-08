@@ -794,6 +794,7 @@ async function deleteAccountData(user) {
   await db.prepare(`DELETE FROM chat_files WHERE user_id=? AND COALESCE(held,0)=0`).run(id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
   try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
+  try { await db.prepare(`DELETE FROM web_push_subs WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   await showCrew.deleteUserCrewData(db, id);
   try { await friendRequests.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
   try { await showFriends.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
@@ -2591,7 +2592,7 @@ async function boot() {
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);
-    try { const ps = push.status(); console.log(`[push] status enabled=${ps.enabled} ios=${ps.ios} android=${ps.android} active=${ps.active}`); } catch (_) {}
+    try { const ps = push.status(); console.log(`[push] status enabled=${ps.enabled} ios=${ps.ios} android=${ps.android} web=${ps.web} active=${ps.active}`); } catch (_) {}
     if (objectStore.enabled()) {
       console.log("object-store: enabled (uploads go to the configured bucket)");
       objectStore.applyBucketCorsOnce();

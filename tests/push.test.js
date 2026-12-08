@@ -23,16 +23,19 @@ async function setup(opts) {
   const u2 = Number((await mk("Bob")).lastInsertRowid);
   const calls = [];
   const mkSender = (res) => ({ send: async (token, note) => { calls.push({ token, note }); return typeof res === "function" ? res(token) : res; } });
-  const senders = { ios: mkSender((opts && opts.iosResult) || { ok: true }), android: mkSender({ ok: true }) };
+  const webCalls = [];
+  const webSender = { publicKey: "PUB", send: async (sub, note) => { webCalls.push({ sub, note }); return (opts && opts.webResult) || { ok: true, status: 201 }; } };
+  const senders = { ios: mkSender((opts && opts.iosResult) || { ok: true }), android: mkSender({ ok: true }), web: opts && opts.noWeb ? null : webSender };
+  const logs = [];
   const p = push.createPush({
     getDb: () => db,
     env: { PUSH_ENABLED: (opts && opts.enabled === false) ? "0" : "1" },
     senders,
     isPlusUser: async () => Boolean(opts && opts.plus),
     canSeeLike: async () => !(opts && opts.hideLike),
-    log: () => {},
+    log: (...a) => logs.push(a.join(" ")),
   });
-  return { db, p, u1, u2, calls };
+  return { db, p, u1, u2, calls, webCalls, logs };
 }
 
 describe("push", () => {
@@ -119,5 +122,62 @@ describe("push", () => {
     const pem = privateKey.export({ type: "pkcs8", format: "pem" });
     const a = push.makeApns({ APNS_KEY_P8: Buffer.from(pem).toString("base64"), APNS_KEY_ID: "ABCDE12345", APNS_TEAM_ID: "TEAM123456" });
     assert.ok(a && typeof a.send === "function");
+  });
+
+  const SUB = (n) => ({ endpoint: "https://fcm.googleapis.com/fcm/send/abc" + n, keys: { p256dh: "B" + "x".repeat(86), auth: "authsecret123456" } });
+
+  test("web subscriptions: only real push services, junk rejected", () => {
+    assert.ok(push.cleanWebSubscription(SUB(1)));
+    assert.ok(push.cleanWebSubscription({ ...SUB(1), endpoint: "https://web.push.apple.com/QAbc" }));
+    assert.ok(push.cleanWebSubscription({ ...SUB(1), endpoint: "https://updates.push.services.mozilla.com/wpush/v2/x" }));
+    assert.strictEqual(push.cleanWebSubscription({ ...SUB(1), endpoint: "https://evil.example.com/x" }), null);
+    assert.strictEqual(push.cleanWebSubscription({ ...SUB(1), endpoint: "http://fcm.googleapis.com/x" }), null);
+    assert.strictEqual(push.cleanWebSubscription({ ...SUB(1), endpoint: "https://fcm.googleapis.com.evil.com/x" }), null);
+    assert.strictEqual(push.cleanWebSubscription({ endpoint: SUB(1).endpoint, keys: { p256dh: "short", auth: "a" } }), null);
+    assert.strictEqual(push.cleanWebSubscription(null), null);
+  });
+
+  test("web push: same notify path, app-visible skip, logs never include the endpoint", async () => {
+    const { p, u1, u2, calls, webCalls, logs } = await setup();
+    assert.strictEqual(await p.registerWeb(u2, SUB(2)), true);
+    assert.strictEqual(await p.registerWeb(u2, { endpoint: "https://evil.example.com/x", keys: SUB(2).keys }), false);
+    const ev = { type: "message", matchId: 7, message: { text: "secret words" }, from: { id: u1, name: "Sally Sue" } };
+    assert.strictEqual((await p.notify(u2, ev, { online: true })).skipped, "online");
+    const r = await p.notify(u2, ev, { online: false });
+    assert.strictEqual(r.sent, 1);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(webCalls.length, 1);
+    assert.strictEqual(webCalls[0].note.body, "New message from Sally");
+    assert.ok(!JSON.stringify(webCalls[0].note).includes("secret words"));
+    assert.ok(logs.some((l) => l.startsWith("sent web user " + u2)));
+    assert.ok(logs.some((l) => l.includes("skipped app-visible")));
+    assert.ok(!logs.some((l) => l.includes("fcm.googleapis.com") || l.includes("authsecret")));
+  });
+
+  test("web push: expired subscription (410) is removed; no tokens logs a skip", async () => {
+    const { db, p, u1, u2, logs } = await setup({ webResult: { ok: false, dead: true, status: 410 } });
+    await p.registerWeb(u2, SUB(3));
+    await p.notify(u2, { type: "match", matchId: 3, user: { id: u1, name: "Sally" } }, {});
+    const left = await db.prepare(`SELECT COUNT(*) AS c FROM web_push_subs WHERE endpoint=?`).get(SUB(3).endpoint);
+    assert.strictEqual(Number(left.c), 0);
+    await p.notify(u2, { type: "match", matchId: 4, user: { id: u1, name: "Sally" } }, {});
+    assert.ok(logs.some((l) => l.startsWith("skipped no-tokens user " + u2)));
+  });
+
+  test("web push moves between accounts on the same browser", async () => {
+    const { db, p, u1, u2 } = await setup();
+    await p.registerWeb(u1, SUB(4));
+    await p.registerWeb(u2, SUB(4));
+    const rows = await db.prepare(`SELECT user_id FROM web_push_subs WHERE endpoint=?`).all(SUB(4).endpoint);
+    assert.deepStrictEqual(rows.map((x) => Number(x.user_id)), [u2]);
+  });
+
+  test("makeWebPush: null without keys, works with a real VAPID pair", () => {
+    assert.strictEqual(push.makeWebPush({}), null);
+    const wp = require("web-push");
+    const k = wp.generateVAPIDKeys();
+    const w = push.makeWebPush({ VAPID_PUBLIC_KEY: k.publicKey, VAPID_PRIVATE_KEY: k.privateKey, VAPID_SUBJECT: "mailto:test@example.com" });
+    assert.ok(w && typeof w.send === "function" && w.publicKey === k.publicKey);
+    assert.throws(() => push.makeWebPush({ VAPID_PUBLIC_KEY: "bad", VAPID_PRIVATE_KEY: "bad" }));
   });
 });

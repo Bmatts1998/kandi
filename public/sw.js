@@ -1,7 +1,7 @@
 // Raveheart service worker: network-first for the app shell, cache-first for /uploads images.
 // Never serve a stale app shell while online (old cached app.js was a cause of "nothing works").
 // Navigations that fail go to the branded /offline page, not a cached black SPA shell.
-const CACHE = "kandi-v73";
+const CACHE = "kandi-v74";
 const OFFLINE_URL = "/offline";
 const OFFLINE_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#000000"><title>Can't reach Raveheart</title><style>html,body{height:100%;margin:0;background:#000;color:#fff7f0;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}h1{letter-spacing:.28em;text-transform:uppercase;font-size:18px;color:#ff6a00}h2{margin:18px 0 8px;font-size:24px}p{color:rgba(255,247,240,.78)}button{margin-top:24px;height:52px;padding:0 28px;border:0;border-radius:999px;background:linear-gradient(90deg,#ff8a1a,#ff5c00);color:#fff;font:700 16px/1 -apple-system,sans-serif}</style></head><body><div><h1>Raveheart</h1><h2>Can't reach Raveheart</h2><p>Check your connection, then try again.</p><button type="button" onclick="location.href='/'">Try again</button></div><script>window.addEventListener("online",function(){location.href="/"});</script></body></html>`;
 
@@ -75,5 +75,37 @@ self.addEventListener("fetch", (e) => {
       if (hit) return hit;
       return new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } });
     }
+  })());
+});
+
+// ---- Web Push ----
+// Payload: { title, body, tag, data: { type, userId, matchId, crewId, eventId, ... } }. Never message text.
+self.addEventListener("push", (e) => {
+  let p = {};
+  try { p = e.data ? e.data.json() : {}; } catch (_) { p = { body: e.data ? e.data.text() : "" }; }
+  const title = String(p.title || "Raveheart").slice(0, 80);
+  const opts = {
+    body: String(p.body || "").slice(0, 200),
+    tag: String(p.tag || "") || undefined,
+    renotify: Boolean(p.tag),
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    data: p.data && typeof p.data === "object" ? p.data : {},
+  };
+  e.waitUntil(self.registration.showNotification(title, opts));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const data = (e.notification && e.notification.data) || {};
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const mine = wins.filter((c) => { try { return new URL(c.url).origin === location.origin; } catch (_) { return false; } });
+    if (mine.length) {
+      const c = mine[0];
+      try { await c.focus(); } catch (_) {}
+      c.postMessage({ type: "push-open", data });
+      return;
+    }
+    await self.clients.openWindow("/?push=" + encodeURIComponent(JSON.stringify(data)));
   })());
 });
