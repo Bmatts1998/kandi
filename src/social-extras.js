@@ -85,6 +85,7 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
     const other = Number(req.params.userId);
     const m = await matchBetween(req.user.id, other);
     if (m) {
+      await require("./moderation").rememberChatContact(db(), m.id);
       await db().prepare(`DELETE FROM messages WHERE match_id=?`).run(m.id);
       try { await db().prepare(`DELETE FROM chat_reads WHERE match_id=?`).run(m.id); } catch (_) {}
       try { await db().prepare(`DELETE FROM chat_files WHERE match_id=?`).run(m.id); } catch (_) {}

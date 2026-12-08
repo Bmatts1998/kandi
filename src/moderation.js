@@ -11,11 +11,17 @@
 //     provider is configured (see src/email.js); otherwise logged to the server log
 //   - push to every admin account that has push turned on
 //
-// Utah Code 13-67-105: when an admin bans an account for fraud, every member who
-// received and answered a message from that account gets a fraud-ban notice by
-// email (when mail is configured) and in the app, right away (well inside 24h).
+// Fraud-ban notice (Utah Code 13-67-105 and the federal Romance Scam Prevention
+// Act, 15 U.S.C. 45g, one superset template): when an admin bans an account for
+// fraud, every member who messaged it or received a message from it (1:1 chats,
+// plus group-chat members who received its messages) gets a notice right away by
+// in-app notice, email, and push. Every channel attempt is logged in
+// fraud_notice_deliveries. A sweeper retries failed email/push inside the 24-hour
+// window, re-runs any ban whose notices never finished, and alerts admins if a
+// notice still has no email delivered 20 hours after the ban.
 
 const mailer = require("./email");
+const contact = require("./contact");
 const objectStore = require("./object-store");
 
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
@@ -100,6 +106,35 @@ async function migrateModeration(db) {
     seen_at TEXT,
     created_at ${ts}
   )`);
+  await addColumns(db, "fraud_notices", [
+    ["last_message_at", "TEXT"],
+    ["deadline_at", "TEXT"],
+    ["escalated_at", "TEXT"],
+    ["source", "TEXT"],
+  ]);
+  await addColumns(db, "users", [["fraud_notified_at", "TEXT"]]);
+  await db.exec(`CREATE TABLE IF NOT EXISTS fraud_notice_deliveries (
+    id ${serial},
+    notice_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    banned_id INTEGER NOT NULL,
+    channel TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT,
+    attempts INTEGER DEFAULT 1,
+    provider_id TEXT,
+    created_at ${ts},
+    updated_at TEXT
+  )`);
+  try { await db.exec("CREATE INDEX IF NOT EXISTS idx_fraud_deliv_notice ON fraud_notice_deliveries(notice_id)"); } catch (_) {}
+  // Who has exchanged 1:1 messages, kept when a chat is deleted by block, report, or
+  // unmatch, so a later fraud ban still reaches people who already cut contact.
+  await db.exec(`CREATE TABLE IF NOT EXISTS chat_contacts (
+    user_id INTEGER NOT NULL,
+    other_id INTEGER NOT NULL,
+    last_message_at TEXT,
+    PRIMARY KEY (user_id, other_id)
+  )`);
   try { await db.exec("CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status)"); } catch (_) {}
   try { await db.exec("CREATE INDEX IF NOT EXISTS idx_fraud_notices_user ON fraud_notices(user_id)"); } catch (_) {}
   // Older rows had no status.
@@ -108,6 +143,19 @@ async function migrateModeration(db) {
 }
 
 function isBanned(user) { return Boolean(user && user.banned_at); }
+
+// Call before deleting a match's messages (block, report, unmatch).
+async function rememberChatContact(db, matchId) {
+  try {
+    const m = await db.prepare(`SELECT a_id, b_id FROM matches WHERE id=?`).get(matchId);
+    if (!m) return;
+    const last = await db.prepare(`SELECT MAX(created_at) AS at, COUNT(*) AS c FROM messages WHERE match_id=?`).get(matchId);
+    if (!last || !Number(last.c)) return;
+    for (const [u, o] of [[m.a_id, m.b_id], [m.b_id, m.a_id]]) {
+      await db.prepare(`INSERT INTO chat_contacts (user_id, other_id, last_message_at) VALUES (?,?,?) ON CONFLICT (user_id, other_id) DO UPDATE SET last_message_at=excluded.last_message_at`).run(u, o, last.at);
+    }
+  } catch (err) { console.error("[moderation] remember chat contact failed:", err && err.message); }
+}
 
 function profileSnapshot(u) {
   if (!u) return null;
@@ -283,60 +331,194 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     }
   }
 
-  async function fraudBanNotify(banned) {
-    // Members who received a message from the banned account and answered it.
-    const matches = await db().prepare(`SELECT * FROM matches WHERE a_id=? OR b_id=?`).all(banned.id, banned.id);
-    const targets = [];
+  // Everyone who messaged the banned account or received a message from it.
+  // 1:1 chats: both directions. Group chats: members who received its messages.
+  async function fraudRecipients(bannedId) {
+    const out = new Map();
+    const bump = (uid, at, source) => {
+      uid = Number(uid);
+      if (!uid || uid === Number(bannedId)) return;
+      const prev = out.get(uid);
+      if (!prev || String(at || "") > String(prev.lastMessageAt || "")) out.set(uid, { userId: uid, lastMessageAt: at || (prev && prev.lastMessageAt) || null, source: prev && prev.source !== source ? "chat+group" : source });
+    };
+    const matches = await db().prepare(`SELECT * FROM matches WHERE a_id=? OR b_id=?`).all(bannedId, bannedId);
     for (const m of matches || []) {
-      const other = Number(m.a_id) === Number(banned.id) ? Number(m.b_id) : Number(m.a_id);
-      const first = await db().prepare(`SELECT id FROM messages WHERE match_id=? AND from_id=? ORDER BY id ASC LIMIT 1`).get(m.id, banned.id);
-      if (!first) continue;
-      const reply = await db().prepare(`SELECT id FROM messages WHERE match_id=? AND from_id=? AND id>? LIMIT 1`).get(m.id, other, first.id);
-      if (reply) targets.push(other);
+      const other = Number(m.a_id) === Number(bannedId) ? Number(m.b_id) : Number(m.a_id);
+      const last = await db().prepare(`SELECT MAX(created_at) AS at, COUNT(*) AS c FROM messages WHERE match_id=? AND from_id IN (?,?)`).get(m.id, bannedId, other);
+      if (last && Number(last.c) > 0) bump(other, last.at, "chat");
     }
-    const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
-    const sent = [];
-    for (const uid of Array.from(new Set(targets))) {
-      const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(uid);
-      if (!u) continue;
-      const channels = ["in_app"];
-      const msg = fraudNoticeText(banned, base);
-      if (u.email && mailer.canSend(E)) {
-        try {
-          const r = await mailer.sendMail({ to: u.email, subject: msg.subject, text: msg.text, html: msg.html, tag: "fraud-ban" }, E);
-          if (r && r.sent) channels.push("email");
-        } catch (err) { console.error("[moderation] fraud notice email failed:", err.message || err); }
+    try {
+      const kept = await db().prepare(`SELECT user_id, last_message_at FROM chat_contacts WHERE other_id=?`).all(bannedId);
+      for (const k of kept || []) bump(k.user_id, k.last_message_at, "chat");
+    } catch (_) { /* table added at boot */ }
+    // Reporters whose saved evidence holds messages with this account.
+    try {
+      const reps = await db().prepare(`SELECT reporter_id, evidence FROM reports WHERE target_id=?`).all(bannedId);
+      for (const r of reps || []) {
+        const ev = parseJson(r.evidence, {}) || {};
+        const msgs = (ev.messages || []).concat(ev.message ? [ev.message] : []);
+        const fromBanned = msgs.filter((x) => Number(x.fromId) === Number(bannedId) || Number(x.fromId) === Number(r.reporter_id));
+        if (fromBanned.length) bump(r.reporter_id, fromBanned.map((x) => x.at || x.createdAt || "").sort().pop() || null, "chat");
       }
-      await db().prepare(`INSERT INTO fraud_notices (user_id, banned_id, banned_username, channels, created_at) VALUES (?,?,?,?,?)`)
-        .run(uid, banned.id, banned.username || "", channels.join(","), nowIso());
-      if (notifyPush) notifyPush(uid, { type: "fraud-notice", bannedUsername: banned.username || "" });
-      sent.push({ userId: uid, channels });
+    } catch (_) { /* old reports */ }
+    try {
+      const crews = await db().prepare(`SELECT crew_id, MAX(created_at) AS at FROM crew_messages WHERE from_id=? GROUP BY crew_id`).all(bannedId);
+      for (const c of crews || []) {
+        const members = await db().prepare(`SELECT user_id FROM crew_members WHERE crew_id=?`).all(c.crew_id);
+        for (const mem of members || []) bump(mem.user_id, c.at, "group");
+      }
+    } catch (_) { /* no group chats table */ }
+    return Array.from(out.values());
+  }
+
+  async function logDelivery(noticeId, userId, bannedId, channel, status, detail, providerId) {
+    const at = nowIso();
+    const prev = await db().prepare(`SELECT id, attempts FROM fraud_notice_deliveries WHERE notice_id=? AND channel=?`).get(noticeId, channel);
+    if (prev) {
+      await db().prepare(`UPDATE fraud_notice_deliveries SET status=?, detail=?, attempts=?, provider_id=COALESCE(?, provider_id), updated_at=? WHERE id=?`)
+        .run(status, clip(detail, 300), Number(prev.attempts || 1) + 1, providerId || null, at, prev.id);
+    } else {
+      await db().prepare(`INSERT INTO fraud_notice_deliveries (notice_id, user_id, banned_id, channel, status, detail, attempts, provider_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+        .run(noticeId, userId, bannedId, channel, status, clip(detail, 300), 1, providerId || null, at, at);
     }
+  }
+
+  async function sendFraudEmail(notice, banned, u, base) {
+    if (!u.email) return logDelivery(notice.id, u.id, banned.id, "email", "skipped", "no email on file");
+    if (!mailer.canSend(E)) return logDelivery(notice.id, u.id, banned.id, "email", "failed", "no mail provider configured");
+    const msg = fraudNoticeText(banned, base, { lastMessageAt: notice.last_message_at, contactEmail: contact.contactEmail(E) });
+    try {
+      const r = await mailer.sendMail({ to: u.email, subject: msg.subject, text: msg.text, html: msg.html, tag: "fraud-ban" }, E);
+      if (r && r.sent) return logDelivery(notice.id, u.id, banned.id, "email", "sent", r.provider || "", r.id ? String(r.id) : null);
+      return logDelivery(notice.id, u.id, banned.id, "email", "failed", "provider " + ((r && r.provider) || "none"));
+    } catch (err) {
+      console.error("[moderation] fraud notice email failed:", err.message || err);
+      return logDelivery(notice.id, u.id, banned.id, "email", "failed", String(err.message || err));
+    }
+  }
+
+  async function sendFraudPush(notice, banned, u) {
+    if (!notifyPush) return logDelivery(notice.id, u.id, banned.id, "push", "skipped", "push not configured");
+    try {
+      const r = await notifyPush(u.id, { type: "fraud-notice", bannedUsername: banned.username || "" });
+      if (r && Number(r.sent) > 0) return logDelivery(notice.id, u.id, banned.id, "push", "sent", "devices " + r.sent);
+      if (r && r.error) return logDelivery(notice.id, u.id, banned.id, "push", "failed", "send error");
+      return logDelivery(notice.id, u.id, banned.id, "push", "skipped", r && r.skipped ? String(r.skipped) : "no devices");
+    } catch (err) {
+      return logDelivery(notice.id, u.id, banned.id, "push", "failed", String(err.message || err));
+    }
+  }
+
+  async function fraudBanNotify(banned) {
+    const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
+    const bannedAt = banned.banned_at || nowIso();
+    const deadline = new Date(Date.parse(bannedAt) + 24 * 3600 * 1000).toISOString();
+    const recipients = await fraudRecipients(banned.id);
+    const sent = [];
+    for (const rcp of recipients) {
+      const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(rcp.userId);
+      if (!u) continue;
+      let notice = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND banned_id=? ORDER BY id DESC LIMIT 1`).get(u.id, banned.id);
+      if (!notice) {
+        await db().prepare(`INSERT INTO fraud_notices (user_id, banned_id, banned_username, channels, created_at, last_message_at, deadline_at, source) VALUES (?,?,?,?,?,?,?,?)`)
+          .run(u.id, banned.id, banned.username || "", "in_app", nowIso(), rcp.lastMessageAt || null, deadline, rcp.source);
+        notice = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND banned_id=? ORDER BY id DESC LIMIT 1`).get(u.id, banned.id);
+        await logDelivery(notice.id, u.id, banned.id, "in_app", "sent", "shown on next app open");
+      }
+      const done = await db().prepare(`SELECT channel, status FROM fraud_notice_deliveries WHERE notice_id=?`).all(notice.id);
+      const ok = (ch) => (done || []).some((d) => d.channel === ch && (d.status === "sent" || d.status === "skipped"));
+      if (!ok("email")) await sendFraudEmail(notice, banned, u, base);
+      if (!ok("push")) await sendFraudPush(notice, banned, u);
+      const after = await db().prepare(`SELECT channel FROM fraud_notice_deliveries WHERE notice_id=? AND status='sent'`).all(notice.id);
+      const channels = Array.from(new Set((after || []).map((d) => d.channel)));
+      await db().prepare(`UPDATE fraud_notices SET channels=? WHERE id=?`).run(channels.join(","), notice.id);
+      sent.push({ userId: u.id, noticeId: Number(notice.id), channels });
+    }
+    await db().prepare(`UPDATE users SET fraud_notified_at=? WHERE id=?`).run(nowIso(), banned.id);
     return sent;
+  }
+
+  // Runs on a timer. Catches bans whose notify run never finished (server restart),
+  // retries failed email/push before the 24-hour deadline, and alerts admins once if a
+  // notice has no email delivered 20 hours after the ban.
+  async function fraudNoticeSweep(now = Date.now()) {
+    const result = { rerun: 0, retried: 0, escalated: 0 };
+    const pending = await db().prepare(`SELECT * FROM users WHERE ban_fraud=1 AND banned_at IS NOT NULL AND fraud_notified_at IS NULL`).all();
+    for (const b of pending || []) { await fraudBanNotify(b); result.rerun++; }
+    const open = await db().prepare(`SELECT n.*, u.banned_at AS b_banned_at FROM fraud_notices n LEFT JOIN users u ON u.id=n.banned_id WHERE n.deadline_at IS NOT NULL AND n.escalated_at IS NULL`).all();
+    const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
+    for (const n of open || []) {
+      const deadline = Date.parse(n.deadline_at);
+      const deliveries = await db().prepare(`SELECT * FROM fraud_notice_deliveries WHERE notice_id=?`).all(n.id);
+      const email = (deliveries || []).find((d) => d.channel === "email");
+      const push = (deliveries || []).find((d) => d.channel === "push");
+      if (now < deadline) {
+        const banned = await db().prepare(`SELECT * FROM users WHERE id=?`).get(n.banned_id) || { id: n.banned_id, username: n.banned_username };
+        const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(n.user_id);
+        if (!u) continue;
+        if (email && email.status === "failed" && Number(email.attempts || 0) < 6) { await sendFraudEmail(n, banned, u, base); result.retried++; }
+        if (push && push.status === "failed" && Number(push.attempts || 0) < 6) { await sendFraudPush(n, banned, u); result.retried++; }
+      }
+      const emailOk = email && (email.status === "sent" || email.status === "skipped");
+      if (!emailOk && now >= deadline - 4 * 3600 * 1000) {
+        await db().prepare(`UPDATE fraud_notices SET escalated_at=? WHERE id=?`).run(new Date(now).toISOString(), n.id);
+        result.escalated++;
+        const to = String(E.REPORT_ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
+        const text = "Fraud-ban notice " + n.id + " to member " + n.user_id + " (banned account @" + (n.banned_username || n.banned_id) + ") has no email delivered and the 24-hour deadline is " + n.deadline_at + ". The in-app notice is waiting for them. Check the email provider, or contact the member another way. Utah 13-67-105 allows up to 3 days only if circumstances require it.";
+        try { if (mailer.canSend(E)) await mailer.sendMail({ to, subject: "Raveheart: fraud notice not delivered by email", text, html: "<p>" + text + "</p>", tag: "fraud-escalation" }, E); } catch (_) {}
+        console.error("[moderation] fraud notice escalation:", text);
+        for (const aid of await adminIds()) { try { if (notifyPush) await notifyPush(aid, { type: "admin-report", reportId: "fraud-" + n.id, reason: "Fraud notice not emailed" }); } catch (_) {} }
+      }
+    }
+    return result;
   }
 
   async function fraudNoticesFor(userId) {
     const rows = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND seen_at IS NULL ORDER BY id ASC`).all(userId);
-    return (rows || []).map((r) => ({ id: Number(r.id), bannedUsername: r.banned_username || "", bannedId: Number(r.banned_id), at: r.created_at, helpUrl: FRAUD_HELP_URL }));
+    return (rows || []).map((r) => ({ id: Number(r.id), bannedUsername: r.banned_username || "", bannedId: Number(r.banned_id), at: r.created_at, lastMessageAt: toIsoLoose(r.last_message_at), helpUrl: FRAUD_HELP_URL, contactEmail: contact.contactEmail(E) }));
   }
 
-  return { createReport, onAccountDeleted, fraudBanNotify, fraudNoticesFor, alertAdmins, adminIds };
+  return { createReport, onAccountDeleted, fraudBanNotify, fraudRecipients, fraudNoticeSweep, fraudNoticesFor, alertAdmins, adminIds };
 }
 
-function fraudNoticeText(banned, base) {
+// DB timestamps: SQLite "YYYY-MM-DD HH:MM:SS" (UTC, no zone) and Postgres NOW()::text.
+function toIsoLoose(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  if (/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(s)) s = s.replace(" ", "T") + "Z";
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+function formatMt(iso) {
+  const t = Date.parse(toIsoLoose(iso) || "");
+  if (!Number.isFinite(t)) return "";
+  try {
+    return new Date(t).toLocaleString("en-US", { timeZone: "America/Denver", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " Mountain Time";
+  } catch (_) { return new Date(t).toISOString(); }
+}
+
+// One template for Utah 13-67-105(2) and 15 U.S.C. 45g(a)(2): banned member's
+// username and ID, when messages were last sent or received, possible false
+// identity / fraud, never send money or financial info, anti-fraud best practices
+// (link), and customer-service contact information.
+function fraudNoticeText(banned, base, opts = {}) {
   const who = "@" + (banned.username || ("member " + banned.id));
+  const contactEmail = opts.contactEmail || contact.contactEmail();
+  const when = formatMt(opts.lastMessageAt);
   const subject = "Raveheart safety notice: an account you messaged was banned for fraud";
   const lines = [
     "Raveheart banned the account " + who + " (member ID " + banned.id + ") because we believe there is a significant risk it was trying to get money from members through fraud.",
-    "You received and answered a message from this account.",
+    "You exchanged messages with this account" + (when ? ". The most recent message between you was sent or received on " + when + "." : "."),
     "This account may have been using a false identity or attempting to defraud members.",
     "Never send money or personal financial information (bank, card, gift card, crypto, or wire transfer details) to another member, even if they say it's an emergency.",
     "Learn how to avoid online dating fraud: " + FRAUD_HELP_URL,
     "Safety tips and how to report: " + base + "/safety",
     "If you sent money, report it to your bank, to the FTC at https://reportfraud.ftc.gov, and to the FBI at https://www.ic3.gov.",
+    "Questions? Contact Raveheart customer service at " + contactEmail + " or " + base + "/support.",
   ];
   const text = lines.join("\n\n");
-  const html = lines.map((l) => "<p>" + l.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])).replace(/(https?:\/\/[^\s<]+)/g, "<a href=\"$1\">$1</a>") + "</p>").join("");
+  const html = lines.map((l) => "<p>" + l.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])).replace(/(https?:\/\/[^\s<]+?)(\.?)(?=\s|$)/g, "<a href=\"$1\">$1</a>$2") + "</p>").join("");
   return { subject, text, html };
 }
 
@@ -533,12 +715,15 @@ module.exports = {
   DEFAULT_ALERT_EMAIL,
   FRAUD_HELP_URL,
   migrateModeration,
+  rememberChatContact,
   createModeration,
   installModeration,
   publicNotices,
   publicReport,
   isBanned,
   fraudNoticeText,
+  formatMt,
+  toIsoLoose,
   buildEvidence,
   uploadId,
   isHighPriorityReason,

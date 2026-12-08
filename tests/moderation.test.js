@@ -168,7 +168,7 @@ describe("moderation and safety fixes", () => {
     assert.equal(r.data.report.status, "dismissed");
   });
 
-  test("warn shows a notice; fraud ban blocks login, hides the account, and notifies members who replied", async () => {
+  test("warn shows a notice; fraud ban blocks login, hides the account, and notifies everyone it messaged (15 U.S.C. 45g superset)", async () => {
     const admin = client(srv.base);
     await admin("POST", "/api/login", { username: "modadmin", password: "test-pass-123" });
     const scam = await signup(srv.base, "scammer1");
@@ -187,7 +187,7 @@ describe("moderation and safety fixes", () => {
     assert.equal(me.data.user.notices.warning.note, "No money requests.");
     r = await admin("POST", "/api/admin/reports/" + reportId, { action: "ban", fraud: true, note: "Romance scam" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.equal(r.data.fraudNotices, 1, "only the member who answered gets the notice");
+    assert.equal(r.data.fraudNotices, 2, "every member who received a message gets the notice, replied or not");
     const gone = await scam.c("GET", "/api/me");
     assert.ok(gone.status === 401 || gone.data.code === "banned", "sessions end on ban");
     const relog = await client(srv.base)("POST", "/api/login", { username: "scammer1", password: "test-pass-123" });
@@ -198,7 +198,8 @@ describe("moderation and safety fixes", () => {
     assert.equal(notes.length, 1);
     assert.equal(notes[0].bannedUsername, "scammer1");
     assert.ok(/^https:\/\//.test(notes[0].helpUrl));
-    assert.equal((await silent.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 0);
+    assert.ok(notes[0].lastMessageAt, "notice carries the last message time");
+    assert.equal((await silent.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 1, "received-only member is notified too");
     r = await replied.c("POST", "/api/me/notices", { fraudNoticeId: notes[0].id });
     assert.equal(r.data.notices.fraudNotices.length, 0);
     // Banned account is hidden from Discover.
