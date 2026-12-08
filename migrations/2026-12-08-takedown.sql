@@ -42,3 +42,10 @@ CREATE INDEX IF NOT EXISTS idx_takedown_evidence_req ON takedown_evidence(reques
 CREATE INDEX IF NOT EXISTS idx_takedown_events_req ON takedown_events(request_id);
 CREATE INDEX IF NOT EXISTS idx_photo_files_sha256 ON photo_files(sha256);
 CREATE INDEX IF NOT EXISTS idx_chat_files_sha256 ON chat_files(sha256);
+
+-- Follow-up (Boston, Dec 7 11:00 PM MT): admin police hold flag and 48-hour auto-removal stamp.
+-- retain_until is now set when a request closes (closed + TAKEDOWN_RETENTION_DAYS, default 365).
+ALTER TABLE takedown_requests ADD COLUMN IF NOT EXISTS police_hold INTEGER DEFAULT 0;
+ALTER TABLE takedown_requests ADD COLUMN IF NOT EXISTS police_hold_at TEXT;
+ALTER TABLE takedown_requests ADD COLUMN IF NOT EXISTS police_hold_by INTEGER;
+ALTER TABLE takedown_requests ADD COLUMN IF NOT EXISTS auto_removed_at TEXT;

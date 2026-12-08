@@ -5301,7 +5301,7 @@
     if (!t) return "";
     const reqs = t.requests || [];
     const head = `<div class="td-head"><div class="nm">Intimate image takedowns</div><span class="chip on" style="pointer-events:none">${t.open || 0} open</span></div>
-      <p class="tiny" style="margin:2px 0 10px">Top priority. TAKE IT DOWN Act: remove valid requests within 48 hours of receipt. Reported images are already hidden from members. Evidence copies are admin-only${t.retentionDays ? " (keep-until date set " + t.retentionDays + " days out; nothing is deleted automatically)" : ""}.</p>`;
+      <p class="tiny" style="margin:2px 0 10px">Top priority. TAKE IT DOWN Act: remove valid requests within 48 hours of receipt. Reported images are already hidden from members. If no admin reviews a request within 48 hours, it is removed automatically. Evidence copies are admin-only and kept ${t.retentionDays || 365} days after a request closes (longer with a police hold); nothing is deleted automatically.</p>`;
     if (!reqs.length) return `<section class="td-queue" data-testid="takedown-queue">${head}<p class="tiny muted">No takedown requests here.</p></section>`;
     const cards = reqs.map((r) => {
       const open = r.status === "open";
@@ -5319,17 +5319,23 @@
           <button type="button" class="btn sm danger" data-act="admin-takedown" data-id="${r.id}" data-action="remove">Valid: remove ${(r.targets || []).length > 1 ? "all " + r.targets.length : "image"}</button>
           <button type="button" class="btn sm ghost" data-act="admin-takedown" data-id="${r.id}" data-action="dismiss">Not valid: restore</button>
         </div>` : (r.uploader ? `<div class="row" style="margin-top:8px"><button type="button" class="btn sm ghost" data-act="admin-takedown" data-id="${r.id}" data-action="lift">Lift uploader suspension</button></div>` : "");
+      const hold = r.policeHold
+        ? `<button type="button" class="btn sm ghost" data-act="admin-takedown" data-id="${r.id}" data-action="police-release">Clear police hold</button>`
+        : `<button type="button" class="btn sm ghost" data-act="admin-takedown" data-id="${r.id}" data-action="police-hold">Police hold</button>`;
+      const keep = open ? "" : `<p class="tiny" style="margin-top:6px" data-testid="td-retention">${r.policeHold ? "Police hold: keep the evidence copy until police no longer need it." : "Keep evidence copy until " + esc(when(r.retainUntil)) + "."}${r.autoRemovedAt ? " Auto-removed at 48 hours." : ""}</p>`;
+      const holdRow = actions ? actions.replace(/<\/div>$/, hold + "</div>") : `<div class="row" style="margin-top:8px">${hold}</div>`;
       return `<div class="admin-verify-card td-card${open ? "" : " closed"}" data-testid="takedown-card">
         <div class="row" style="justify-content:space-between;align-items:center;gap:8px"><div class="nm">#${r.id} · Intimate image</div>${clock}</div>
         <p class="tiny" style="margin-top:4px">Received ${esc(when(r.receivedAt))} · remove by ${esc(when(r.deadlineAt))}${r.hiddenAt ? " · hidden " + esc(when(r.hiddenAt)) : " · nothing found to hide yet"}${r.removedAt ? " · removed " + esc(when(r.removedAt)) : ""}</p>
-        <p class="tiny">Uploader: ${r.uploader ? "@" + esc(r.uploader.username || "") + " (id " + r.uploader.id + ", suspended pending review)" : "not identified"} · via ${esc(r.source || "web")}</p>
+        <p class="tiny">Uploader: ${r.uploader ? "@" + esc(r.uploader.username || "") + " (id " + r.uploader.id + (r.uploader.suspended ? ", suspended pending review)" : ", not suspended)") : "not identified"} · via ${esc(r.source || "web")}</p>
         <p class="tiny">Reference: ${esc(r.reference || "(screenshot only)")}</p>
         <p class="sub" style="margin-top:6px">“${esc(r.statement || "")}”</p>
         <p class="tiny">Signed: ${esc(r.reporter.name || "")} · ${esc(r.reporter.email || "")} · attested ${esc(when(r.reporter.attestedAt))}</p>
         ${thumbs ? `<div class="td-targets">${thumbs}</div>` : `<p class="tiny" style="color:#ff8a1a">No image matched yet. Find it from the reference or screenshot.</p>`}
         ${ev ? `<p style="margin-top:6px">${ev}</p>` : ""}
         <details style="margin-top:6px"><summary class="tiny">Clock log (${(r.events || []).length})</summary>${log}</details>
-        ${actions}
+        ${keep}
+        ${holdRow}
       </div>`;
     }).join("");
     return `<section class="td-queue" data-testid="takedown-queue">${head}${cards}</section><div class="label" style="margin:16px 0 8px">Other reports</div>`;
@@ -9393,11 +9399,11 @@
         const action = el.getAttribute("data-action");
         const note = String(state.drafts["tdNote" + id] || "").trim();
         const ask = action === "remove" ? "Remove every hidden image in this request? A private evidence copy is kept for admins."
-          : (action === "dismiss" ? "Restore the hidden images and lift the uploader's suspension?" : "Lift the uploader's suspension?");
+          : (action === "dismiss" ? "Restore the hidden images and lift the uploader's suspension?" : (action === "police-hold" ? "Put a police hold on this request's evidence? It is kept past the 1-year date until the hold is cleared." : (action === "police-release" ? "Clear the police hold?" : "Lift the uploader's suspension?")));
         if (!window.confirm(ask)) return;
         try {
           await api("/api/admin/takedowns/" + id, { method: "POST", body: { action, note } });
-          toast(action === "remove" ? "Removed. The reporter gets an email." : (action === "dismiss" ? "Restored. The reporter gets an email." : "Suspension lifted."));
+          toast(action === "remove" ? "Removed. The reporter gets an email." : (action === "dismiss" ? "Restored. The reporter gets an email." : (action === "police-hold" ? "Police hold set." : (action === "police-release" ? "Police hold cleared." : "Suspension lifted."))));
         } catch (err) { toast((err && err.message) || "Couldn't update that request.", "err"); return; }
         await loadAdminReports();
         return;

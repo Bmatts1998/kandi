@@ -181,6 +181,7 @@ async function migrateTakedown(db) {
     done_sent_at TEXT,
     retain_until TEXT
   )`);
+  await addColumns(db, "takedown_requests", [["police_hold", "INTEGER DEFAULT 0"], ["police_hold_at", "TEXT"], ["police_hold_by", "INTEGER"], ["auto_removed_at", "TEXT"]]);
   await db.exec(`CREATE TABLE IF NOT EXISTS takedown_targets (
     id ${serial},
     request_id INTEGER NOT NULL,
@@ -355,6 +356,7 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         const ids = new Set(parseList(post.photo_ids).map((x) => (typeof x === "string" ? x : (x && x.id) || "")).filter(Boolean));
         for (const k of ["photo_id", "video_id", "poster_id"]) if (post[k]) ids.add(String(post[k]));
         for (const id of ids) add(await photoTarget(id, "reported"));
+        if (!out.targets.length) out.foundEmptyPost = true;
       }
     } else if (ref.kind === "profile" || ref.kind === "userid") {
       const u = ref.kind === "profile"
@@ -555,9 +557,8 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
     if (!uploaderId) { const first = targets.find((t) => t.ownerId); if (first) uploaderId = first.ownerId; }
     const uploader = uploaderId ? await db().prepare(`SELECT id, username FROM users WHERE id=?`).get(uploaderId) : null;
     const ipHash = ip ? crypto.createHash("sha256").update("takedown:" + ip).digest("hex").slice(0, 24) : null;
-    const retain = new Date(Date.parse(at) + retentionDays(E) * 86400000).toISOString();
-    const info = await db().prepare(`INSERT INTO takedown_requests (status, source, reporter_user_id, signature_name, attested_at, reporter_email, statement, reference, ref_kind, ref_id, uploader_id, uploader_username, ip_hash, received_at, deadline_at, retain_until)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run("open", source || "web", reporterUser ? reporterUser.id : null, name, at, email, statement, reference || null, ref ? ref.kind : null, ref ? String(ref.id) : null, uploader ? uploader.id : null, uploader ? uploader.username : null, ipHash, at, deadline, retain);
+    const info = await db().prepare(`INSERT INTO takedown_requests (status, source, reporter_user_id, signature_name, attested_at, reporter_email, statement, reference, ref_kind, ref_id, uploader_id, uploader_username, ip_hash, received_at, deadline_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run("open", source || "web", reporterUser ? reporterUser.id : null, name, at, email, statement, reference || null, ref ? ref.kind : null, ref ? String(ref.id) : null, uploader ? uploader.id : null, uploader ? uploader.username : null, ipHash, at, deadline);
     const id = Number(info.lastInsertRowid);
     await logEvent(id, "received", "via " + (source || "web") + (ref ? "; reference " + ref.kind : "") + (screenshot ? "; screenshot attached" : ""));
     if (screenshot && screenshot.buffer) {
@@ -572,7 +573,10 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
       await logEvent(id, t.matchedBy === "reported" ? "hidden" : "copy_hidden", t.source + " " + (t.fileId || ("message " + t.messageId)) + " (" + (t.matchedBy || "reported") + ")");
     }
     if (targets.length) await db().prepare(`UPDATE takedown_requests SET hidden_at=? WHERE id=?`).run(hideAt, id);
-    if (uploader && await suspendUploader(id, uploader.id, hideAt)) await logEvent(id, "uploader_suspended", "user " + uploader.id);
+    // Only suspend when the reported image was actually found (matched to a stored file or post).
+    const found = targets.length > 0 || Boolean(resolved.foundEmptyPost);
+    if (uploader && found && await suspendUploader(id, uploader.id, hideAt)) await logEvent(id, "uploader_suspended", "user " + uploader.id);
+    else if (uploader && !found) await logEvent(id, "no_suspension", "nothing found to match; user " + uploader.id + " not suspended");
     const row = await db().prepare(`SELECT * FROM takedown_requests WHERE id=?`).get(id);
     alertAdmins(row, "received").catch(() => {});
     emailReporter(row, "received").then(async (sent) => {
@@ -581,42 +585,70 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
     return { row, hidden: targets.length };
   }
 
+  function plusDays(iso, days) { return new Date(Date.parse(iso) + days * 86400000).toISOString(); }
+
+  // Remove every hidden image in the request, keep a private evidence copy of each,
+  // and close the request as removed. Used by "Valid: remove" and by the 48-hour auto-removal.
+  async function removeAllAndClose(id, at, byAdminId, note, auto) {
+    const targets = await db().prepare(`SELECT * FROM takedown_targets WHERE request_id=?`).all(id);
+    for (const t of targets) {
+      if (t.removed_at) continue;
+      await storeEvidence(id, t);
+      await removeTarget(t);
+      await db().prepare(`UPDATE takedown_targets SET removed_at=? WHERE id=?`).run(at, t.id);
+      await logEvent(id, "removed", t.source + " " + (t.file_id || ("message " + t.message_id)));
+    }
+    if (auto) {
+      await logEvent(id, "auto_removed", "no admin review within " + DEADLINE_HOURS + " hours; removed " + targets.length + " item(s); evidence copies kept");
+      await db().prepare(`UPDATE takedown_requests SET status='removed', removed_at=?, closed_at=?, closed_by=NULL, auto_removed_at=?, close_note=?, retain_until=? WHERE id=?`)
+        .run(at, at, at, note, plusDays(at, retentionDays(E)), id);
+    } else {
+      await db().prepare(`UPDATE takedown_requests SET status='removed', removed_at=?, closed_at=?, closed_by=?, close_note=?, retain_until=? WHERE id=?`)
+        .run(at, at, byAdminId, note, plusDays(at, retentionDays(E)), id);
+    }
+  }
+
+  async function sendDoneEmail(id) {
+    const fresh = await db().prepare(`SELECT * FROM takedown_requests WHERE id=?`).get(id);
+    if (await emailReporter(fresh, "done")) {
+      await db().prepare(`UPDATE takedown_requests SET done_sent_at=? WHERE id=?`).run(nowIso(), id);
+      await logEvent(id, "done_email", "sent");
+    }
+  }
+
   async function close(id, action, adminUser, note) {
     const row = await db().prepare(`SELECT * FROM takedown_requests WHERE id=?`).get(id);
     if (!row) return { error: "Request not found.", status: 404 };
     const at = nowIso();
+    if (action === "police-hold" || action === "police-release") {
+      const on = action === "police-hold";
+      if (!on && Number(row.police_hold) !== 1) return { ok: true, unchanged: true };
+      await db().prepare(`UPDATE takedown_requests SET police_hold=?, police_hold_at=?, police_hold_by=? WHERE id=?`).run(on ? 1 : 0, at, adminUser.id, id);
+      await logEvent(id, on ? "police_hold_set" : "police_hold_cleared", "by admin " + adminUser.id);
+      return { ok: true };
+    }
     if (action === "lift") {
       const lifted = await liftSuspension(id, row.uploader_id);
       if (lifted) await logEvent(id, "suspension_lifted", "by admin " + adminUser.id);
       return { ok: true, lifted };
     }
     if (row.status !== "open") return { error: "This request is already closed.", status: 409 };
-    const targets = await db().prepare(`SELECT * FROM takedown_targets WHERE request_id=?`).all(id);
     if (action === "remove") {
-      for (const t of targets) {
-        if (t.removed_at) continue;
-        await storeEvidence(id, t);
-        await removeTarget(t);
-        await db().prepare(`UPDATE takedown_targets SET removed_at=? WHERE id=?`).run(at, t.id);
-        await logEvent(id, "removed", t.source + " " + (t.file_id || ("message " + t.message_id)));
-      }
-      await db().prepare(`UPDATE takedown_requests SET status='removed', removed_at=?, closed_at=?, closed_by=?, close_note=? WHERE id=?`).run(at, at, adminUser.id, clip(note, 500), id);
+      await removeAllAndClose(id, at, adminUser.id, clip(note, 500), false);
     } else if (action === "dismiss") {
+      const targets = await db().prepare(`SELECT * FROM takedown_targets WHERE request_id=?`).all(id);
       for (const t of targets) {
         await restoreTarget(t);
         await db().prepare(`UPDATE takedown_targets SET restored_at=? WHERE id=?`).run(at, t.id);
       }
-      await db().prepare(`UPDATE takedown_requests SET status='dismissed', closed_at=?, closed_by=?, close_note=? WHERE id=?`).run(at, adminUser.id, clip(note, 500), id);
+      await db().prepare(`UPDATE takedown_requests SET status='dismissed', closed_at=?, closed_by=?, close_note=?, retain_until=? WHERE id=?`).run(at, adminUser.id, clip(note, 500), plusDays(at, retentionDays(E)), id);
       await logEvent(id, "dismissed", note ? clip(note, 200) : "");
       if (await liftSuspension(id, row.uploader_id)) await logEvent(id, "suspension_lifted", "request dismissed");
     } else {
       return { error: "Send action: remove, dismiss, or lift.", status: 400 };
     }
+    await sendDoneEmail(id);
     const fresh = await db().prepare(`SELECT * FROM takedown_requests WHERE id=?`).get(id);
-    if (await emailReporter(fresh, "done")) {
-      await db().prepare(`UPDATE takedown_requests SET done_sent_at=? WHERE id=?`).run(nowIso(), id);
-      await logEvent(id, "done_email", "sent");
-    }
     return { ok: true, request: fresh };
   }
 
@@ -634,6 +666,15 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
           await logEvent(r.id, "alert_" + h + "h", "admins alerted");
           sent++;
         }
+      }
+      if (now >= Date.parse(r.deadline_at)) {
+        // No admin review within 48 hours: remove the image and every hidden copy,
+        // keep the evidence copies, close as removed, email the reporter.
+        try {
+          await removeAllAndClose(r.id, nowIso(), null, "Automatically removed after " + DEADLINE_HOURS + " hours without review.", true);
+          await sendDoneEmail(r.id);
+          console.log("[takedown] request #" + r.id + " auto_removed at the " + DEADLINE_HOURS + "-hour deadline");
+        } catch (err) { console.error("[takedown] auto-remove failed for #" + r.id + ":", err && err.message); }
       }
     }
     return sent;
@@ -659,7 +700,11 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
 
 function msLeft(r, now = Date.now()) { return Date.parse(r.deadline_at) - now; }
 
-async function publicRequest(db, r) {
+async function publicRequest(db, r0) {
+  let r = r0;
+  if (r.uploader_id) {
+    try { const u = await db.prepare(`SELECT takedown_suspended_id FROM users WHERE id=?`).get(r.uploader_id); r = Object.assign({}, r, { uploader_suspended_id: u && u.takedown_suspended_id }); } catch (_) {}
+  }
   const targets = await db.prepare(`SELECT * FROM takedown_targets WHERE request_id=? ORDER BY id`).all(r.id);
   const evidence = await db.prepare(`SELECT id, kind, source, file_id, owner_id, mime, sha256, created_at, CASE WHEN data IS NULL OR data='' THEN 0 ELSE 1 END AS has_data FROM takedown_evidence WHERE request_id=? ORDER BY id`).all(r.id);
   const events = await db.prepare(`SELECT at, event, detail FROM takedown_events WHERE request_id=? ORDER BY id`).all(r.id);
@@ -677,10 +722,12 @@ async function publicRequest(db, r) {
     alert24At: r.alert_24_at || null,
     alert40At: r.alert_40_at || null,
     retainUntil: r.retain_until || null,
+    policeHold: Number(r.police_hold) === 1,
+    autoRemovedAt: r.auto_removed_at || null,
     reporter: { name: r.signature_name, email: r.reporter_email, userId: r.reporter_user_id != null ? Number(r.reporter_user_id) : null, attestedAt: r.attested_at, confirmSentAt: r.confirm_sent_at || null, doneSentAt: r.done_sent_at || null },
     statement: r.statement,
     reference: r.reference || "",
-    uploader: r.uploader_id ? { id: Number(r.uploader_id), username: r.uploader_username || "" } : null,
+    uploader: r.uploader_id ? { id: Number(r.uploader_id), username: r.uploader_username || "", suspended: Boolean(r.uploader_suspended_id && Number(r.uploader_suspended_id) === Number(r.id)) } : null,
     targets: (targets || []).map((t) => ({
       id: Number(t.id), source: t.source, fileId: t.file_id, messageId: t.message_id != null ? Number(t.message_id) : null, ownerId: t.owner_id != null ? Number(t.owner_id) : null,
       matchedBy: t.matched_by, hiddenAt: t.hidden_at, removedAt: t.removed_at, restoredAt: t.restored_at,

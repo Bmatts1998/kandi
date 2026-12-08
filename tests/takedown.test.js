@@ -297,6 +297,89 @@ describe("TAKE IT DOWN request flow", () => {
     assert.equal(q(srv.sqlite, "SELECT COUNT(*) c FROM takedown_requests")[0].c, before);
   });
 
+  test("nothing found means nobody is suspended; the request is still logged and queued", async () => {
+    const erin = await signup(srv.base, "tderin");
+    const r = await submit(srv.base, "10.0.0.20", { ...GOOD, email: "erinrep@example.com", reference: "@tderin" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const row = q(srv.sqlite, "SELECT * FROM takedown_requests WHERE id=?", r.data.requestId)[0];
+    assert.equal(row.status, "open");
+    assert.equal(Number(row.uploader_id), Number(erin.id), "poster recorded for admins");
+    assert.equal(q(srv.sqlite, "SELECT COUNT(*) c FROM takedown_targets WHERE request_id=?", row.id)[0].c, 0);
+    const events = q(srv.sqlite, "SELECT event FROM takedown_events WHERE request_id=?", row.id).map((e) => e.event);
+    assert.ok(events.includes("received"));
+    assert.ok(!events.includes("uploader_suspended"), events.join(","));
+    const login = await client(srv.base)("POST", "/api/login", { username: "tderin", password: "test-pass-123" });
+    assert.equal(login.status, 200, "not suspended");
+    const list = await admin.c("GET", "/api/admin/takedowns");
+    const item = list.data.requests.find((x) => x.id === Number(row.id));
+    assert.ok(item && item.uploader && item.uploader.suspended === false, "admin sees not suspended");
+    // close it so the auto-removal test below works on its own request
+    const d = await admin.c("POST", "/api/admin/takedowns/" + row.id, { action: "dismiss" });
+    assert.equal(d.status, 200);
+  });
+
+  test("admin removal sets keep-until 1 year after closing; police hold extends it", async () => {
+    const frank = await signup(srv.base, "tdfrank");
+    const fPhoto = await uploadPhoto(frank, await demoImage(5));
+    const r = await submit(srv.base, "10.0.0.21", { ...GOOD, email: "frankrep@example.com", reference: fPhoto });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(q(srv.sqlite, "SELECT retain_until FROM takedown_requests WHERE id=?", r.data.requestId)[0].retain_until, null, "no keep-until while open");
+    const rem = await admin.c("POST", "/api/admin/takedowns/" + r.data.requestId, { action: "remove" });
+    assert.equal(rem.status, 200, JSON.stringify(rem.data));
+    const row = q(srv.sqlite, "SELECT * FROM takedown_requests WHERE id=?", r.data.requestId)[0];
+    const days = (Date.parse(row.retain_until) - Date.parse(row.closed_at)) / 86400000;
+    assert.ok(Math.abs(days - 365) < 0.01, "keep until = closed + 365 days, got " + days);
+    assert.equal((await bob.c("POST", "/api/admin/takedowns/" + row.id, { action: "police-hold" })).status, 404, "members can't set a police hold");
+    const h = await admin.c("POST", "/api/admin/takedowns/" + row.id, { action: "police-hold" });
+    assert.equal(h.status, 200);
+    assert.equal(h.data.request.policeHold, true);
+    assert.ok(h.data.request.events.some((e) => e.event === "police_hold_set"));
+    const c = await admin.c("POST", "/api/admin/takedowns/" + row.id, { action: "police-release" });
+    assert.equal(c.data.request.policeHold, false);
+  });
+
+  test("no admin review within 48 hours: auto-removed, evidence kept, closed as removed, reporter emailed", async () => {
+    const gina = await signup(srv.base, "tdgina");
+    const img = await demoImage(6);
+    const gPhoto = await uploadPhoto(gina, img);
+    const copy = await signup(srv.base, "tdcopy");
+    const copyPhoto = await uploadPhoto(copy, img);
+    const r = await submit(srv.base, "10.0.0.22", { ...GOOD, email: "ginarep@example.com", reference: gPhoto });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const id = r.data.requestId;
+    assert.equal(q(srv.sqlite, "SELECT COUNT(*) c FROM takedown_targets WHERE request_id=?", id)[0].c, 2, "reported + copy");
+    // Before the deadline nothing is auto-removed.
+    q(srv.sqlite, "UPDATE takedown_requests SET deadline_at=? WHERE id=?", new Date(Date.now() + 3600000).toISOString(), id);
+    await new Promise((res) => setTimeout(res, 2500));
+    assert.equal(q(srv.sqlite, "SELECT status FROM takedown_requests WHERE id=?", id)[0].status, "open");
+    // Past the deadline: the sweep removes it.
+    q(srv.sqlite, "UPDATE takedown_requests SET deadline_at=? WHERE id=?", new Date(Date.now() - 60000).toISOString(), id);
+    let row;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((res) => setTimeout(res, 500));
+      row = q(srv.sqlite, "SELECT * FROM takedown_requests WHERE id=?", id)[0];
+      if (row.status !== "open") break;
+    }
+    assert.equal(row.status, "removed");
+    assert.ok(row.auto_removed_at && row.removed_at && row.closed_at);
+    assert.equal(row.closed_by, null);
+    const events = q(srv.sqlite, "SELECT event FROM takedown_events WHERE request_id=?", id).map((e) => e.event);
+    assert.ok(events.includes("auto_removed"), events.join(","));
+    for (const u of [gPhoto, copyPhoto]) {
+      const fid = u.split("/").pop();
+      assert.equal(q(srv.sqlite, "SELECT COUNT(*) c FROM photo_files WHERE id=?", fid)[0].c, 0, "image and copy removed");
+    }
+    const ev = q(srv.sqlite, "SELECT * FROM takedown_evidence WHERE request_id=? AND kind='removed'", id);
+    assert.equal(ev.length, 2, "evidence copies kept");
+    assert.ok(ev.every((e) => e.data && e.data.length > 1000));
+    assert.equal(await status(admin.c, "/api/admin/takedowns/evidence/" + ev[0].id), 200);
+    assert.equal(await status(bob.c, "/api/admin/takedowns/evidence/" + ev[0].id), 404);
+    const days = (Date.parse(row.retain_until) - Date.parse(row.closed_at)) / 86400000;
+    assert.ok(Math.abs(days - 365) < 0.01);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.match(srv.log(), new RegExp("to=ginarep@example\\.com subject=\"Your request #" + id + " is complete"));
+  });
+
   test("public page and links", async () => {
     const page = await (await fetch(srv.base + "/report-image")).text();
     assert.match(page, /Report an intimate image shared without consent/);

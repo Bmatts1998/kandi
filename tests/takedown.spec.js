@@ -173,5 +173,19 @@ test("admin queue shows the takedown request first with its countdown", async ({
   await expect(card.locator('[data-testid="td-clock"]')).toContainText(/4[78]h \d\dm left/);
   await q.scrollIntoViewIfNeeded();
   await shot(page, "06-admin-queue.png");
+  // Closed requests show the keep-until date and the police hold toggle.
+  const reqId = (await (await page.request.get("/api/admin/takedowns?status=open")).json()).requests[0].id;
+  const rem = await page.request.post("/api/admin/takedowns/" + reqId, { data: { action: "remove" } });
+  expect(rem.ok(), await rem.text()).toBeTruthy();
+  await page.goto("/admin/reports");
+  await page.locator('[data-act="admin-reports-filter"][data-id="resolved"]').click();
+  const ret = page.locator('[data-testid="td-retention"]').first();
+  await expect(ret).toContainText("Keep evidence copy until", { timeout: 15_000 });
+  await ret.scrollIntoViewIfNeeded();
+  await shot(page, "08-admin-retention.png", { fullPage: true });
+  page.once("dialog", (d) => d.accept());
+  await page.locator('[data-act="admin-takedown"][data-action="police-hold"]').first().click();
+  await expect(page.locator('[data-testid="td-retention"]').first()).toContainText("Police hold", { timeout: 15_000 });
+  await shot(page, "09-admin-police-hold.png", { fullPage: true });
   void prof;
 });
