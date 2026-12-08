@@ -34,8 +34,10 @@ body.sc-pill-on .cm-card { bottom: 100px; }
 .cm-card .tiny { color: rgba(255,247,240,.7); margin-top: 2px; }
 .cm-card .cm-old { color: #c9a27f; }
 .cm-x { position: absolute; top: 10px; right: 10px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(255,255,255,.08); color: #fff7f0; font-size: 14px; cursor: pointer; }
-.cm-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
-.cm-actions .btn { flex: 1; justify-content: center; text-align: center; }
+.cm-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: nowrap; }
+/* Size each button to its label (Inside the venue / Open crew / Directions) so every label stays on one
+   line inside its button on ~360-390px phones. Heights are unchanged, so all three stay equal. */
+.cm-actions .btn { flex: 1 1 auto; justify-content: center; text-align: center; padding-left: 6px; padding-right: 6px; font-size: 13px; white-space: nowrap; }
 .cm-rows { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; max-height: 170px; overflow-y: auto; }
 .cm-row { display: flex; gap: 10px; align-items: center; background: rgba(255,255,255,.04); border: 0; border-radius: 12px; padding: 8px 10px; color: #fff7f0; text-align: left; font: inherit; cursor: pointer; }
 .cm-row .grow { display: flex; flex-direction: column; }
