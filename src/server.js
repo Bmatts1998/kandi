@@ -49,6 +49,9 @@ const { isNativeIosClient, hidePurchasesClient, purchaseBlockedMessage } = nativ
 const policyPages = require("./policy-pages");
 const ticketLinks = require("./ticket-links");
 const ticketRefresh = require("./ticket-refresh");
+const complianceJobs = require("./compliance-jobs");
+const emailPrefs = require("./email-prefs");
+const subCompliance = require("./subscription-compliance");
 const founding = require("./founding");
 const launchBanner = require("../public/launch-banner.js");
 const iap = require("./iap");
@@ -282,6 +285,7 @@ app.get("/api/genres/:id", auth, async (req, res) => {
 app.use((req, res, next) => { try { nativeClient.markNative(req, res); } catch (_) {} next(); });
 // Policy pages are rendered per audience (website vs store app); registered before express.static so /terms.html is covered too.
 policyPages.install(app, nativeClient.isNativeRequest);
+emailPrefs.install({ app, getDb: () => db });
 app.use(express.static(path.join(root, "public"), {
   index: false,
   setHeaders(res, filePath) {
@@ -595,7 +599,7 @@ async function blockedSet(userId) {
 const moderation = moderationLib.createModeration({
   getDb: () => db,
   isAdminUser,
-  notifyPush: (userId, payload) => { try { push.notify(userId, payload, {}).catch(() => {}); } catch (_) { /* push not ready */ } },
+  notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
   publicBase: () => mailer.publicBase(null),
 });
 setMediaScanHook(async ({ db: hookDb, fileId, userId, buffer, mime }) => {
@@ -1812,6 +1816,7 @@ app.post("/api/block", auth, async (req, res) => {
   await followRules.removeFollowsBetween(db, req.user.id, id);
   const [a, b] = pairIds(req.user.id, id);
   const match = await db.prepare(`SELECT id FROM matches WHERE a_id=? AND b_id=?`).get(a, b);
+  if (match) await moderationLib.rememberChatContact(db, match.id);
   if (match) await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(match.id);
   await db.prepare(`DELETE FROM matches WHERE a_id=? AND b_id=?`).run(a, b);
   await db.prepare(`DELETE FROM likes WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(req.user.id, id, id, req.user.id);
@@ -1842,6 +1847,7 @@ app.post("/api/report", auth, async (req, res) => {
   await followRules.removeFollowsBetween(db, req.user.id, id);
   const [ra, rb] = pairIds(req.user.id, id);
   const reportedMatch = await db.prepare(`SELECT id FROM matches WHERE a_id=? AND b_id=?`).get(ra, rb);
+  if (reportedMatch) await moderationLib.rememberChatContact(db, reportedMatch.id);
   if (reportedMatch) await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(reportedMatch.id);
   await db.prepare(`DELETE FROM matches WHERE a_id=? AND b_id=?`).run(ra, rb);
   await db.prepare(`DELETE FROM likes WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(req.user.id, id, id, req.user.id);
@@ -1966,6 +1972,19 @@ app.post("/api/subscribe", auth, async (req, res) => {
     return res.status(400).json({ error: "Start a membership from checkout.", code: "use_checkout" });
   }
   return res.status(503).json({ error: "Raveheart+ payments are not available yet.", code: "billing_disabled" });
+});
+
+// Price-change notice (Cal. B&P 17602(g)): 7-30 days before a new price applies, email
+// every current subscriber on that plan with how to cancel. Dry run unless confirm=true.
+// This never changes a price in Stripe or in the app.
+app.post("/api/admin/billing/fee-change", auth, async (req, res) => {
+  if (!isAdminUser(req.user)) return res.status(404).json({ error: "Not found." });
+  const b = req.body || {};
+  const out = await subCompliance.announceFeeChange(db, {
+    planKey: String(b.planKey || ""), newAmount: b.newAmount, effectiveAt: String(b.effectiveAt || ""),
+    adminId: req.user.id, base: mailer.publicBase(req), dryRun: b.confirm !== true,
+  });
+  res.status(out.ok ? 200 : 400).json(out);
 });
 
 app.post("/api/subscribe/cancel", auth, async (req, res) => {
@@ -2611,6 +2630,7 @@ async function boot() {
     console.error("Founding backfill failed:", err && err.message);
   }
   try { ticketRefresh.start({ getDb: () => db }); } catch (err) { console.error("ticket refresh failed to start:", err && err.message); }
+  try { complianceJobs.start({ getDb: () => db, moderation }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);

@@ -9,6 +9,8 @@
 
 const crypto = require("crypto");
 const plusPlans = require("./plus-plans");
+const subCompliance = require("./subscription-compliance");
+const mailer = require("./email");
 
 const ACTIVE_STATUSES = new Set(["active", "trialing"]);
 const KEEP_STATUSES = new Set(["active", "trialing", "past_due", "paused"]);
@@ -204,10 +206,18 @@ function publicPlans(config, { ios = false, hidePurchases = false, priceDetails 
 function publicBillingForUser(user, config, { ios = false, hidePurchases = false } = {}) {
   const hide = Boolean(ios || hidePurchases);
   const hasCustomer = Boolean(user && user.stripe_customer_id);
+  const hasSub = Boolean(user && user.stripe_subscription_id);
+  const live = hasSub && ["active", "trialing", "past_due"].includes(String((user && user.subscription_status) || ""));
   return {
     paymentsEnabled: Boolean(config.enabled) && !hide,
     managed: Boolean(config.enabled) && hasCustomer && !hide,
     status: user && user.subscription_status ? String(user.subscription_status) : null,
+    cancelable: Boolean(config.enabled) && live && !hide && !Number(user.sub_cancel_at_period_end),
+    cancelAtPeriodEnd: Boolean(user && Number(user.sub_cancel_at_period_end)),
+    periodEnd: (user && user.sub_period_end) || null,
+    trialEnd: (user && user.sub_trial_end) || null,
+    priceKey: (user && user.sub_price_key) || null,
+    inRefundWindow: live && !hide ? subCompliance.inCancelWindow(user) : false,
   };
 }
 
@@ -360,7 +370,7 @@ async function handleStripeEvent(db, event, config) {
   const obj = event && event.data && event.data.object;
   if (!type || !obj) return { ok: false, reason: "invalid_event" };
   if (type === "checkout.session.completed") return applyCheckoutSession(db, obj, config);
-  if (type === "customer.subscription.updated" || type === "customer.subscription.deleted") {
+  if (type === "customer.subscription.created" || type === "customer.subscription.updated" || type === "customer.subscription.deleted") {
     return applySubscriptionEvent(db, obj, config);
   }
   if (type === "invoice.payment_failed") return applyInvoicePaymentFailed(db, obj, config);
@@ -438,6 +448,35 @@ async function cancelStripeForUser(user, config) {
   }
 }
 
+// Keeps renewal/trial dates in sync for the reminder emails and sends the
+// retainable confirmation (terms + how to cancel) once checkout completes.
+async function afterStripeEvent(db, event, result, config, { env = process.env, mail = mailer } = {}) {
+  const type = event && event.type;
+  const obj = event && event.data && event.data.object;
+  if (!obj || !result || !result.userId) return;
+  if (/^customer\.subscription\./.test(type)) {
+    await subCompliance.syncFromStripe(db, result.userId, obj, config.prices);
+    return;
+  }
+  if (type === "checkout.session.completed") {
+    const stripe = getStripe(config);
+    const subId = typeof obj.subscription === "string" ? obj.subscription : obj.subscription && obj.subscription.id;
+    if (stripe && subId && stripe.subscriptions && stripe.subscriptions.retrieve) {
+      try { await subCompliance.syncFromStripe(db, result.userId, await stripe.subscriptions.retrieve(subId), config.prices); } catch (err) { console.error("Stripe subscription sync failed:", err && err.message); }
+    }
+    const user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(result.userId);
+    const consent = await db.prepare(`SELECT * FROM subscription_consents WHERE user_id=? ORDER BY id DESC LIMIT 1`).get(result.userId);
+    const key = (obj.metadata && obj.metadata.priceKey) || (user && user.sub_price_key) || "plus_monthly";
+    const fallback = subCompliance.termsFor(key, { trialDays: 0, env });
+    const terms = consent && consent.terms_text
+      ? Object.assign({}, fallback || {}, { lines: String(consent.terms_text).split("\n") })
+      : fallback;
+    if (!user || !terms) return;
+    const base = String(env.KANDI_PUBLIC_URL || "https://raveheart.app").replace(/\/$/, "");
+    await subCompliance.sendNotice(db, { user, kind: "confirmation", periodKey: String(obj.id || subId || Date.now()), msg: subCompliance.confirmationMessage({ terms, base, env }), env, mail });
+  }
+}
+
 function createWebhookHandler(getDb) {
   return async function webhookHandler(req, res) {
     const config = getConfig();
@@ -462,6 +501,7 @@ function createWebhookHandler(getDb) {
       if (result && result.reason === "user_not_found") {
         console.error("Stripe webhook user not found for event", event.type, event.id || "");
       }
+      try { await afterStripeEvent(getDb(), event, result, config); } catch (err) { console.error("Stripe compliance hook failed:", err && err.message); }
       return res.json({ received: true });
     } catch (err) {
       console.error("Stripe webhook handler failed:", err && err.message);
@@ -520,6 +560,13 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
     if (!priceId) {
       return res.status(400).json({ error: "That plan is not available yet.", code: "price_unavailable" });
     }
+    // ROSCA / Cal. B&P 17602: the terms were shown next to the button and the member
+    // ticked the (unchecked by default) consent box. No consent, no checkout.
+    const trialForTerms = key === "founding_monthly" && plusPlans.foundingRateEligible(req.user) ? (foundingTrialDays(req.user) || 0) : 0;
+    const terms = subCompliance.termsFor(key, { trialDays: trialForTerms });
+    if (!subCompliance.consentGiven(req.body)) {
+      return res.status(400).json({ error: "Please read the subscription terms and tick the box to agree before checkout.", code: "consent_required", terms });
+    }
     const origin = requestOrigin(req, config);
     if (!origin) {
       return res.status(500).json({ error: "Could not build a checkout return URL." });
@@ -549,10 +596,49 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
       if (!session || !session.url) {
         return res.status(502).json({ error: "Checkout could not be started. Try again in a moment." });
       }
+      try { await subCompliance.recordConsent(getDb(), { user: req.user, terms, req, store: "stripe", sessionId: session.id }); } catch (err) { console.error("consent record failed:", err && err.message); }
       return res.json({ url: session.url, id: session.id });
     } catch (err) {
       console.error("Stripe checkout session failed:", err && err.message);
       return res.status(502).json({ error: "Checkout could not be started. Try again in a moment." });
+    }
+  });
+
+  // The full offer terms for the plan the member picked, shown next to the buy button.
+  app.get("/api/billing/terms", auth, async (req, res) => {
+    if (shouldHidePurchases(req)) return res.status(403).json({ error: blockedMessage(req), code: "plus_coming_soon" });
+    const plan = req.query.plan === "founding" || req.query.interval === "founding" ? "founding" : "plus";
+    const key = planKey(plan, req.query.interval || "monthly");
+    const trialDays = key === "founding_monthly" && plusPlans.foundingRateEligible(req.user) ? (foundingTrialDays(req.user) || 0) : 0;
+    const terms = subCompliance.termsFor(key, { trialDays });
+    if (!terms) return res.status(400).json({ error: "Unknown plan." });
+    res.json({ terms });
+  });
+
+  // Online cancellation: one tap, no retention step, confirmation on screen and by email.
+  app.post("/api/billing/cancel", auth, async (req, res) => {
+    if (shouldHidePurchases(req)) return res.status(403).json({ error: blockedMessage(req), code: "plus_coming_soon" });
+    const config = getConfig();
+    const db = getDb();
+    const user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
+    if (!config.enabled || !user || !user.stripe_subscription_id) {
+      return res.status(400).json({ error: "There's no paid membership to cancel.", code: "no_subscription" });
+    }
+    try {
+      const out = await subCompliance.cancelMembership(db, {
+        user, stripe: getStripe(config), config,
+        base: requestOrigin(req, config) || "https://raveheart.app",
+        alertAdmin: async (text) => {
+          const to = String(process.env.REPORT_ALERT_EMAIL || require("./contact").contactEmail()).trim();
+          try { if (mailer.canSend()) await mailer.sendMail({ to, subject: "Raveheart: refund needed", text, html: "<p>" + text + "</p>", tag: "refund-alert" }); } catch (_) {}
+          console.error("[billing]", text);
+        },
+      });
+      const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
+      return res.json(Object.assign({}, out, { user: publicUser(fresh, { billing: publicBillingForUser(fresh, config, { ios: isIos(req), hidePurchases: shouldHidePurchases(req) }) }) }));
+    } catch (err) {
+      console.error("Stripe cancel failed:", err && err.message);
+      return res.status(502).json({ error: "We couldn't cancel right now. Try again, or email " + require("./contact").contactEmail() + " and we'll cancel it for you." });
     }
   });
 
@@ -638,6 +724,7 @@ module.exports = {
   loadPriceDetails,
   resetPriceCache,
   cancelStripeForUser,
+  afterStripeEvent,
   installStripeBilling,
   mountStripeWebhook,
   createWebhookHandler,

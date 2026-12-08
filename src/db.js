@@ -1157,6 +1157,8 @@ async function migrate(db) {
   await sets_migrate(db);
   await require("./terms").migrateTerms(db);
   await require("./moderation").migrateModeration(db);
+  await require("./subscription-compliance").migrateSubscriptionCompliance(db);
+  await require("./email-prefs").migrateEmailPrefs(db);
   await vibe_drop_show_vibe(db);
 }
 

@@ -221,7 +221,7 @@ function brandFromName(from) {
   return s;
 }
 
-async function sendMail({ to, subject, text, html, tag }, env = process.env) {
+async function sendMail({ to, subject, text, html, tag, headers }, env = process.env) {
   const provider = detectProvider(env);
   const from = brandFromName(String(env.EMAIL_FROM || "").trim());
   if (provider === "none") return { sent: false, provider };
@@ -234,7 +234,7 @@ async function sendMail({ to, subject, text, html, tag }, env = process.env) {
     const data = await fetchJson(String(env.RESEND_API_BASE || "https://api.resend.com").replace(/\/+$/, "") + "/emails", {
       method: "POST",
       headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, text, html, tags: tag ? [{ name: "type", value: tag }] : undefined }),
+      body: JSON.stringify({ from, to: [to], subject, text, html, tags: tag ? [{ name: "type", value: tag }] : undefined, headers: headers || undefined }),
     });
     return { sent: true, provider, id: data && data.id };
   }
@@ -243,7 +243,7 @@ async function sendMail({ to, subject, text, html, tag }, env = process.env) {
     const data = await fetchJson("https://api.postmarkapp.com/email", {
       method: "POST",
       headers: { "X-Postmark-Server-Token": env.POSTMARK_SERVER_TOKEN, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ From: from, To: to, Subject: subject, TextBody: text, HtmlBody: html, Tag: tag, MessageStream: env.POSTMARK_STREAM || "outbound" }),
+      body: JSON.stringify({ From: from, To: to, Subject: subject, TextBody: text, HtmlBody: html, Tag: tag, MessageStream: env.POSTMARK_STREAM || "outbound", Headers: headers ? Object.entries(headers).map(([Name, Value]) => ({ Name, Value })) : undefined }),
     });
     return { sent: true, provider, id: data && data.MessageID };
   }

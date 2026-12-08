@@ -2876,13 +2876,44 @@
     } catch (_) { /* never block the app on this */ }
     finally { significantChangeBusy = false; }
   }
+  // Cal. Civ. 1798.501(d)(1)(A) (AB 1043/AB 1856, from Jan 1, 2027): request the age-range
+  // signal when the app is launched, not only after sign-in. On a launch with nobody signed
+  // in, ask Apple once and keep only the result on this device; it is sent with the first
+  // sign-in or sign-up so the member isn't asked twice (Utah 13-76-202(2) limits re-asks).
+  const AGE_LAUNCH_KEY = "rh_age_launch";
+  function storedLaunchAge() {
+    try {
+      const v = JSON.parse(localStorage.getItem(AGE_LAUNCH_KEY) || "null");
+      if (v && v.status && v.status !== "unavailable" && Date.now() - Number(v.at || 0) < 30 * 86400000) return v;
+    } catch (_) {}
+    return null;
+  }
+  async function requestLaunchAgeSignal() {
+    try {
+      if (!isNativeIos() || state.me || storedLaunchAge() || agePluginPending) return;
+      const plugin = appleAgePlugin();
+      if (!plugin || typeof plugin.requestAgeRange !== "function") return;
+      const native = Promise.resolve(plugin.requestAgeRange({ ageGate: 18 }));
+      agePluginPending = native;
+      const r = await native.finally(() => { agePluginPending = null; });
+      if (r && r.status) {
+        const keep = { status: r.status, lowerBound: r.lowerBound, upperBound: r.upperBound, declaration: r.declaration, reason: r.reason, at: Date.now(), source: "launch" };
+        try { localStorage.setItem(AGE_LAUNCH_KEY, JSON.stringify(keep)); } catch (_) {}
+      }
+    } catch (_) { /* never block the sign-in screen */ }
+  }
   async function syncAppleAgeCheck(opts) {
     opts = opts || {};
     if (!isNativeIos() || !state.me) return;
     if (!opts.force && !shouldRequestAppleAge(state.me)) { syncSignificantChange(); return; }
     const plugin = appleAgePlugin();
     let result;
-    if (agePluginPending || (agePluginHungThisLaunch && !opts.force)) {
+    const launch = !opts.force ? storedLaunchAge() : null;
+    if (launch) {
+      result = Object.assign({}, launch);
+      delete result.at; delete result.source;
+      try { localStorage.removeItem(AGE_LAUNCH_KEY); } catch (_) {}
+    } else if (agePluginPending || (agePluginHungThisLaunch && !opts.force)) {
       // Already waiting on (or stuck in) the native sheet this launch; don't stack another.
       return;
     } else if (!plugin || typeof plugin.requestAgeRange !== "function") {
@@ -3166,6 +3197,7 @@
       clearTimeout(slow1); clearTimeout(slow2); state.bootSlow = 0;
       state.view = e && e.status === 401 ? "auth" : "offline";
       if (state.view === "auth" && isAdminPath()) { state.pendingAdmin = true; state.pendingAdminSection = adminSectionFromPath(); }
+      if (state.view === "auth") setTimeout(() => { requestLaunchAgeSignal(); }, 800);
       state.err = state.view === "offline" ? (e.message || "Can't reach Raveheart right now.") : "";
       render();
       return;
@@ -3209,6 +3241,9 @@
         if (state.view === "app") state.overlay = { type: "purchased" };
       }
       history.replaceState({}, "", location.pathname || "/");
+    } else if (state.view === "app" && qs.get("open") === "membership" && !hidePurchases()) {
+      history.replaceState({}, "", "/");
+      state.overlay = { type: "membership" };
     } else if (state.view === "app" && (qs.get("post") || qs.get("u"))) {
       history.replaceState({}, "", "/");
       try {
@@ -4021,7 +4056,19 @@
         <button type="button" class="btn primary" style="margin-top:14px" data-act="close">Back to Raveheart</button>`;
     } else if (canBuy) {
       const label = pending === "founding" ? "Continue to checkout at the founding rate" : "Continue to checkout";
-      cta = `<button type="button" class="btn primary" style="margin-top:18px" data-act="buy">${label}</button>
+      const t = state.billingTerms && state.billingTerms.forPlan === pending ? state.billingTerms.terms : null;
+      if (!t) quiet(loadBillingTerms(pending));
+      const agreed = Boolean(state.billingConsent && state.billingConsent === pending && t);
+      cta = `<div class="card sub-terms" data-testid="sub-terms" style="margin-top:16px;text-align:left">
+          <div class="label" style="margin:0 0 6px">Subscription terms</div>
+          ${t ? `<ul style="margin:0;padding-left:18px">${t.lines.map((l) => `<li class="tiny" style="margin:4px 0;color:var(--text)">${esc(l)}</li>`).join("")}</ul>
+          <p class="tiny" style="margin-top:8px">Full details: <a href="/terms#subscriptions" target="_blank" rel="noopener">Terms</a> · <a href="/refund-policy" target="_blank" rel="noopener">Refund policy</a></p>` : `<p class="tiny">Loading the terms…</p>`}
+        </div>
+        <label class="sub-consent" style="display:flex;gap:10px;align-items:flex-start;margin-top:12px;text-align:left">
+          <input type="checkbox" data-act="sub-consent" data-id="${esc(pending)}" data-testid="sub-consent" ${agreed ? "checked" : ""} ${t ? "" : "disabled"} style="margin-top:3px;width:20px;height:20px;accent-color:var(--orange)" />
+          <span class="tiny" style="color:var(--text)">I agree to these terms, including automatic renewal${t && t.trial ? " after the free trial" : ""} at ${t ? esc(t.price) + " " + esc(t.period) : "the price shown"} until I cancel.</span>
+        </label>
+        <button type="button" class="btn primary" style="margin-top:14px" data-act="buy" data-testid="buy" ${agreed ? "" : "disabled aria-disabled=\"true\""}>${label}</button>
         ${me.billing && me.billing.managed ? `<button type="button" class="btn ghost" style="margin-top:8px" data-act="manage-billing">Manage membership</button>` : ""}
         <p class="tiny" style="text-align:center;margin-top:10px">Secure checkout is handled by Stripe. Cancel anytime from Settings.</p>`;
     } else {
@@ -4039,6 +4086,43 @@
       </div></div>`;
   }
 
+  async function loadBillingTerms(pending) {
+    const key = pending || "monthly";
+    if (state.billingTermsLoading === key) return;
+    state.billingTermsLoading = key;
+    try {
+      const q = key === "founding" ? "plan=founding&interval=founding" : "plan=plus&interval=" + encodeURIComponent(key);
+      const data = await api("/api/billing/terms?" + q);
+      if (data && data.terms) { state.billingTerms = { forPlan: key, terms: data.terms }; render(); }
+    } catch (_) { /* the buy button stays disabled */ }
+    finally { state.billingTermsLoading = null; }
+  }
+  function viewMembership(o) {
+    const b = (state.me && state.me.billing) || {};
+    const fmt = (iso) => formatPlusUntil(iso);
+    const back = `<button class="icon-btn" data-act="close" aria-label="Back">‹</button>`;
+    let body;
+    if (o.done) {
+      const d = o.done;
+      body = `<h2 class="h2" style="margin:8px 0">Membership canceled</h2>
+        <p class="sub" data-testid="cancel-done">${d.refunded ? "You canceled within 3 business days, so we refunded your payment in full." : (d.refundPending ? "You canceled within 3 business days, so you'll get a full refund within 10 days." : (d.endsAt ? "You won't be charged again. You keep Raveheart+ until " + esc(fmt(d.endsAt)) + "." : "You won't be charged again."))}</p>
+        <p class="tiny" style="margin-top:8px">We emailed you a confirmation.</p>
+        <button type="button" class="btn primary" style="margin-top:16px" data-act="close">Done</button>`;
+    } else if (o.confirm) {
+      body = `<h2 class="h2" style="margin:8px 0">Cancel Raveheart+?</h2>
+        <p class="sub">${b.inRefundWindow ? "You're within 3 business days of subscribing, so this ends Raveheart+ now and refunds your payment in full." : (b.status === "trialing" ? "Your free trial ends now and you won't be charged." : "Renewal turns off now. You keep Raveheart+ until " + esc(fmt(b.periodEnd) || "the end of your paid period") + ".")}</p>
+        <button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="cancel-membership-confirm" data-testid="cancel-confirm">Cancel membership</button>
+        <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="close">Go back</button>`;
+    } else {
+      const status = b.cancelAtPeriodEnd ? "Canceled. Access ends " + esc(fmt(b.periodEnd)) + "." : (b.status === "trialing" ? "Free trial until " + esc(fmt(b.trialEnd)) + ", then it renews automatically." : (b.periodEnd ? "Renews automatically on " + esc(fmt(b.periodEnd)) + "." : "Active."));
+      body = `<h2 class="h2" style="margin:8px 0">Your membership</h2>
+        <p class="sub">${status}</p>
+        ${b.cancelable ? `<button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="cancel-membership" data-testid="cancel-membership">Cancel membership</button>` : ""}
+        ${b.managed ? `<button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="manage-billing">Payment method and receipts</button>` : ""}
+        <p class="tiny" style="margin-top:12px">Cancel anytime here. Within 3 business days of subscribing you get a full refund. <a href="/refund-policy">Refund policy</a></p>`;
+    }
+    return `<div class="overlay top-pad"><div class="header"><div class="left">${back}<span style="font-weight:600">Membership</span></div></div><div class="scroll pad">${body}</div></div>`;
+  }
   function paymentsEnabled() {
     if (hidePurchases()) return false;
     if (state.me && state.me.billing && state.me.billing.paymentsEnabled) return true;
@@ -4727,6 +4811,7 @@
     </div></div>`;
   }
 
+  const CONTACT_EMAIL = "raveheart.app@gmail.com";
   // Utah Online Dating Safety Act (Utah Code 13-67-103/104). Same text as /safety.
   const NO_SCREENING_NOTICE = "Raveheart does not conduct criminal background screening of its members. We don't run criminal record or sex offender registry checks on anyone, so a selfie badge is not a background check.";
   const SAFETY_SECTIONS = [
@@ -4791,22 +4876,28 @@
     const ack = !o.fromSettings;
     return `<div class="overlay top-pad"><div class="header"><div class="left">${ack ? "" : `<button class="icon-btn" data-act="close" aria-label="Back">‹</button>`}<span style="font-weight:600">Safety awareness</span></div></div>
       <div class="scroll pad">
-        <p class="sub">Please read this before you start meeting people. You can find it any time in Settings → Safety tips, or at raveheart.app/safety.</p>
+        <p class="sub">Please read this before you start meeting people. You can find it any time in Settings → Safety tips, or at <a href="/safety" target="_blank" rel="noopener" data-testid="safety-link">raveheart.app/safety</a>.</p>
         ${safetySectionsHtml()}
         <button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="open-misconduct">Report misconduct</button>
         ${ack ? `<button type="button" class="btn primary" style="margin-top:10px;width:100%" data-act="ack-safety-notice">I've read this</button>` : `<button type="button" class="btn ghost" style="margin-top:10px;width:100%" data-act="close">Close</button>`}
       </div></div>`;
+  }
+  function fraudWhen(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    try { return d.toLocaleString("en-US", { timeZone: "America/Denver", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " Mountain Time"; } catch (_) { return d.toISOString(); }
   }
   function viewFraudNotice(o) {
     const n = o.notice || {};
     return `<div class="overlay top-pad"><div class="header"><div class="left"><span style="font-weight:600">Safety notice</span></div></div>
       <div class="scroll pad"><div class="invite-card">
         <h2 class="h2" style="font-size:22px">An account you messaged was banned for fraud</h2>
-        <p class="sub" style="margin-top:10px">We banned <strong>@${esc(n.bannedUsername || "")}</strong> (member ID ${esc(String(n.bannedId || ""))}) because we believe there is a significant risk it was trying to get money from members through fraud. You received and answered a message from this account.</p>
+        <p class="sub" style="margin-top:10px">We banned <strong>@${esc(n.bannedUsername || "")}</strong> (member ID ${esc(String(n.bannedId || ""))}) because we believe there is a significant risk it was trying to get money from members through fraud. You exchanged messages with this account${n.lastMessageAt ? ". The most recent message between you was sent or received on " + esc(fraudWhen(n.lastMessageAt)) : ""}.</p>
         <p class="sub" style="margin-top:8px">This account may have been using a false identity or attempting to defraud members.</p>
         <p class="sub" style="margin-top:8px"><strong>Never send money or personal financial information to another member</strong>, even if they say it's an emergency.</p>
         <p class="sub" style="margin-top:8px"><a href="${esc(n.helpUrl || "https://consumer.ftc.gov/articles/what-know-about-romance-scams")}" target="_blank" rel="noopener">How to avoid online dating fraud</a> · <a href="/safety">Safety tips</a></p>
         <p class="tiny" style="margin-top:8px">If you sent money, contact your bank and report it at reportfraud.ftc.gov and ic3.gov.</p>
+        <p class="tiny" style="margin-top:8px">Questions? Contact Raveheart customer service at <a href="mailto:${esc(n.contactEmail || CONTACT_EMAIL)}">${esc(n.contactEmail || CONTACT_EMAIL)}</a> or <a href="/support">Support</a>.</p>
         <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-fraud-notice" data-id="${esc(String(n.id || ""))}">Got it</button>
       </div></div></div>`;
   }
@@ -5187,7 +5278,7 @@
       </div>`;
     }).join("");
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Reports queue</span></div></div>
-      <div class="scroll pad">${sectionBar}${tabBar}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the Utah fraud-ban notice to members who answered this account.</p>${list}</div></div>`;
+      <div class="scroll pad">${sectionBar}${tabBar}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it.</p>${list}</div></div>`;
   }
 
   function viewAdminVerify() {
@@ -6516,6 +6607,7 @@
       </div>
       ${plusRow ? `<div class="label">Subscription</div><div class="set-group">
         ${plusRow}
+        ${!hidePurchases() && (billingFlags.cancelable || billingFlags.cancelAtPeriodEnd) ? row("open-membership", "Membership", billingFlags.cancelAtPeriodEnd ? "Canceled · access ends " + esc(formatPlusUntil(billingFlags.periodEnd)) : "Renewal, cancel anytime", 'data-testid="membership-row"') : ""}
       </div>` : ""}
       <div class="label">Community</div><div class="set-group">
         ${row("open-invite", "Invite friends", inviteSettingsSub(p))}
@@ -7380,6 +7472,7 @@
     if (o.type === "paywall" || o.type === "upgrade") {
       return viewUpgrade();
     }
+    if (o.type === "membership") return viewMembership(o);
         if (o.type === "purchased") {
       return `<div class="overlay"><div class="match-wrap">${beads(8, "lg")}<h2>You're in.</h2>
         <p class="sub">Raveheart+ is on. Unlimited likes, see who likes you, filters and rewinds are ready.</p>
@@ -9195,7 +9288,7 @@
         const action = el.getAttribute("data-action");
         const fraud = el.getAttribute("data-fraud") === "1";
         const note = String(state.drafts["reportNote" + id] || "").trim();
-        if (action === "ban" && !window.confirm(fraud ? "Ban this account for fraud? Members who answered its messages will get a fraud notice." : "Ban this account? They will be signed out and hidden from everyone.")) return;
+        if (action === "ban" && !window.confirm(fraud ? "Ban this account for fraud? Everyone who messaged it or got a message from it will get a fraud notice." : "Ban this account? They will be signed out and hidden from everyone.")) return;
         try {
           const r = await api("/api/admin/reports/" + id, { method: "POST", body: { action, note, fraud } });
           toast(action === "dismiss" ? "Report dismissed." : (action === "warn" ? "Warning sent." : (action === "ban" ? "Account banned" + (fraud ? " · fraud notices sent: " + (r.fraudNotices || 0) : "") + "." : "Report reopened.")));
@@ -9870,14 +9963,26 @@
         const allowed = { monthly: 1, "3mo": 1, "6mo": 1, yearly: 1, founding: 1 };
         state.billing = allowed[id] ? id : "monthly";
         state.pendingPlan = id === "founding" ? "founding" : "plus";
+        state.billingConsent = null;
         render(); return;
       }
       if (act === "pick-plan") { state.pendingPlan = id; render(); return; }
+      if (act === "sub-consent") { state.billingConsent = state.billingConsent === id ? null : id; render(); return; }
+      if (act === "open-membership") { state.overlay = { type: "membership", returnTo: state.overlay }; render(); return; }
+      if (act === "cancel-membership") { state.overlay = { type: "membership", confirm: true, returnTo: state.overlay && state.overlay.returnTo }; render(); return; }
+      if (act === "cancel-membership-confirm") {
+        if (hidePurchases()) return;
+        const data = await api("/api/billing/cancel", { method: "POST", body: {} });
+        if (data && data.user) state.me = data.user;
+        state.overlay = { type: "membership", done: data, returnTo: state.overlay && state.overlay.returnTo };
+        render(); return;
+      }
       if (act === "buy") {
         if (hidePurchases() || !paymentsEnabled()) { state.overlay = { type: "upgrade", reason: "upgrade" }; render(); return; }
-        const interval = state.billing === "founding" ? "founding" : state.billing;
+        const interval = state.billing === "founding" ? "founding" : (state.billing || "monthly");
         const plan = interval === "founding" ? "founding" : "plus";
-        const data = await api("/api/billing/checkout", { method: "POST", body: { plan, interval } });
+        if (state.billingConsent !== (state.billing || "monthly")) { toast("Tick the box to agree to the subscription terms first.", "warn"); return; }
+        const data = await api("/api/billing/checkout", { method: "POST", body: { plan, interval, consent: true } });
         if (data && data.url) { location.href = data.url; return; }
         throw new Error("Checkout could not be started.");
       }

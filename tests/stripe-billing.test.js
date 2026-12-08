@@ -407,10 +407,20 @@ describe("HTTP routes", () => {
       assert.equal(androidPortal.status, 403);
       assert.ok(!androidPortal.json.url);
 
-      const webCheckout = await call("/api/billing/checkout", {
+      // Checkout needs the subscription terms box ticked (Civ. 1694.2 / Bus. & Prof. 17602 consent).
+      const noConsent = await call("/api/billing/checkout", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: { plan: "plus", interval: "monthly" },
+      });
+      assert.equal(noConsent.status, 400);
+      assert.equal(noConsent.json.code, "consent_required");
+      assert.match(noConsent.json.terms.text, /You, the buyer, may cancel this agreement/);
+
+      const webCheckout = await call("/api/billing/checkout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: { plan: "plus", interval: "monthly", consent: true },
       });
       assert.equal(webCheckout.status, 200);
       assert.equal(webCheckout.json.url, "https://checkout.stripe.com/c/pay/cs_test");
@@ -556,7 +566,7 @@ describe("HTTP routes", () => {
 
     function checkout(body, userId) {
       return new Promise((resolve, reject) => {
-        const payload = Buffer.from(JSON.stringify(body));
+        const payload = Buffer.from(JSON.stringify(Object.assign({ consent: true }, body)));
         const req = http.request({
           hostname: "127.0.0.1",
           port,
