@@ -58,6 +58,18 @@ describe("Stripe dating-services public policy pages", () => {
     assert.match(html, /illegal drugs/);
   });
 
+  test("acceptable use policy has Boston's zero-tolerance CSAE and sexual violence sections (Stripe)", () => {
+    const html = readPublic("acceptable-use.html");
+    assert.match(html, /<h2>Zero tolerance: child sexual exploitation and abuse<\/h2>/);
+    assert.match(html, /Raveheart prohibits child sexual exploitation and abuse \(CSAE\) of any kind\./);
+    assert.match(html, /drawn, AI-generated or 'looks like a minor' content/);
+    assert.match(html, /National Center for Missing &amp; Exploited Children \(NCMEC\)/);
+    assert.match(html, /<h2>Zero tolerance: sexual violence<\/h2>/);
+    assert.match(html, /including at meetups and events arranged through Raveheart/);
+    assert.match(html, /\(report them at <a href="\/report-image">raveheart\.app\/report-image<\/a>\)/);
+    assert.match(html, /RAINN hotline \(1-800-656-4673\)/);
+  });
+
   test("privacy policy lists email collected at signup", () => {
     const html = readPublic("privacy.html");
     assert.match(html, /email address/);
