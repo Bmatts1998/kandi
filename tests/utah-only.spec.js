@@ -70,6 +70,8 @@ test("signup: a non-Utah city is refused with the Utah message, nothing is creat
   await openSignup(page);
   const u = "ut_out_" + (Date.now() % 100000);
   await fillSignupExceptCity(page, u);
+  // The small "Utah only" hint sits next to the "Where do you live?" label.
+  await expect(page.locator('.label', { hasText: "Where do you live?" }).locator('[data-testid="utah-hint"]')).toHaveText("Utah only");
   const inp = page.locator('[data-city-input="signup"]');
   await inp.fill("austin, tx");
   await page.locator('[data-city-results="signup"] [data-act="city-pick"][data-label="Austin, TX"]').first().click();
@@ -120,6 +122,8 @@ test("profile edit: changing the home city to somewhere outside Utah is blocked"
   await apiSignup(page, u, "Provo, UT");
   await openEditProfile(page);
   await expect(page.locator('[data-city-input="edit"]')).toHaveValue("Provo, UT");
+  // The small "Utah only" hint sits next to the "Home city" label.
+  await expect(page.locator('.label', { hasText: "Home city" }).locator('[data-testid="utah-hint"]')).toHaveText("Utah only");
   await typeEditCity(page, "los angeles");
   await page.locator('[data-city-results="edit"] [data-act="city-pick"][data-label="Los Angeles, CA"]').first().click();
   await expect(page.locator('[data-city-err="edit"]')).toContainText(MSG);

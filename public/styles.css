@@ -1078,3 +1078,11 @@ body.sp-dock-on #app { padding-bottom: 130px; }
 .showing-line { padding: 4px 16px 8px; font-size: 14px; color: var(--muted); }
 .showing-line strong { color: var(--text, #fff); font-weight: 700; }
 .link-btn { background: none; border: 0; padding: 6px 2px; min-height: 32px; color: var(--orange2); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+/* Utah-only hint next to the city field (signup + Edit Profile), Dec 7 2026 */
+.utah-hint {
+  display: inline-block; margin-left: 8px; padding: 2px 7px; vertical-align: 1px;
+  border: 1px solid rgba(255, 92, 0, .38); border-radius: 999px;
+  color: #ff8a1a; font-size: 10px; font-weight: 600; letter-spacing: .06em; line-height: 1.4;
+  opacity: .85;
+}

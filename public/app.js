@@ -5506,7 +5506,7 @@
         <label class="label" for="f-dob" style="margin-top:16px">Date of birth</label>
         <input id="f-dob" data-field="dateOfBirth" type="date" aria-label="Date of birth" autocomplete="bday" value="${esc(state.drafts.dateOfBirth || "")}" style="margin-top:8px" max="${esc(maxAdultDob())}" />
         <p class="tiny" style="margin-top:6px">You must be 18 or older. We calculate your age from your birthday.</p>
-        <div class="label" style="margin-top:16px">Where do you live?</div>
+        <div class="label" style="margin-top:16px">Where do you live?<span class="utah-hint" data-testid="utah-hint">Utah only</span></div>
         ${signupCityHtml()}
         <div class="pick-block">${iAmHtml(state.drafts.gender || "", state.drafts.genderMore, "signup")}</div>
         <div class="pick-block">${showMeHtml(state.drafts.showMe || "", "signup")}</div>
@@ -6589,7 +6589,7 @@
       <div class="label" style="margin-top:12px">Birthday</div>
       <input data-field="editDob" type="date" value="${esc(state.drafts.editDob || "")}" />
       <p class="tiny">Used to confirm you're 18+.</p>
-      <div class="label" style="margin-top:12px">Home city</div>
+      <div class="label" style="margin-top:12px">Home city<span class="utah-hint" data-testid="utah-hint">Utah only</span></div>
       ${cityPickerHtml("edit")}
       <div class="label" style="margin-top:12px">Bio</div>
       <textarea data-field="editBio" placeholder="A little about you...">${esc(state.drafts.editBio || "")}</textarea>`);
