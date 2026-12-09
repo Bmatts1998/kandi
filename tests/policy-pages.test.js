@@ -115,7 +115,8 @@ describe("Stripe dating-services public policy pages", () => {
     const html = readPublic("law-enforcement.html");
     assert.match(html, /raveheart\.app@gmail\.com/);
     assert.match(html, /valid legal process/i);
-    assert.match(html, /subpoena, court order, or search warrant/i);
+    assert.match(html, /To obtain subscriber records, law enforcement must present a search warrant issued by a court upon probable cause \(Utah Code 77-23c-104\)\./);
+    assert.doesNotMatch(html, /subpoena/i);
     assert.match(html, /emergency involving death or serious bodily harm/i);
     assert.match(html, /call 911/);
   });
