@@ -5533,7 +5533,7 @@
         : "";
       const selfieCol = r.selfieUrl
         ? `<div class="admin-ph selfie" style="background-image:url('${esc(r.selfieUrl)}')"></div>`
-        : `<div class="admin-ph selfie admin-ph-empty"><span class="tiny">No selfie yet</span></div>`;
+        : `<div class="admin-ph selfie admin-ph-empty"><span class="tiny">${r.selfieDeleted ? "Selfie deleted after 30 days" : "No selfie yet"}</span></div>`;
       return `<div class="admin-verify-card">
         <div class="nm">${esc(r.name || "")} <span class="muted">@${esc(r.username || "")}</span></div>
         <p class="tiny" style="margin-top:4px">${facts}${r.at && r.status !== "unverified" ? (facts ? " · " : "") + "Selfie " + esc(fmtDay(r.at)) : ""}</p>

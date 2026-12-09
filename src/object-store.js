@@ -264,6 +264,22 @@ async function deleteObject(key) {
   }
 }
 
+// Like deleteObject, but a failure throws (a missing object counts as deleted) and the key is never logged.
+// The selfie retention job needs to know whether the file is really gone before it clears the stored reference.
+async function deleteObjectStrict(key) {
+  if (!key) return;
+  const cfg = config();
+  if (!cfg.enabled) throw new Error("Object storage is not configured.");
+  try {
+    await request(cfg, { method: "DELETE", key });
+  } catch (err) {
+    if (err.status === 404) return;
+    const e = new Error("object-store delete failed" + (err.status ? " (" + err.status + ")" : ""));
+    e.status = err.status;
+    throw e;
+  }
+}
+
 async function deleteKeys(keys) {
   const list = Array.from(new Set((keys || []).filter(Boolean)));
   for (const key of list) await deleteObject(key);
@@ -366,6 +382,7 @@ module.exports = {
   getObject,
   headObject,
   deleteObject,
+  deleteObjectStrict,
   deleteKeys,
   applyBucketCors,
   applyBucketCorsOnce,

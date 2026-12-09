@@ -52,6 +52,7 @@ const policyPages = require("./policy-pages");
 const ticketLinks = require("./ticket-links");
 const ticketRefresh = require("./ticket-refresh");
 const complianceJobs = require("./compliance-jobs");
+const selfieRetention = require("./selfie-retention");
 const takedownLib = require("./takedown");
 const banMessage = require("./ban-message");
 const emailPrefs = require("./email-prefs");
@@ -2706,6 +2707,7 @@ async function boot() {
   try { ticketRefresh.start({ getDb: () => db }); } catch (err) { console.error("ticket refresh failed to start:", err && err.message); }
   try { takedown.start(); } catch (err) { console.error("takedown jobs failed to start:", err && err.message); }
   try { complianceJobs.start({ getDb: () => db, moderation }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
+  try { selfieRetention.start({ getDb: () => db }); } catch (err) { console.error("selfie retention failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);

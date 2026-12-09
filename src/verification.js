@@ -172,10 +172,12 @@ async function migrateVerification(db) {
   if (db.driver === "postgres") {
     await db.exec("ALTER TABLE verification_requests ADD COLUMN IF NOT EXISTS selfie_key TEXT");
     await db.exec("ALTER TABLE verification_requests ADD COLUMN IF NOT EXISTS selfie_storage TEXT");
+    await db.exec("ALTER TABLE verification_requests ADD COLUMN IF NOT EXISTS selfie_deleted_at TEXT");
   } else {
     for (const sql of [
       "ALTER TABLE verification_requests ADD COLUMN selfie_key TEXT",
       "ALTER TABLE verification_requests ADD COLUMN selfie_storage TEXT",
+      "ALTER TABLE verification_requests ADD COLUMN selfie_deleted_at TEXT",
     ]) { try { await db.exec(sql); } catch (_) { /* exists */ } }
   }
   try {
@@ -301,10 +303,12 @@ function installVerification({ app, getDb, auth, upload, deleteAccount }) {
   app.get("/api/verification/photo/:id", auth, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id < 1) return res.status(404).json({ error: "Not found." });
-    const row = await db().prepare(`SELECT id, user_id, selfie_data, selfie_mime, selfie_key FROM verification_requests WHERE id=?`).get(id);
+    const row = await db().prepare(`SELECT id, user_id, selfie_data, selfie_mime, selfie_key, selfie_deleted_at FROM verification_requests WHERE id=?`).get(id);
     if (!row) return res.status(404).json({ error: "Not found." });
     const mine = Number(row.user_id) === Number(req.user.id);
     if (!mine && !isAdminUser(req.user)) return res.status(404).json({ error: "Not found." });
+    // Selfies are removed 30 days after review (src/selfie-retention.js); the request and badge stay.
+    if (row.selfie_deleted_at) return res.status(410).json({ error: "Selfie deleted after 30 days.", deleted: true });
     if (row.selfie_key && objectStore.enabled()) {
       const signed = objectStore.presignGet(row.selfie_key, { expires: 10 * 60 });
       res.setHeader("Cache-Control", "private, max-age=60");
@@ -337,7 +341,7 @@ function installVerification({ app, getDb, auth, upload, deleteAccount }) {
     };
   }
 
-  const LIST_COLS = `v.id, v.user_id, v.pose, v.status, v.created_at, v.reviewed_at, v.reason, v.reviewer_id,
+  const LIST_COLS = `v.id, v.user_id, v.pose, v.status, v.created_at, v.reviewed_at, v.reason, v.reviewer_id, v.selfie_deleted_at,
     u.username, u.name, u.age, u.home_location, u.photos, u.verified_at, u.verification_status, u.verification_required,
     u.verification_gate, u.created_at AS created_at_user, r.username AS reviewer_username`;
 
@@ -377,7 +381,8 @@ function installVerification({ app, getDb, auth, upload, deleteAccount }) {
         reviewedAt: r.reviewed_at,
         reviewer: r.reviewer_username || null,
         reason: r.reason || "",
-        selfieUrl: "/api/verification/photo/" + Number(r.id),
+        selfieUrl: r.selfie_deleted_at ? "" : "/api/verification/photo/" + Number(r.id),
+        selfieDeleted: Boolean(r.selfie_deleted_at),
       })),
     });
   });
