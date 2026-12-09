@@ -1,6 +1,7 @@
 "use strict";
 
 const { resolveEvent, setRsvp, listUpcomingForProfile } = require("./meetup");
+const screeningNotice = require("./screening-notice");
 
 function publicShowCard(e) {
   if (!e) return null;
@@ -90,7 +91,7 @@ function installShowInvites({ app, getDb, auth, publicUser, blockedSet, broadcas
     res.json({ show: publicShowCard(ev), signedIn });
   });
 
-  app.post("/api/events/:id/invite", auth, async (req, res) => {
+  app.post("/api/events/:id/invite", auth, screeningNotice.memberComms(), async (req, res) => {
     if (!rateOk("inv:" + req.user.id, 30, 3600000)) {
       return res.status(429).json({ error: "That's a lot of invites. Try again in a bit." });
     }
@@ -140,7 +141,7 @@ function installShowInvites({ app, getDb, auth, publicUser, blockedSet, broadcas
     res.json({ ok: true, message: msg, to: other ? { id: other.id, name: other.name, username: other.username } : { id: otherId } });
   });
 
-  app.post("/api/events/invites/:messageId/respond", auth, async (req, res) => {
+  app.post("/api/events/invites/:messageId/respond", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.messageId);
     if (!Number.isInteger(id)) return res.status(400).json({ error: "Invite not found." });
     const row = await db().prepare(`SELECT * FROM messages WHERE id=? AND attach_type='show_invite'`).get(id);

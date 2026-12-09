@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const screeningNotice = require("./screening-notice");
 const { normalizePhoto, savePhotoFile } = require("./photo");
 const { contentRejected } = require("./content-filter");
 const { eventIsListed } = require("./event-end");
@@ -464,7 +465,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     res.json({ ok: true });
   });
 
-  app.post("/api/groups/:id/join", auth, async (req, res) => {
+  app.post("/api/groups/:id/join", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     const crew = await getCrew(id);
     if (!crew) return res.status(404).json({ error: "Crew not found." });
@@ -517,7 +518,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     res.json({ ok: true, left: true });
   });
 
-  app.post("/api/groups/:id/invite", auth, async (req, res) => {
+  app.post("/api/groups/:id/invite", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     const mem = await memberRow(id, req.user.id);
     if (!mem) return res.status(403).json({ error: "Join this crew before you tag friends." });
@@ -592,7 +593,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     res.json({ people });
   });
 
-  app.post("/api/groups/:id/requests/:rid/accept", auth, async (req, res) => {
+  app.post("/api/groups/:id/requests/:rid/accept", auth, screeningNotice.memberComms(), async (req, res) => {
     const crewId = Number(req.params.id);
     const rid = Number(req.params.rid);
     const reqRow = await db().prepare(`SELECT * FROM crew_requests WHERE id=? AND crew_id=?`).get(rid, crewId);
@@ -682,7 +683,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     res.json({ messages });
   });
 
-  app.post("/api/groups/:id/messages", auth, async (req, res) => {
+  app.post("/api/groups/:id/messages", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     const mem = await memberRow(id, req.user.id);
     if (!mem) return res.status(403).json({ error: "Join this crew to chat." });

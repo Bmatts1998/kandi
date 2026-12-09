@@ -23,6 +23,7 @@
 const mailer = require("./email");
 const contact = require("./contact");
 const objectStore = require("./object-store");
+const screeningNotice = require("./screening-notice");
 
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
 const FRAUD_HELP_URL = "https://consumer.ftc.gov/articles/what-know-about-romance-scams";
@@ -685,8 +686,12 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
   app.post("/api/me/notices", auth, async (req, res) => {
     const body = req.body || {};
     const at = nowIso();
+    // Utah 13-67-103 notice: a versioned ack must match the current version (409 otherwise,
+    // nothing saved). An unversioned ack from an old build is stored as v1.
+    const stale = screeningNotice.checkAckVersion(body);
+    if (stale) return res.status(stale.status).json(stale.body);
     if (body.safety) await db().prepare(`UPDATE users SET safety_notice_at=COALESCE(safety_notice_at, ?) WHERE id=?`).run(at, req.user.id);
-    if (body.screening) await db().prepare(`UPDATE users SET screening_notice_at=COALESCE(screening_notice_at, ?) WHERE id=?`).run(at, req.user.id);
+    if (body.screening) await screeningNotice.recordAck(db(), req.user, body, req);
     if (body.warning) await db().prepare(`UPDATE users SET warn_seen_at=? WHERE id=?`).run(at, req.user.id);
     if (body.fraudNoticeId) await db().prepare(`UPDATE fraud_notices SET seen_at=? WHERE id=? AND user_id=?`).run(at, Number(body.fraudNoticeId), req.user.id);
     if (body.beta) await require("./beta-notice").markSeen(db(), req.user.id);
@@ -726,6 +731,8 @@ async function publicNotices(user, moderation) {
   return {
     safetyNoticeAt: (user && user.safety_notice_at) || null,
     screeningNoticeAt: (user && user.screening_notice_at) || null,
+    // Server text and whether the guard will ask for it (src/screening-notice.js).
+    screeningNotice: screeningNotice.publicScreeningNotice(user),
     warning: user && user.warned_at && !user.warn_seen_at ? { at: user.warned_at, note: user.warn_note || "" } : null,
     fraudNotices: user && moderation ? await moderation.fraudNoticesFor(user.id) : [],
     significantChange: user && user.significant_change_id ? { id: user.significant_change_id, status: user.significant_change_status || "", at: user.significant_change_at || null } : null,

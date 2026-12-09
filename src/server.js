@@ -77,6 +77,7 @@ const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
 const pushLib = require("./push");
 const moderationLib = require("./moderation");
+const screeningNotice = require("./screening-notice");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -133,7 +134,8 @@ for (const method of ["get", "post", "put", "delete", "patch"]) {
   const orig = app[method].bind(app);
   app[method] = (...args) => {
     if (method === "get" && args.length === 1) return orig(...args); // app.get(setting)
-    return orig(...args.map((fn) => (typeof fn === "function" && fn.length < 4
+    // The screening-notice guard is synchronous and stays unwrapped so the route-coverage test can see it.
+    return orig(...args.map((fn) => (typeof fn === "function" && fn.length < 4 && !fn.screeningGuard
       ? function wrapped(req, res, next) {
           try {
             const out = fn(req, res, next);
@@ -1467,7 +1469,7 @@ async function maybeMatch(fromId, toId, kind) {
   return await db.prepare(`SELECT * FROM matches WHERE id=?`).get(Number(info.lastInsertRowid));
 }
 
-app.post("/api/like", auth, async (req, res) => {
+app.post("/api/like", auth, screeningNotice.memberComms({ selfieGate: blockIfSelfieRequired }), async (req, res) => {
   const toId = Number(req.body.userId);
   const targetType = req.body.type === "prompt" ? "prompt" : "photo";
   const targetId = String(req.body.targetId || "0");
@@ -1616,7 +1618,7 @@ app.get("/api/matches", auth, async (req, res) => {
 });
 
 
-app.post("/api/matches/:id/meet", auth, async (req, res) => {
+app.post("/api/matches/:id/meet", auth, screeningNotice.memberComms(), async (req, res) => {
   const match = await db.prepare(`SELECT * FROM matches WHERE id=?`).get(Number(req.params.id));
   if (!match || (Number(match.a_id) !== Number(req.user.id) && Number(match.b_id) !== Number(req.user.id))) {
     return res.status(404).json({ error: "Match not found." });
@@ -2710,6 +2712,7 @@ async function boot() {
   try { complianceJobs.start({ getDb: () => db, moderation }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
   try { selfieRetention.start({ getDb: () => db }); } catch (err) { console.error("selfie retention failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
+  try { screeningNotice.logBoot(); } catch (_) {}
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);
     try { const ps = push.status(); console.log(`[push] status enabled=${ps.enabled} ios=${ps.ios} android=${ps.android} web=${ps.web} active=${ps.active}`); } catch (_) {}

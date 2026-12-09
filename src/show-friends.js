@@ -25,6 +25,7 @@
 // Blocked people never appear and can't add each other.
 
 const crypto = require("crypto");
+const screeningNotice = require("./screening-notice");
 const { isAdult, resolveEvent } = require("./meetup");
 const { eventKey } = require("./event-key");
 const { eventOverAt, eventIsOver, parseEventTime, nextSixAm } = require("./event-end");
@@ -171,7 +172,7 @@ function installShowFriends({ app, getDb, auth, blockedSet, friendRequests, bloc
     res.json({ ok: true, code, payload: qrPayload(code) });
   });
 
-  app.post("/api/friends/scan", auth, async (req, res) => {
+  app.post("/api/friends/scan", auth, screeningNotice.memberComms({ selfieGate: blockIfSelfieRequired }), async (req, res) => {
     if (!adultOnly(req, res)) return;
     if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
     await ensureTables(db());
@@ -295,7 +296,7 @@ function installShowFriends({ app, getDb, auth, blockedSet, friendRequests, bloc
     res.json({ ok: true, visible: true, visibleUntil: until });
   });
 
-  app.post("/api/events/:id/here-now/add", auth, async (req, res) => {
+  app.post("/api/events/:id/here-now/add", auth, screeningNotice.memberComms({ selfieGate: blockIfSelfieRequired }), async (req, res) => {
     if (!adultOnly(req, res)) return;
     if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
     await ensureTables(db());

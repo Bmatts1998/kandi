@@ -1,5 +1,6 @@
 "use strict";
 const followRules = require("./follow-rules");
+const screeningNotice = require("./screening-notice");
 
 const crypto = require("crypto");
 const { normalizePhoto, sniffImageMime, savePhotoFile, removePhotoFile } = require("./photo");
@@ -381,7 +382,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
     res.json({ ok: true });
   });
 
-  app.post("/api/posts/:id/like", auth, async (req, res) => {
+  app.post("/api/posts/:id/like", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     const post = await db().prepare(`SELECT * FROM posts WHERE id=?`).get(id);
     if (!post) return res.status(404).json({ error: "Post not found." });
@@ -428,7 +429,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
     });
   });
 
-  app.post("/api/posts/:id/comments", auth, async (req, res) => {
+  app.post("/api/posts/:id/comments", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     const text = String(req.body.text || "").trim().slice(0, 500);
     if (!text) return res.status(400).json({ error: "Write a comment." });
@@ -491,7 +492,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
   });
 
   // Follow rule: mutual match, or the person's own share-link token (body.k). Blocks always win.
-  app.post("/api/users/:id/follow", auth, async (req, res) => {
+  app.post("/api/users/:id/follow", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     if (!id || id === Number(req.user.id)) return res.status(400).json({ error: "You can't follow yourself." });
     const user = await db().prepare(`SELECT id, username, share_token, share_follow, is_demo, access_approved FROM users WHERE id=?`).get(id);

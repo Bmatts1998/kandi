@@ -1157,6 +1157,7 @@ async function migrate(db) {
   await sets_migrate(db);
   await require("./terms").migrateTerms(db);
   await require("./moderation").migrateModeration(db);
+  await require("./screening-notice").migrateScreeningNotice(db);
   await require("./takedown").migrateTakedown(db);
   await require("./invite-only").migrateInviteOnly(db);
   await require("./beta-notice").migrateBetaNotice(db);

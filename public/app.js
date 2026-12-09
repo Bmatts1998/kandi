@@ -2288,7 +2288,46 @@
     e.network = true;
     return e;
   }
+  // Utah 13-67-103: member-to-member requests the server guards until the no-background-screening
+  // notice is acknowledged (src/screening-notice.js). The client list is UX only; the server enforces.
+  const SCREENING_GUARDED_PATHS = [
+    /^\/api\/chats\/[^/]+$/, /^\/api\/chats\/[^/]+\/disappear$/,
+    /^\/api\/groups\/[^/]+\/(messages|invite|join)$/, /^\/api\/groups\/[^/]+\/requests\/[^/]+\/accept$/,
+    /^\/api\/posts\/[^/]+\/(comments|like)$/, /^\/api\/users\/[^/]+\/follow$/, /^\/api\/stories\/[^/]+\/reply$/,
+    /^\/api\/like$/, /^\/api\/friends\/request$/, /^\/api\/friends\/scan$/, /^\/api\/events\/[^/]+\/here-now\/add$/,
+    /^\/api\/events\/[^/]+\/invite$/, /^\/api\/events\/invites\/[^/]+\/respond$/, /^\/api\/matches\/[^/]+\/meet$/,
+    /^\/api\/trades\/offers\/[^/]+\/(join|event|ready)$/, /^\/api\/show-crew\/[^/]+\/(note|pins)$/,
+  ];
+  function screeningGuardedRequest(path, method, opts) {
+    if (method !== "POST") return false;
+    const p = String(path || "").split("?")[0];
+    if (/^\/api\/friends\/requests\/[^/]+\/respond$/.test(p)) {
+      const b = opts && opts.body;
+      return Boolean(b && typeof b === "object" && (b.accept === true || b.accept === "true" || b.response === "accept"));
+    }
+    return SCREENING_GUARDED_PATHS.some((re) => re.test(p));
+  }
+  // Shared wrapper: shows the notice before a guarded request when the server says it's needed,
+  // and if the server still answers 403 screening_notice_required, shows the server's notice,
+  // records the acknowledgement, and retries the original request once.
   async function api(path, opts) {
+    opts = opts || {};
+    const method = String(opts.method || "GET").toUpperCase();
+    if (state.me && screeningGuardedRequest(path, method, opts) && screeningNoticeRequired()) {
+      const ok = await askScreeningNotice(null);
+      if (!ok) { const e = new Error("Please read the safety notice first."); e.status = 403; e.data = { code: "screening_notice_required" }; throw e; }
+    }
+    try {
+      return await apiCore(path, opts);
+    } catch (err) {
+      if (err && err.status === 403 && err.data && err.data.code === "screening_notice_required" && state.me && !opts.screeningRetried) {
+        const ok = await askScreeningNotice(err.data.notice || null);
+        if (ok) return apiCore(path, Object.assign({}, opts, { screeningRetried: true }));
+      }
+      throw err;
+    }
+  }
+  async function apiCore(path, opts) {
     opts = opts || {};
     const method = String(opts.method || "GET").toUpperCase();
     const isForm = typeof FormData !== "undefined" && opts.body instanceof FormData;
@@ -4957,7 +4996,10 @@
       }
       if (state.me && state.me.notices) {
         if (body.safety) state.safetyNoticeDeferred = true;
-        if (body.screening) state.me.notices.screeningNoticeAt = state.me.notices.screeningNoticeAt || "local";
+        if (body.screening) {
+          state.me.notices.screeningNoticeAt = state.me.notices.screeningNoticeAt || "local";
+          if (state.me.notices.screeningNotice) state.me.notices.screeningNotice = Object.assign({}, state.me.notices.screeningNotice, { required: false });
+        }
         if (body.warning) state.me.notices.warning = null;
         if (body.fraudNoticeId) state.me.notices.fraudNotices = (state.me.notices.fraudNotices || []).filter((x) => Number(x.id) !== Number(body.fraudNoticeId));
         if (body.beta) state.me.notices.betaNotice = null;
@@ -5052,7 +5094,7 @@
   function screeningSheetHtml() {
     return `<div class="sheet-bg over-chat" data-testid="before-you-message"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Before you message"><div class="grab"></div>
       <h2 class="h2" style="font-size:22px">Before you message</h2>
-      <p class="sub"><strong>${esc(NO_SCREENING_NOTICE)}</strong></p>
+      <p class="sub"><strong>${esc(currentScreeningText())}</strong></p>
       <p class="sub" style="margin-top:8px">Keep personal details private at first, never send money, and meet in public. Block and report anyone who makes you uncomfortable.</p>
       <p class="tiny" style="margin-top:8px"><a href="/safety">Read the full safety tips</a></p>
       <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-act="ack-screening-notice">I understand</button></div></div>`;
@@ -5095,7 +5137,61 @@
   }
   function needsScreeningNotice() {
     const n = meNotices();
-    return Boolean(state.me && state.me.notices && !n.screeningNoticeAt);
+    if (!(state.me && state.me.notices)) return false;
+    return Boolean(!n.screeningNoticeAt || (n.screeningNotice && n.screeningNotice.required));
+  }
+  // The server's notice (version + text) is the source of truth; the local constant is a fallback.
+  function currentScreeningNotice() {
+    return state.screeningNoticeServer || meNotices().screeningNotice || null;
+  }
+  function currentScreeningText() {
+    const n = currentScreeningNotice();
+    return (n && n.text) || NO_SCREENING_NOTICE;
+  }
+  function screeningNoticeRequired() {
+    const n = meNotices().screeningNotice;
+    return Boolean(n && n.required);
+  }
+  let screeningWaiters = [];
+  function askScreeningNotice(notice) {
+    if (notice && notice.text) state.screeningNoticeServer = notice;
+    state.screeningSheet = true;
+    render();
+    return new Promise((resolve) => { screeningWaiters.push(resolve); });
+  }
+  function settleScreeningWaiters(ok) {
+    const list = screeningWaiters;
+    screeningWaiters = [];
+    for (const r of list) { try { r(ok); } catch (_) {} }
+  }
+  function screeningClientBuild() {
+    return (isNativeIos() ? "ios" : isNativeAndroid() ? "android" : "web") + " sn1";
+  }
+  // Returns "ok", "stale" (the version moved: the new notice is showing), or "failed".
+  async function ackScreeningNotice() {
+    const n = currentScreeningNotice();
+    const body = { screening: true, clientBuild: screeningClientBuild() };
+    if (n && n.version) body.screeningVersion = n.version;
+    try {
+      const data = await apiCore("/api/me/notices", { method: "POST", body });
+      if (data && data.notices && state.me) state.me.notices = data.notices;
+      state.screeningNoticeServer = null;
+      return "ok";
+    } catch (err) {
+      if (err && err.status === 409 && err.data && err.data.notice) {
+        state.screeningNoticeServer = err.data.notice;
+        if (state.me && state.me.notices) state.me.notices.screeningNotice = { version: err.data.notice.version, text: err.data.notice.text, required: true };
+        return "stale";
+      }
+      if (err && err.data && err.data.code === "terms_required") {
+        state.noticeAcksPendingTerms = Object.assign({}, state.noticeAcksPendingTerms, body);
+      }
+      if (state.me && state.me.notices) {
+        state.me.notices.screeningNoticeAt = state.me.notices.screeningNoticeAt || "local";
+        if (state.me.notices.screeningNotice) state.me.notices.screeningNotice = Object.assign({}, state.me.notices.screeningNotice, { required: false });
+      }
+      return "failed";
+    }
   }
 
   function viewVerify() {
@@ -8459,10 +8555,13 @@
     }
     if (act === "ack-screening-notice") {
       state.screeningSheet = false; render();
-      await ackNotice({ screening: true });
+      const acked = await ackScreeningNotice();
+      if (acked === "stale") { state.screeningSheet = true; render(); return; }
+      const hadWaiters = screeningWaiters.length > 0;
+      settleScreeningWaiters(acked === "ok");
       const sent = await resumeFirstSend();
       if (sent) toast("Sent. Thanks for reading.");
-      else if (!state.termsSendBox && !state.screeningSheet) toast("Thanks. You can message now.");
+      else if (!hadWaiters && !state.termsSendBox && !state.screeningSheet) toast("Thanks. You can message now.");
       render(); return;
     }
     if (act === "ack-safety-notice") {

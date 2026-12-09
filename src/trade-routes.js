@@ -4,6 +4,7 @@
 // and keep it on their profiles. Free for everyone (including iOS).
 
 const crypto = require("crypto");
+const screeningNotice = require("./screening-notice");
 const { contentRejected } = require("./content-filter");
 const KD = require("./kandi-design");
 const { eventIsOver, overAtIso } = require("./event-end");
@@ -479,7 +480,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     res.json({ offer });
   });
 
-  app.post("/api/trades/offers/:ref/join", auth, async (req, res) => {
+  app.post("/api/trades/offers/:ref/join", auth, screeningNotice.memberComms(), async (req, res) => {
     await expireStale(db());
     const row = await getOffer(db(), req.params.ref);
     if (!row) return res.status(404).json({ error: "That trade code isn't active. Ask them to open PLUR Trade again." });
@@ -518,7 +519,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     res.json({ offer });
   });
 
-  app.post("/api/trades/offers/:ref/event", auth, async (req, res) => {
+  app.post("/api/trades/offers/:ref/event", auth, screeningNotice.memberComms(), async (req, res) => {
     await expireStale(db());
     const row = await getOffer(db(), req.params.ref);
     if (!row) return res.status(404).json({ error: "Trade not found." });
@@ -543,7 +544,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     res.json({ offer: await shapeOffer(db(), fresh, req.user.id, publicUser, blockedSet) });
   });
 
-  app.post("/api/trades/offers/:ref/ready", auth, async (req, res) => {
+  app.post("/api/trades/offers/:ref/ready", auth, screeningNotice.memberComms(), async (req, res) => {
     await expireStale(db());
     const row = await getOffer(db(), req.params.ref);
     if (!row) return res.status(404).json({ error: "Trade not found." });

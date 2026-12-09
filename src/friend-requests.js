@@ -10,6 +10,7 @@
 // locked and demo accounts are never shown or reachable.
 
 const { isAdult } = require("./meetup");
+const screeningNotice = require("./screening-notice");
 const mailer = require("./email");
 const followRules = require("./follow-rules");
 const demoHide = require("./demo-hide");
@@ -201,7 +202,7 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     return m;
   }
 
-  app.post("/api/friends/request", auth, async (req, res) => {
+  app.post("/api/friends/request", auth, screeningNotice.memberComms({ selfieGate: blockIfSelfieRequired }), async (req, res) => {
     await ensureTables();
     if (blockIfSelfieRequired && blockIfSelfieRequired(req, res)) return;
     const me = req.user;
@@ -223,6 +224,10 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
 
   // Shared by "Add friend", invite codes, Scan to add and Here now. Returns { status, body }.
   async function sendRequest(me, toId, opts) {
+    // Utah 13-67-103: any caller (Add friend, invite code, Scan, Here now) needs the
+    // current screening-notice acknowledgement (and no protective hold).
+    const refused = screeningNotice.checkUser(me);
+    if (refused) return refused;
     await ensureTables();
     toId = Number(toId);
     if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return { status: 400, body: { error: "Pick someone to add." } };
@@ -256,13 +261,19 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     return ok({ state: "pending_out", person: compactPerson(publicUser, other) });
   }
 
-  app.post("/api/friends/requests/:fromId/respond", auth, async (req, res) => {
+  // Accepting creates a match and notifies; declining ends contact and stays open.
+  function isAcceptBody(req) {
+    const b = req.body || {};
+    return Boolean(b.accept === true || b.accept === "true" || b.response === "accept");
+  }
+
+  app.post("/api/friends/requests/:fromId/respond", auth, screeningNotice.memberComms({ selfieGate: blockIfSelfieRequired, when: isAcceptBody }), async (req, res) => {
     await ensureTables();
     const me = req.user;
     const fromId = Number(req.params.fromId);
     const row = Number.isInteger(fromId) ? await requestRow(fromId, me.id) : null;
     if (!row || row.status !== "pending") return res.status(404).json({ error: "That request isn't there anymore." });
-    const accept = Boolean(req.body && (req.body.accept === true || req.body.accept === "true" || req.body.response === "accept"));
+    const accept = isAcceptBody(req);
     if (!accept) {
       await db().prepare(`UPDATE friend_requests SET status='declined', responded_at=? WHERE from_id=? AND to_id=?`).run(new Date().toISOString(), fromId, me.id);
       return res.json({ ok: true, state: "declined" });

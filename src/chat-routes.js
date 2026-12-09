@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("fs");
+const screeningNotice = require("./screening-notice");
 const path = require("path");
 const crypto = require("crypto");
 const multer = require("multer");
@@ -304,7 +305,7 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     });
   });
 
-  app.post("/api/chats/:userId", auth, maybeChatUpload, async (req, res) => {
+  app.post("/api/chats/:userId", auth, screeningNotice.memberComms({ selfieGate }), maybeChatUpload, async (req, res) => {
     const otherId = Number(req.params.userId);
     if (typeof selfieGate === "function" && selfieGate(req, res)) return;
     const match = await requireMatch(req, res, otherId);
@@ -432,7 +433,7 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     res.json({ ok: true, deletedIds: ids });
   });
 
-  app.post("/api/chats/:userId/disappear", auth, async (req, res) => {
+  app.post("/api/chats/:userId/disappear", auth, screeningNotice.memberComms(), async (req, res) => {
     const otherId = Number(req.params.userId);
     const match = await requireMatch(req, res, otherId);
     if (!match) return;

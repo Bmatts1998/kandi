@@ -1,6 +1,7 @@
 "use strict";
 
 const { contentRejected } = require("./content-filter");
+const screeningNotice = require("./screening-notice");
 
 const fs = require("fs");
 const path = require("path");
@@ -384,7 +385,7 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     res.json({ ok: true });
   });
 
-  app.post("/api/stories/:id/reply", auth, async (req, res) => {
+  app.post("/api/stories/:id/reply", auth, screeningNotice.memberComms(), async (req, res) => {
     const id = Number(req.params.id);
     const text = String((req.body && req.body.text) || "").trim().slice(0, 1000);
     const replyBad = contentRejected(text);

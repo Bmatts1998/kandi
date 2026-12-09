@@ -92,6 +92,7 @@
 //   POST /api/show-crew/stop-all                                   stop every share I have, wipe GPS
 
 const crypto = require("crypto");
+const screeningNotice = require("./screening-notice");
 const { resolveEvent, isAdult } = require("./meetup");
 
 const TZ = "America/Denver";
@@ -885,7 +886,7 @@ function installShowCrew(ctx) {
     res.json(out);
   });
 
-  app.post("/api/show-crew/:eventId/note", auth, async (req, res) => {
+  app.post("/api/show-crew/:eventId/note", auth, screeningNotice.memberComms(), async (req, res) => {
     const ev = await loadActive(req, res);
     if (!ev) return;
     const note = clip(req.body && req.body.note, MAX_NOTE);
@@ -1073,7 +1074,7 @@ function installShowCrew(ctx) {
     res.json(await snapshot(req, ev));
   });
 
-  app.post("/api/show-crew/:eventId/pins", auth, async (req, res) => {
+  app.post("/api/show-crew/:eventId/pins", auth, screeningNotice.memberComms(), async (req, res) => {
     const ev = await loadActive(req, res);
     if (!ev) return;
     const b = req.body || {};
