@@ -354,7 +354,7 @@ function allowedWhileUnverified(req) {
   return false;
 }
 
-// Under-18 accounts (from Apple's Declared Age Range) can only load their
+// Under-18 accounts (from Apple's Declared Age Range or Google Play Age Signals) can only load their
 // profile, submit a new age check, log out, or delete the account.
 function allowedWhileAgeBlocked(req) {
   const p = String(req.originalUrl || req.url || "").split("?")[0];
@@ -799,7 +799,8 @@ app.post("/api/age-check", auth, async (req, res) => {
     user: publicUser(user, selfBillingExtra(user, req)),
   };
   if (payload.blocked) {
-    return res.status(403).json(Object.assign({ error: "Raveheart is 18+. Apple's age check shows this Apple ID is under 18, so this account can't be used.", code: "age_blocked" }, payload));
+    const who = parsed.provider === "google_play" ? "Google Play's age check shows this Google account is under 18" : "Apple's age check shows this Apple ID is under 18";
+    return res.status(403).json(Object.assign({ error: "Raveheart is 18+. " + who + ", so this account can't be used.", code: "age_blocked" }, payload));
   }
   res.json(payload);
 });

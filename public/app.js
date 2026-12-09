@@ -2846,8 +2846,21 @@
       return (cap.Plugins && cap.Plugins.DeclaredAgeRange) || null;
     } catch (_) { return null; }
   }
+  // Android: Google Play Age Signals (native plugin PlayAgeSignals, mobile/plugins/play-age-signals).
+  // Same requestAgeRange() shape as the iOS plugin; results go to the same POST /api/age-check
+  // with provider "google_play".
+  function playAgePlugin() {
+    try {
+      const cap = window.Capacitor;
+      if (!cap) return null;
+      return (cap.Plugins && cap.Plugins.PlayAgeSignals) || null;
+    } catch (_) { return null; }
+  }
+  function ageProvider() { return isNativeAndroid() && !isNativeIos() ? "google_play" : "apple"; }
+  function agePlugin() { return ageProvider() === "google_play" ? playAgePlugin() : appleAgePlugin(); }
+  function isNativeAgeApp() { return isNativeIos() || isNativeAndroid(); }
   function shouldRequestAppleAge(me) {
-    if (!isNativeIos() || !me) return false;
+    if (!isNativeAgeApp() || !me) return false;
     const ac = me.ageCheck || {};
     if (ac.locked || ac.status === "under18" || ac.status === "over18") return false;
     // Never checked, declined, or unavailable/timed out: ask again on each new launch.
@@ -2862,6 +2875,8 @@
     if (data && data.user) state.me = Object.assign({}, state.me || {}, data.user);
     else if (data && data.ageCheck && state.me) state.me.ageCheck = data.ageCheck;
     if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
+    // Ambiguous Google Play result: the account is held for selfie review (blocking selfie screen).
+    if (data && data.ageCheck && data.ageCheck.status === "review" && state.me && state.me.selfie && state.me.selfie.blocked) { render(); return; }
     syncSignificantChange();
   }
   // Apple Significant Change API (PermissionKit / Declared Age Range, iOS 26.4+).
@@ -2903,23 +2918,23 @@
   }
   async function requestLaunchAgeSignal() {
     try {
-      if (!isNativeIos() || state.me || storedLaunchAge() || agePluginPending) return;
-      const plugin = appleAgePlugin();
+      if (!isNativeAgeApp() || state.me || storedLaunchAge() || agePluginPending) return;
+      const plugin = agePlugin();
       if (!plugin || typeof plugin.requestAgeRange !== "function") return;
       const native = Promise.resolve(plugin.requestAgeRange({ ageGate: 18 }));
       agePluginPending = native;
       const r = await native.finally(() => { agePluginPending = null; });
       if (r && r.status) {
-        const keep = { status: r.status, lowerBound: r.lowerBound, upperBound: r.upperBound, declaration: r.declaration, reason: r.reason, at: Date.now(), source: "launch" };
+        const keep = { status: r.status, lowerBound: r.lowerBound, upperBound: r.upperBound, declaration: r.declaration, reason: r.reason, provider: r.provider || ageProvider(), at: Date.now(), source: "launch" };
         try { localStorage.setItem(AGE_LAUNCH_KEY, JSON.stringify(keep)); } catch (_) {}
       }
     } catch (_) { /* never block the sign-in screen */ }
   }
   async function syncAppleAgeCheck(opts) {
     opts = opts || {};
-    if (!isNativeIos() || !state.me) return;
+    if (!isNativeAgeApp() || !state.me) return;
     if (!opts.force && !shouldRequestAppleAge(state.me)) { syncSignificantChange(); return; }
-    const plugin = appleAgePlugin();
+    const plugin = agePlugin();
     let result;
     const launch = !opts.force ? storedLaunchAge() : null;
     if (launch) {
@@ -2931,7 +2946,7 @@
       return;
     } else if (!plugin || typeof plugin.requestAgeRange !== "function") {
       if (!opts.force && state.me.ageCheck && state.me.ageCheck.status === "unavailable") return;
-      result = { status: "unavailable", reason: "plugin_missing" };
+      result = { status: "unavailable", reason: "plugin_missing", provider: ageProvider() };
     } else {
       try {
         // Never let a stuck native sheet freeze login or app start: stop waiting after 6s,
@@ -2953,16 +2968,16 @@
             new Promise((resolve) => { timer = setTimeout(() => {
               timedOut = true;
               agePluginHungThisLaunch = true;
-              resolve({ status: "unavailable", reason: "plugin_timeout" });
+              resolve({ status: "unavailable", reason: "plugin_timeout", provider: ageProvider() });
             }, 6000); }),
           ]);
         } finally { clearTimeout(timer); }
       } catch (_) {
-        result = { status: "unavailable", reason: "plugin_error" };
+        result = { status: "unavailable", reason: "plugin_error", provider: ageProvider() };
       }
     }
     try {
-      const data = await api("/api/age-check", { method: "POST", body: result || { status: "unavailable", reason: "empty" } });
+      const data = await api("/api/age-check", { method: "POST", body: result || { status: "unavailable", reason: "empty", provider: ageProvider() } });
       applyAgeCheckResult(data);
     } catch (err) {
       if (err && err.data && err.data.code === "age_blocked") applyAgeCheckResult(err.data);
@@ -4846,7 +4861,7 @@
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       <h2 class="h2" style="margin-top:18px">Raveheart is 18+</h2>
-      <p class="sub">Apple's age check shows this Apple ID is under 18, so this account can't be used on Raveheart.</p>
+      <p class="sub">${me.ageCheck && me.ageCheck.provider === "google_play" ? "Google Play's age check shows this Google account is under 18" : "Apple's age check shows this Apple ID is under 18"}, so this account can't be used on Raveheart.</p>
       <p class="tiny" style="margin-top:8px">If you think that's a mistake, email <a href="mailto:raveheart.app@gmail.com?subject=Age%20check%20review%20%40${encodeURIComponent(me.username || "")}" style="color:var(--muted)">raveheart.app@gmail.com</a> from the email on this account and our team will review it.</p>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
@@ -9367,7 +9382,7 @@
         state.ageCheckBusy = true; state.err = ""; render();
         try {
           await syncAppleAgeCheck({ force: true });
-          if (isAgeBlocked(state.me)) state.info = "Apple still shows this Apple ID as under 18.";
+          if (isAgeBlocked(state.me)) state.info = (state.me.ageCheck && state.me.ageCheck.provider === "google_play") ? "Google Play still shows this Google account as under 18." : "Apple still shows this Apple ID as under 18.";
         } catch (err) {
           state.err = (err && err.message) || "Couldn't check your age just now.";
         }

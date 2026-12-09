@@ -118,6 +118,20 @@ Apple will review a store build against the [App Review Guidelines](https://deve
 
 **Other listing must-haves.** Support URL (can be the same host, or `/privacy` until a support page exists). A real support email in App Store Connect. Accurate screenshots from an iPhone (black + neon orange UI). No placeholder “lorem ipsum” in the listing. Export compliance: HTTPS only, so usually the standard exemption applies.
 
+## Play Age Signals (Android)
+
+Raveheart is 18+. On Android the app asks Google Play for an age range through the [Play Age Signals API](https://developer.android.com/google/play/age-signals/overview) (`com.google.android.play:age-signals:0.0.6`, beta) and mirrors the iOS Declared Age Range behavior. A small local Capacitor 7 plugin lives at `mobile/plugins/play-age-signals` (JS name `PlayAgeSignals`, same `requestAgeRange()` shape as the iOS plugin). The web app posts the result to `POST /api/age-check` with `provider: "google_play"`. Only the status, the age range bounds for 18+ and under-18 results, a short reason, and the provider are stored, never a birthdate or exact age.
+
+| Play result | Sent as | What happens |
+| --- | --- | --- |
+| Shared, `ageLower` 18+ (not supervised) | `sharing` 18+ | `over18` |
+| Shared, `ageUpper` under 18 (includes supervised minors, even with a pending approval) | `sharing` under 18 | `under18`: account blocked and kept, sticky, only an admin clears it (same as iOS) |
+| `NOT_SHARED` | `declined` | Usable, unverified; the 18+ birthdate and selfie review stay the baseline; asked again next launch |
+| `VERIFICATION_REQUIRED`, any API error (Play Store missing or old, network, app not installed from Play, etc.) | `unavailable` | Same as iOS unavailable |
+| Unknown sharing status, shared with no range, supervised account that isn't a minor, `significantChangeStatus` pending or declined, or an open band under 18 | `review` | Restricted, not banned: the existing "verification required" selfie gate is switched on (the admin "Require selfie" flag) until an admin approves the selfie |
+
+Play Console: the "Age signals" page is where Play's own settings live. Do **not** set custom age ranges unless 18 is one of the minimum ages; otherwise the top band is not "18+" and those users go to `review`. The API only answers for builds installed from Google Play. Re-check limits and logging are not built yet (held for Q1 2027).
+
 ## Android (optional, cheap)
 
 The same Capacitor project can build an Android App Bundle. Codemagic’s Android workflow in `codemagic.yaml` can sign with a Play upload key (create one in the Codemagic UI; $25 Play Console). Internal testing tracks let Boston install from Play without a full production review.

@@ -85,8 +85,10 @@ describe("Terms: Feedback and Beta testers sections", () => {
   test("no forced re-acceptance: the accepted-terms version is unchanged", () => {
     assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-05");
   });
-  test("service worker bumped to kandi-v93 (not the held kandi-v89)", () => {
-    assert.match(read("public/sw.js"), /const CACHE = "kandi-v93";/);
+  test("service worker version is at least kandi-v93 (never the held kandi-v89)", () => {
+    const m = read("public/sw.js").match(/const CACHE = "kandi-v(\d+)";/);
+    assert.ok(m, "cache name");
+    assert.ok(Number(m[1]) >= 93 && Number(m[1]) !== 89, "kandi-v" + m[1]);
   });
 });
 

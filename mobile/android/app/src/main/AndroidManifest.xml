@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Play Age Signals (com.google.android.play:age-signals) declares minSdk 24 while its docs list Android 6.0
+         (API 23). The app keeps minSdk 23; the PlayAgeSignals plugin skips the API below API 24. -->
+    <uses-sdk tools:overrideLibrary="com.google.android.play.agesignals" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

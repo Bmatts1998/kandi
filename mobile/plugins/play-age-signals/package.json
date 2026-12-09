@@ -1,0 +1,19 @@
+{
+  "name": "@kandi/play-age-signals",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Google Play Age Signals API for the Kandi (Raveheart) Capacitor Android app.",
+  "main": "src/index.js",
+  "files": [
+    "android",
+    "src"
+  ],
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=7.0.0"
+  }
+}
