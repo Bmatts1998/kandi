@@ -4871,7 +4871,7 @@
         <button class="btn ghost" style="margin-top:8px" data-act="invite-delete-close">Keep my account</button>` : `
         <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
         <button class="btn ghost" data-act="invite-delete-open" style="margin-top:8px">Delete my account</button>`}
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
     </div></div>`;
   }
 
@@ -5101,7 +5101,7 @@
         <button class="btn ghost" data-act="verify-change-email" style="margin-top:8px">Send to this email instead</button>
       </details>
       <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
-      <p class="tiny" style="margin-top:16px">@${esc(me.username || "")} · <a href="/support" style="color:var(--muted)">Support</a></p>
+      <p class="tiny" style="margin-top:16px">@${esc(me.username || "")} · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
     </div></div>`;
   }
 
@@ -5819,7 +5819,13 @@
           <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
           <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
         </label>
-        <p class="tiny" style="margin-top:8px">Raveheart does not conduct criminal background screening of its members. Please read our <a href="/safety" target="_blank" rel="noopener">Online Dating Safety Awareness</a> notice. We'll show it again when your account is ready.</p>
+        <details class="signup-safety-card" data-testid="signup-safety-card"${state.signupSafetyOpen ? " open" : ""}>
+          <summary>Online Dating Safety Awareness<span class="signup-safety-chev" aria-hidden="true">›</span></summary>
+          <div class="signup-safety-body">
+            ${safetySectionsHtml()}
+            <p class="tiny" style="margin-top:12px"><a href="/safety" target="_blank" rel="noopener">Read the full safety tips</a></p>
+          </div>
+        </details>
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
         ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
         ${state.drafts.gender && state.drafts.showMe ? "" : `<p class="tiny" style="margin-top:12px">Pick one under "I am" and one under "Show me" to continue.</p>`}
@@ -7540,7 +7546,7 @@
           <button class="btn sm primary" data-act="send-comment">Send</button></div></div></div>`;
     }
     if (o.type === "reportPost") {
-      const reasons = ["Human trafficking / exploitation", "Under 18", "Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"];
+      const reasons = ["Human trafficking / exploitation", "Sexual or dating violence", "Scam or asking for money", "Under 18", "Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"];
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2">Report post</h2>
         ${ncImageLink("post:" + o.postId)}
@@ -11381,6 +11387,11 @@
     e.preventDefault();
     t.click();
   });
+  // Signup safety card: remember whether it's expanded so re-renders (chips, terms box) keep it open.
+  root.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (d && d.matches && d.matches("details.signup-safety-card")) state.signupSafetyOpen = d.open;
+  }, true);
   root.addEventListener("input", (e) => {
     const field = e.target.getAttribute("data-field");
     if (!field) return;

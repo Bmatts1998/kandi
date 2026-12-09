@@ -793,6 +793,15 @@
     .agree-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; text-align: left; color: var(--muted); font-size: 13px; line-height: 1.4; }
     .agree-row input { margin-top: 2px; flex: 0 0 auto; accent-color: #ff5c00; width: 18px; height: 18px; }
     .agree-row a { color: #ff8a1a; }
+
+    /* Signup "Online Dating Safety Awareness" card (Utah 13-67-104(3)): expands in place, no ack recorded. */
+    .signup-safety-card { margin-top: 12px; text-align: left; border: 1px solid rgba(255,92,0,.45); border-radius: 14px; background: #0a0a0a; }
+    .signup-safety-card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; color: #ff8a1a; font-weight: 600; font-size: 15px; }
+    .signup-safety-card > summary::-webkit-details-marker { display: none; }
+    .signup-safety-chev { color: #ff5c00; font-size: 20px; line-height: 1; transition: transform .15s; }
+    .signup-safety-card[open] > summary .signup-safety-chev { transform: rotate(90deg); }
+    .signup-safety-body { padding: 0 14px 14px; border-top: 1px solid var(--line); }
+    .signup-safety-body a { color: #ff8a1a; }
     [data-bg]:not([data-bg-on]) { background-color: #1a1a1a; background-size: cover; background-position: center; }
     img[loading="lazy"] { content-visibility: auto; }
 .video-prep { margin-top: 8px; font-size: 13px; color: #ff8a1a; font-weight: 600; }
