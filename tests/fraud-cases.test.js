@@ -57,7 +57,7 @@ function build(env = {}) {
   const notifyPush = async (uid, payload) => { pushes.push({ uid, payload }); return { sent: 1 }; };
   const mod = moderationLib.createModeration({ getDb: () => db, isAdminUser, notifyPush, publicBase: () => "https://raveheart.app", env: E });
   const fc = fraudLib.createFraudCases({ getDb: () => db, isAdminUser, isFraudResponder, notifyPush, publicBase: () => "https://raveheart.app", env: E, moderation: mod, deleteSessions: async () => {}, now: () => clock });
-  mod.setHooks({ onReport: (row) => fc.maybeOpenFraudCase(row), onDelivery: (d) => fc.onDelivery(d), rerunForCase: (u, t) => fc.rerunForCase(u, t) });
+  mod.setHooks({ onReport: (row) => fc.maybeOpenFraudCase(row), onDelivery: (d) => fc.onDelivery(d), rerunForCase: (u, t) => fc.rerunForCase(u, t), onMatchOnlyHeld: (x) => fc.onMatchOnlyHeld(x) });
   return { mod, fc, E };
 }
 async function events(caseId) { return db.prepare(`SELECT * FROM fraud_case_events WHERE case_id=? ORDER BY id`).all(caseId); }
@@ -240,16 +240,59 @@ describe("fraud cases (Spec A)", () => {
     await db.prepare(`DELETE FROM users WHERE id=?`).run(gone.id);
     const res = await fc.recordBan({ targetId: t.id, fraudRisk: true, note: "scam ring", actorId: 1, caseId: c.id });
     const notified = new Set((await db.prepare(`SELECT user_id FROM fraud_notices WHERE banned_id=?`).all(t.id)).map((x) => Number(x.user_id)));
-    for (const who of [matchedOnly, messaged, crewMate, blocker, unmatched]) assert.ok(notified.has(Number(who.id)), who.username + " notified");
+    // FRAUD_NOTIFY_MATCH_ONLY is unset (off): match-only members are on the frozen list as held, not notified.
+    for (const who of [messaged, crewMate, blocker]) assert.ok(notified.has(Number(who.id)), who.username + " notified");
+    for (const who of [matchedOnly, unmatched]) assert.ok(!notified.has(Number(who.id)), who.username + " held, not notified");
     assert.ok(!notified.has(Number(gone.id)));
     const rec = await db.prepare(`SELECT * FROM fraud_case_recipients WHERE case_id=?`).all(c.id);
     assert.equal(rec.find((x) => Number(x.user_id) === Number(gone.id)).status, "skipped_deleted");
     assert.equal(rec.find((x) => Number(x.user_id) === Number(matchedOnly.id)).source, "match");
     assert.equal(rec.find((x) => Number(x.user_id) === Number(unmatched.id)).source, "match");
     assert.equal(rec.filter((x) => x.status === "active").length, res.notices);
+    for (const who of [matchedOnly, unmatched]) assert.equal(rec.find((x) => Number(x.user_id) === Number(who.id)).status, "held, wording not approved");
+    const held = (await events(c.id)).filter((e) => e.event === "notice_match_only_held").map((e) => Number(JSON.parse(e.detail).recipientId)).sort();
+    assert.deepEqual(held, [matchedOnly.id, unmatched.id].map(Number).sort(), "case log shows the match-only members as held");
+    assert.equal(mail.sent.filter((x) => x.to === matchedOnly.email || x.to === unmatched.email).length, 0, "match-only members not emailed");
+
+    // Alerts at +30m/+2h/+20h/+23h/+24h don't count held match-only members as undelivered.
+    clock += 25 * 3600e3;
+    await fc.fraudCaseSweep(clock);
+    const alertEvs = (await events(c.id)).filter((e) => /^alert_\d/.test(e.event));
+    for (const e of alertEvs) { const d = JSON.parse(e.detail || "{}"); assert.ok(!d.unfinished, e.event + " counts held as unfinished: " + e.detail); }
+
+    // Flag turned on within... (after the deadline here: stays held, nothing auto-sent).
+    const on = build({ FRAUD_NOTIFY_MATCH_ONLY: "on" });
+    await on.fc.fraudCaseSweep(clock);
+    assert.equal(mail.sent.filter((x) => x.to === matchedOnly.email).length, 0, "not auto-sent after the deadline");
+  });
+
+  test("8b. FRAUD_NOTIFY_MATCH_ONLY=on: match-only members are emailed; turning it on inside the window releases held ones", async () => {
+    clock = Date.parse("2026-12-08T20:00:00Z");
+    const on = build({ FRAUD_NOTIFY_MATCH_ONLY: "on" });
+    const t = await user("ron");
+    const mo = await user("rmo"); await match(t, mo);
+    const ms = await user("rms"); const m1 = await match(t, ms); await msg(m1, ms, "hello");
+    const c = await on.fc.openCase({ target: t, source: "manual", reportIds: [], skipAlert: true });
+    await on.fc.recordBan({ targetId: t.id, fraudRisk: true, note: "scam", actorId: 1, caseId: c.id });
+    const e = mail.sent.find((x) => x.to === mo.email);
     // Matched-only: approved Dec 7 wording without the last-message sentence (variants are on hold).
-    const mo = mail.sent.find((x) => x.to === matchedOnly.email);
-    assert.ok(mo && /Raveheart has banned the member/.test(mo.text) && !/You last exchanged/.test(mo.text));
+    assert.ok(e && /Raveheart has banned the member/.test(e.text) && !/You last exchanged/.test(e.text));
+
+    // Held first (flag off), then the flag is turned on inside the 24-hour window: the sweep sends it.
+    const off = build();
+    const t2 = await user("roff");
+    const mo2 = await user("rmo2"); await match(t2, mo2);
+    const c2 = await off.fc.openCase({ target: t2, source: "manual", reportIds: [], skipAlert: true });
+    await off.fc.recordBan({ targetId: t2.id, fraudRisk: true, note: "scam", actorId: 1, caseId: c2.id });
+    let rec = await db.prepare(`SELECT * FROM fraud_case_recipients WHERE case_id=?`).all(c2.id);
+    assert.equal(rec.find((x) => Number(x.user_id) === Number(mo2.id)).status, "held, wording not approved");
+    assert.equal(mail.sent.filter((x) => x.to === mo2.email).length, 0);
+    clock += 2 * 3600e3;
+    await on.fc.fraudCaseSweep(clock);
+    assert.equal(mail.sent.filter((x) => x.to === mo2.email).length, 1, "released and emailed inside the window");
+    rec = await db.prepare(`SELECT * FROM fraud_case_recipients WHERE case_id=?`).all(c2.id);
+    assert.equal(rec.find((x) => Number(x.user_id) === Number(mo2.id)).status, "active");
+    assert.equal((await events(c2.id)).filter((x) => x.event === "notice_match_only_released").length, 1);
   });
 
   test("9. proposed variants A/B carry every required element (stub, test switch only)", () => {

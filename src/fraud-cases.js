@@ -625,6 +625,35 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
     return { ok: true, fraud: true, caseId: Number(c.id), notices: sent ? sent.length : 0, held: sent === null };
   }
 
+  // ---- match-only notices held (FRAUD_NOTIFY_MATCH_ONLY, default off) ----
+  const MATCH_ONLY_HELD = "held, wording not approved";
+  function matchOnlyNoticesOn() { return flagOn(E.FRAUD_NOTIFY_MATCH_ONLY); }
+
+  async function casesForBanned(bannedId, caseId) {
+    if (caseId) { const c = await getCase(caseId); return c ? [c] : []; }
+    const rows = await db().prepare(`SELECT * FROM fraud_cases WHERE target_id=? AND fraud_ban_initiated_at IS NOT NULL ORDER BY id DESC LIMIT 1`).all(Number(bannedId));
+    return rows || [];
+  }
+
+  async function heldEventExists(caseId, recipientId) {
+    const rows = await db().prepare(`SELECT detail FROM fraud_case_events WHERE event='notice_match_only_held' AND (case_id=? OR (case_id IS NULL AND ? IS NULL))`).all(caseId, caseId);
+    return (rows || []).some((e) => { try { return Number(JSON.parse(e.detail || "{}").recipientId) === Number(recipientId); } catch (_) { return false; } });
+  }
+
+  // Called by moderation.fraudBanNotify for each match-only recipient it skipped because
+  // FRAUD_NOTIFY_MATCH_ONLY is off. Marks the frozen-list row held and logs it once.
+  async function onMatchOnlyHeld({ bannedId, caseId = null, recipients = [] }) {
+    const cases = await casesForBanned(bannedId, caseId);
+    for (const h of recipients) {
+      for (const c of cases) {
+        await db().prepare(`UPDATE fraud_case_recipients SET status=? WHERE case_id=? AND user_id=? AND status='active'`).run(MATCH_ONLY_HELD, c.id, h.userId);
+      }
+      const cid = cases.length ? Number(cases[0].id) : null;
+      if (await heldEventExists(cid, h.userId)) continue;
+      await logEvent(cid, "notice_match_only_held", { detail: { bannedId: Number(bannedId), recipientId: Number(h.userId), source: "match", status: MATCH_ONLY_HELD, flag: "FRAUD_NOTIFY_MATCH_ONLY off" } });
+    }
+  }
+
   // Creates and sends the notices for a fraud-ban case from the frozen list. Returns null while a
   // law-enforcement delay holds them.
   async function runCaseNotices(c, t = clockNow()) {
@@ -634,10 +663,19 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
       return null;
     }
     const target = await db().prepare(`SELECT * FROM users WHERE id=?`).get(c.target_id) || { id: c.target_id, username: c.target_username };
-    const rows = (await frozenRecipients(c.id)).filter((r) => r.status === "active");
+    // Held match-only recipients are passed again only once the flag is on (and before the deadline).
+    const release = matchOnlyNoticesOn() && !(c.notice_deadline_at && t >= ms(c.notice_deadline_at));
+    const rows = (await frozenRecipients(c.id)).filter((r) => r.status === "active" || (release && r.status === MATCH_ONLY_HELD));
     const recipients = rows.map((r) => ({ userId: Number(r.user_id), lastMessageAt: r.last_message_at || null, matchedAt: r.matched_at || null, source: r.source }));
     const sent = await moderation.fraudBanNotify(target, { caseId: c.id, deadlineAt: c.notice_deadline_at, recipients, initiatedAt: c.fraud_ban_initiated_at });
     for (const s of sent) await logEvent(c.id, "notice_created", { detail: { recipientId: Number(s.userId), noticeId: s.noticeId, source: s.source, channels: s.channels } });
+    // A held recipient that was released (flag turned on) goes back to active on the frozen list.
+    const heldBefore = new Set(rows.filter((r) => r.status === MATCH_ONLY_HELD).map((r) => Number(r.user_id)));
+    for (const s of sent) {
+      if (!heldBefore.has(Number(s.userId))) continue;
+      await db().prepare(`UPDATE fraud_case_recipients SET status='active' WHERE case_id=? AND user_id=? AND status=?`).run(c.id, s.userId, MATCH_ONLY_HELD);
+      await logEvent(c.id, "notice_match_only_released", { detail: { recipientId: Number(s.userId), noticeId: s.noticeId, flag: "FRAUD_NOTIFY_MATCH_ONLY on" } });
+    }
     await db().prepare(`UPDATE fraud_cases SET notified_at=COALESCE(notified_at, ?) WHERE id=?`).run(nowIso(t), c.id);
     return sent;
   }
@@ -752,6 +790,10 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
       await runCaseNotices(c, t);
       c = await getCase(c.id);
       result.rerun++;
+    } else if (c.notified_at && matchOnlyNoticesOn() && c.notice_deadline_at && t < ms(c.notice_deadline_at)) {
+      // Held match-only recipients are sent once FRAUD_NOTIFY_MATCH_ONLY is turned on, inside the window.
+      const held = (await frozenRecipients(c.id)).some((r) => r.status === MATCH_ONLY_HELD);
+      if (held) { await runCaseNotices(c, t); c = await getCase(c.id); result.rerun++; }
     }
     const steps = [
       ["alert_30m_at", 30, "alert_30m"],
@@ -916,7 +958,7 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
 
   return {
     config: cfg, getCase, activeCaseFor, latestCaseFor, logEvent, maybeOpenFraudCase, openCase, attachReport,
-    freezeRecipients, frozenRecipients, freezeEvidence, placeHold, liftHold, recordBan, runCaseNotices,
+    freezeRecipients, frozenRecipients, freezeEvidence, placeHold, liftHold, recordBan, runCaseNotices, onMatchOnlyHeld,
     fraudCaseSweep, rerunForCase, extendNotice, setLeDelay, closeCase, setPoliceHold,
     onAccountDeleting, onAccountDeleted, recordUnban, onDelivery, onNoticeSeen, notifyBostonOfResponder,
     unfinishedRecipients, alertBoston, isFraudResponder,

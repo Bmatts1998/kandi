@@ -161,7 +161,8 @@ describe("Spec A over HTTP", () => {
     assert.equal(r.data.case.state, "fraud_ban");
     assert.ok(r.data.case.fraudBanInitiatedAt);
     assert.equal((await victim.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 1, "messaged member notified");
-    assert.equal((await matched.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 1, "matched-only member notified");
+    // FRAUD_NOTIFY_MATCH_ONLY unset (off): the match-only member gets no in-app notice and is logged as held.
+    assert.equal((await matched.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 0, "matched-only member held (wording not approved)");
     const relog = await client(srv.base)("POST", "/api/login", { username: "fctarget", password: "test-pass-123" });
     assert.equal(relog.data.code, "banned");
     // Responder can't unban; admin unban of a fraud ban needs a note.
@@ -169,7 +170,9 @@ describe("Spec A over HTTP", () => {
     assert.equal((await admin.c("POST", "/api/admin/users/" + target.id + "/unban", {})).status, 400);
     const ad = await admin.c("GET", "/api/responder/cases/" + caseId);
     const evs = ad.data.case.events.map((e) => e.event);
-    for (const e of ["case_opened", "recipients_frozen", "alert_s0_sent", "hold_placed", "evidence_frozen", "decision_recorded", "fraud_ban_initiated", "notice_created", "responder_action_notified_boston"]) assert.ok(evs.includes(e), "audit has " + e);
+    for (const e of ["case_opened", "recipients_frozen", "alert_s0_sent", "hold_placed", "evidence_frozen", "decision_recorded", "fraud_ban_initiated", "notice_created", "notice_match_only_held", "responder_action_notified_boston"]) assert.ok(evs.includes(e), "audit has " + e);
+    const heldRec = (ad.data.case.recipients || []).find((x) => Number(x.userId) === Number(matched.id));
+    assert.equal(heldRec && heldRec.status, "held, wording not approved", JSON.stringify(ad.data.case.recipients));
     assert.ok(evs.filter((e) => e === "responder_action_notified_boston").length >= 3, "Boston told about every responder action: " + evs.join(","));
   });
 
@@ -188,7 +191,7 @@ describe("Spec A over HTTP", () => {
     assert.equal(r.data.code, "fraud_risk_required");
     r = await admin.c("DELETE", "/api/admin/users/" + s2.id, { confirm: "fcscam2", fraudRisk: true });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.equal((await m2.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 1, "matched member notified before delete");
+    assert.equal((await m2.c("GET", "/api/me")).data.user.notices.fraudNotices.length, 0, "matched-only member held (FRAUD_NOTIFY_MATCH_ONLY off)");
     const n = (await v2.c("GET", "/api/me")).data.user.notices.fraudNotices;
     assert.equal(n.length, 1);
     assert.equal(n[0].bannedUsername, "fcscam2", "stored username used");

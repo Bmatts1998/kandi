@@ -277,7 +277,7 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
   const db = () => getDb();
   const E = env || process.env;
   // Late-bound hooks from src/fraud-cases.js (case opening on a report, per-delivery audit).
-  const hooks = { onReport: null, onDelivery: null, onNoEmail: null };
+  const hooks = { onReport: null, onDelivery: null, onNoEmail: null, onMatchOnlyHeld: null };
   function setHooks(h) { Object.assign(hooks, h || {}); }
 
   async function adminIds() {
@@ -495,6 +495,26 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
 
   // opts (from src/fraud-cases.js): caseId, deadlineAt, recipients (the frozen list),
   // initiatedAt. Without opts this is the original path (deadline from banned_at).
+  // Match-only fraud notices (members who matched but never messaged the banned account).
+  // FRAUD_NOTIFY_MATCH_ONLY defaults OFF: their wording is not approved by Boston, so they are
+  // not emailed, pushed or shown an in-app notice. They stay on the frozen recipient list and
+  // in the case event log as "held, wording not approved" and can be sent later by turning the
+  // flag on within the notice window. Set the flag to on/1/true/yes to email them.
+  function matchOnlyNoticesOn(env = E) { return ["on", "1", "true", "yes"].includes(String((env && env.FRAUD_NOTIFY_MATCH_ONLY) || "").trim().toLowerCase()); }
+  const MATCH_ONLY_HELD = "held, wording not approved";
+
+  // Fallback for a notify run with no fraud-case module wired: write the held entry straight
+  // into the case event log (case_id null when no case is known).
+  async function logMatchOnlyHeld(bannedId, caseId, list) {
+    for (const h of list) {
+      const prev = await db().prepare(`SELECT id, detail FROM fraud_case_events WHERE event='notice_match_only_held' AND (case_id=? OR (case_id IS NULL AND ? IS NULL))`).all(caseId, caseId);
+      if ((prev || []).some((e) => { try { return Number(JSON.parse(e.detail || "{}").recipientId) === Number(h.userId); } catch (_) { return false; } })) continue;
+      if (caseId) await db().prepare(`UPDATE fraud_case_recipients SET status=? WHERE case_id=? AND user_id=? AND status='active'`).run(MATCH_ONLY_HELD, caseId, h.userId);
+      await db().prepare(`INSERT INTO fraud_case_events (case_id, at, actor_id, actor_role, event, detail, clock) VALUES (?,?,?,?,?,?,?)`)
+        .run(caseId, nowIso(), null, "system", "notice_match_only_held", JSON.stringify({ bannedId: Number(bannedId), recipientId: Number(h.userId), source: "match", status: MATCH_ONLY_HELD, flag: "FRAUD_NOTIFY_MATCH_ONLY off" }), null);
+    }
+  }
+
   async function fraudBanNotify(banned, opts = {}) {
     const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
     const initiatedAt = opts.initiatedAt || banned.fraud_ban_initiated_at || banned.banned_at || nowIso();
@@ -502,9 +522,19 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     const recipients = opts.recipients || await fraudRecipients(banned.id);
     const sent = [];
     const noEmail = [];
+    const heldMatchOnly = [];
+    const holdMatchOnly = !matchOnlyNoticesOn(E);
     for (const rcp of recipients) {
       const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(rcp.userId);
       if (!u) continue;
+      // A notice created earlier (before this hold, or while the flag was on) keeps its normal path.
+      const prior = holdMatchOnly && rcp.source === "match"
+        ? await db().prepare(`SELECT id FROM fraud_notices WHERE user_id=? AND banned_id=? LIMIT 1`).get(u.id, banned.id) : null;
+      if (holdMatchOnly && rcp.source === "match" && !prior) {
+        // No fraud_notices row is created, so nothing is shown in the app, emailed or pushed.
+        heldMatchOnly.push({ userId: Number(u.id), username: u.username || "", source: "match", matchedAt: rcp.matchedAt || null });
+        continue;
+      }
       let notice = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND banned_id=? ORDER BY id DESC LIMIT 1`).get(u.id, banned.id);
       if (!notice) {
         await db().prepare(`INSERT INTO fraud_notices (user_id, banned_id, banned_username, channels, created_at, last_message_at, deadline_at, source, case_id) VALUES (?,?,?,?,?,?,?,?,?)`)
@@ -527,6 +557,13 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     // S-U5: a recipient with no email on file can't get the compliance-channel notice.
     // Alert admins right away (once per member per ban; escalated again at 20 hours).
     if (noEmail.length) await alertNoEmail(banned, noEmail, opts.caseId || null);
+    if (heldMatchOnly.length) {
+      try {
+        if (hooks.onMatchOnlyHeld) await hooks.onMatchOnlyHeld({ bannedId: Number(banned.id), caseId: opts.caseId || null, recipients: heldMatchOnly });
+        else await logMatchOnlyHeld(banned.id, opts.caseId || null, heldMatchOnly);
+      } catch (err) { console.error("[moderation] match-only hold log:", err && err.message); }
+    }
+    sent.heldMatchOnly = heldMatchOnly;
     return sent;
   }
 
@@ -630,7 +667,7 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     return resent;
   }
 
-  return { createReport, onAccountDeleted, fraudBanNotify, fraudRecipients, fraudNoticeSweep, fraudNoticesFor, alertAdmins, adminIds, setHooks, resendFailed, noticeMessageFor };
+  return { createReport, onAccountDeleted, fraudBanNotify, fraudRecipients, fraudNoticeSweep, fraudNoticesFor, alertAdmins, adminIds, setHooks, resendFailed, noticeMessageFor, matchOnlyNoticesOn };
 }
 
 // DB timestamps: SQLite "YYYY-MM-DD HH:MM:SS" (UTC, no zone) and Postgres NOW()::text.

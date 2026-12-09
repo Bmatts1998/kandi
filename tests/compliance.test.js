@@ -74,7 +74,9 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
     assert.ok(hit, "blocker kept as a recipient: " + JSON.stringify(rec));
   });
 
-  test("notifies everyone who messaged or got a message from the banned account, logs every channel", async () => {
+  // FRAUD_NOTIFY_MATCH_ONLY (default off): match-only notices are held until Boston approves the wording.
+  for (const flag of [undefined, "on"]) {
+  test("notifies everyone who messaged or got a message from the banned account, logs every channel (FRAUD_NOTIFY_MATCH_ONLY " + (flag || "unset") + ")", async () => {
     const pushes = [];
     const mail = fakeMail();
     // The module reads mailer from src/email; swap canSend/sendMail for this test.
@@ -82,10 +84,12 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
     const orig = { canSend: email.canSend, sendMail: email.sendMail };
     email.canSend = mail.canSend; email.sendMail = mail.sendMail;
     try {
+      const env = { NODE_ENV: "test" };
+      if (flag) env.FRAUD_NOTIFY_MATCH_ONLY = flag;
       const mod = moderationLib.createModeration({
         getDb: () => db, isAdminUser: () => false, publicBase: () => "https://raveheart.app",
         notifyPush: async (uid, payload) => { pushes.push({ uid, payload }); return uid % 2 ? { sent: 1 } : { skipped: "off" }; },
-        env: { NODE_ENV: "test" },
+        env,
       });
       const scam = await user("scam");
       const replied = await user("replied");
@@ -104,23 +108,45 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
 
       const sent = await mod.fraudBanNotify(scam);
       const ids = sent.map((s) => s.userId).sort((a, b) => a - b);
-      // S-U4 (Hinge model, Spec A.6): a match with no messages IS notified.
-      assert.deepEqual(ids, [replied.id, receivedOnly.id, wroteFirst.id, matchedNoMsgs.id, groupMate.id].sort((a, b) => a - b));
-      assert.ok(ids.includes(matchedNoMsgs.id), "a match with no messages is notified");
-      assert.equal(sent.find((x) => x.userId === matchedNoMsgs.id).source, "match");
+      const messaged = [replied.id, receivedOnly.id, wroteFirst.id, groupMate.id].sort((a, b) => a - b);
+      const matchNotices = async () => db.prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND banned_id=?`).all(matchedNoMsgs.id, scam.id);
+      const heldEvents = async () => (await db.prepare(`SELECT * FROM fraud_case_events WHERE event='notice_match_only_held'`).all())
+        .filter((e) => { const d = JSON.parse(e.detail || "{}"); return Number(d.recipientId) === Number(matchedNoMsgs.id) && Number(d.bannedId) === Number(scam.id); });
+      if (!flag) {
+        // Flag off (unset): the match-only member is logged and held, not emailed, pushed or shown in the app.
+        assert.deepEqual(ids, messaged);
+        assert.equal(sent.heldMatchOnly.length, 1);
+        assert.equal(sent.heldMatchOnly[0].userId, matchedNoMsgs.id);
+        assert.equal((await matchNotices()).length, 0, "no notice row, so no in-app notice");
+        assert.equal((await mod.fraudNoticesFor(matchedNoMsgs.id)).length, 0);
+        assert.equal(mail.sent.filter((x) => x.to === matchedNoMsgs.email).length, 0, "not emailed");
+        assert.equal(pushes.filter((p) => p.uid === matchedNoMsgs.id).length, 0, "not pushed");
+        const d = await db.prepare(`SELECT * FROM fraud_notice_deliveries WHERE user_id=? AND banned_id=?`).all(matchedNoMsgs.id, scam.id);
+        assert.equal(d.length, 0, "no delivery rows (neither delivered nor failed)");
+        const ev = await heldEvents();
+        assert.equal(ev.length, 1, "case event log shows the match-only member as held");
+        assert.equal(JSON.parse(ev[0].detail).status, "held, wording not approved");
+      } else {
+        // Flag on: S-U4 (Hinge model, Spec A.6): a match with no messages IS notified.
+        assert.deepEqual(ids, [replied.id, receivedOnly.id, wroteFirst.id, matchedNoMsgs.id, groupMate.id].sort((a, b) => a - b));
+        assert.ok(ids.includes(matchedNoMsgs.id), "a match with no messages is notified");
+        assert.equal(sent.find((x) => x.userId === matchedNoMsgs.id).source, "match");
+        assert.equal((sent.heldMatchOnly || []).length, 0);
+        assert.equal((await heldEvents()).length, 0);
 
+        // Match-only recipients get the approved Dec 7 wording without the last-message sentence.
+        const mq = mail.sent.find((x) => x.to === matchedNoMsgs.email);
+        assert.ok(mq, "email to the match-only member");
+        assert.ok(new RegExp("Raveheart has banned the member @" + scam.username).test(mq.text));
+        assert.ok(!/You last exchanged messages/.test(mq.text), "no last-message sentence for a match-only member");
+        assert.ok(/trying to defraud members/.test(mq.text) && /raveheart\.app\/safety/.test(mq.text));
+      }
+      const n = flag ? 5 : 4;
       const deliveries = await db.prepare(`SELECT * FROM fraud_notice_deliveries WHERE banned_id=?`).all(scam.id);
-      assert.equal(deliveries.filter((d) => d.channel === "in_app" && d.status === "sent").length, 5);
-      assert.equal(deliveries.filter((d) => d.channel === "email" && d.status === "sent").length, 5);
-      assert.equal(deliveries.filter((d) => d.channel === "push").length, 5, "push attempt logged for each");
-      assert.equal(pushes.length, 5);
-
-      // Match-only recipients get the approved Dec 7 wording without the last-message sentence.
-      const mq = mail.sent.find((x) => x.to === matchedNoMsgs.email);
-      assert.ok(mq, "email to the match-only member");
-      assert.ok(new RegExp("Raveheart has banned the member @" + scam.username).test(mq.text));
-      assert.ok(!/You last exchanged messages/.test(mq.text), "no last-message sentence for a match-only member");
-      assert.ok(/trying to defraud members/.test(mq.text) && /raveheart\.app\/safety/.test(mq.text));
+      assert.equal(deliveries.filter((d) => d.channel === "in_app" && d.status === "sent").length, n);
+      assert.equal(deliveries.filter((d) => d.channel === "email" && d.status === "sent").length, n);
+      assert.equal(deliveries.filter((d) => d.channel === "push").length, n, "push attempt logged for each");
+      assert.equal(pushes.length, n);
 
       const e = mail.sent.find((x) => x.to === replied.email);
       assert.ok(e, "email to the member who replied");
@@ -137,8 +163,10 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
       // Idempotent: a second run (e.g. sweeper) doesn't double-send.
       await mod.fraudBanNotify(scam);
       assert.equal(mail.sent.filter((x) => x.to === replied.email).length, 1);
+      if (!flag) assert.equal((await heldEvents()).length, 1, "held entry logged once");
     } finally { email.canSend = orig.canSend; email.sendMail = orig.sendMail; }
   });
+  }
 
   test("sweeper re-runs unfinished bans, retries failed email, and escalates before the deadline", async () => {
     const email = require("../src/email");

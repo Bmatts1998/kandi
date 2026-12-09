@@ -644,6 +644,7 @@ moderation.setHooks({
   onDelivery: (d) => fraudCases.onDelivery(d),
   rerunForCase: (user, now) => fraudCases.rerunForCase(user, now),
   onNoEmail: (x) => (x && x.caseId ? fraudCases.logEvent(x.caseId, "notice_no_email_alert", { detail: { count: x.count, recipientIds: x.userIds } }) : null),
+  onMatchOnlyHeld: (x) => fraudCases.onMatchOnlyHeld(x),
 });
 const takedown = takedownLib.createTakedown({
   getDb: () => db,
