@@ -112,7 +112,7 @@ describe("email alerts via Resend", () => {
     assert.equal(alert.auth, "Bearer re_test_fake_key");
     assert.deepEqual(alert.json.to, ["raveheart.app@gmail.com"]);
     assert.equal(alert.json.from, "Raveheart <noreply@raveheart.app>");
-    const b = await admin("POST", "/api/admin/reports/" + r.data.reportId, { action: "ban", fraud: true, note: "Romance scam" });
+    const b = await admin("POST", "/api/admin/reports/" + r.data.reportId, { action: "ban", fraudRisk: true, note: "Romance scam" });
     assert.equal(b.status, 200, JSON.stringify(b.data));
     const notice = fake.calls.find((c) => (c.json.to || [])[0] === "repliermail@example.com");
     assert.ok(notice, "fraud notice emailed to the member who replied");

@@ -31,6 +31,15 @@ function isAdminUser(user) {
   return adminNames().has(String(user.username || "").toLowerCase());
 }
 
+// Spec A.5: the fallback fraud responder is config only (FRAUD_RESPONDER_USERNAMES, empty by
+// default). Read at request time, so removing a name revokes access on the next request.
+// A responder is a normal member account, not an admin: isAdminUser is unchanged.
+function isFraudResponder(user) {
+  if (!user) return false;
+  const names = new Set(String(process.env.FRAUD_RESPONDER_USERNAMES || "").split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean));
+  return names.has(String(user.username || "").toLowerCase());
+}
+
 function mainPhotoKey(photos) {
   const list = Array.isArray(photos) ? photos : (function () {
     try { const v = JSON.parse(photos || "[]"); return Array.isArray(v) ? v : []; } catch (_) { return []; }
@@ -208,7 +217,7 @@ function profilePhotoUrls(photosJson) {
   }
 }
 
-function installVerification({ app, getDb, auth, upload, deleteAccount }) {
+function installVerification({ app, getDb, auth, upload, deleteAccount, recordBan }) {
   const db = () => getDb();
 
   function requireAdmin(req, res) {
@@ -426,6 +435,18 @@ function installVerification({ app, getDb, auth, upload, deleteAccount }) {
       return res.status(400).json({ error: "Type their username to confirm." });
     }
     if (typeof deleteAccount !== "function") return res.status(500).json({ error: "Account deletion isn't available." });
+    // S-U6: admin delete must answer "is this a fraud ban?" (required). A yes, or an account
+    // already banned for fraud, records the fraud ban through recordBan() and sends the notices
+    // (using the stored username) before the account is deleted.
+    const fraudRisk = req.body && req.body.fraudRisk;
+    if (fraudRisk !== true && fraudRisk !== false) {
+      return res.status(400).json({ error: "Answer the fraud question: is this a fraud ban (a significant risk they'll try to get money from another member by fraud)?", code: "fraud_risk_required" });
+    }
+    if (recordBan) {
+      try {
+        await recordBan({ targetId: user.id, fraudRisk: fraudRisk === true || Number(user.ban_fraud) === 1, note: String((req.body && req.body.note) || "").slice(0, 500) || "Account deleted by admin", actorId: req.user.id, role: "admin" });
+      } catch (err) { return res.status(err.status || 500).json({ error: err.message || "Couldn't record the ban." }); }
+    }
     await deleteAccount(user);
     console.log("admin " + req.user.id + " deleted account " + id);
     res.json({ ok: true, deleted: id });
@@ -460,6 +481,7 @@ function installVerification({ app, getDb, auth, upload, deleteAccount }) {
 }
 
 module.exports = {
+  isFraudResponder,
   POSES,
   isAdminUser,
   mainPhotoKey,

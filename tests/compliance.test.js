@@ -104,14 +104,23 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
 
       const sent = await mod.fraudBanNotify(scam);
       const ids = sent.map((s) => s.userId).sort((a, b) => a - b);
-      assert.deepEqual(ids, [replied.id, receivedOnly.id, wroteFirst.id, groupMate.id].sort((a, b) => a - b));
-      assert.ok(!ids.includes(matchedNoMsgs.id), "a match with no messages is not notified");
+      // S-U4 (Hinge model, Spec A.6): a match with no messages IS notified.
+      assert.deepEqual(ids, [replied.id, receivedOnly.id, wroteFirst.id, matchedNoMsgs.id, groupMate.id].sort((a, b) => a - b));
+      assert.ok(ids.includes(matchedNoMsgs.id), "a match with no messages is notified");
+      assert.equal(sent.find((x) => x.userId === matchedNoMsgs.id).source, "match");
 
       const deliveries = await db.prepare(`SELECT * FROM fraud_notice_deliveries WHERE banned_id=?`).all(scam.id);
-      assert.equal(deliveries.filter((d) => d.channel === "in_app" && d.status === "sent").length, 4);
-      assert.equal(deliveries.filter((d) => d.channel === "email" && d.status === "sent").length, 4);
-      assert.equal(deliveries.filter((d) => d.channel === "push").length, 4, "push attempt logged for each");
-      assert.equal(pushes.length, 4);
+      assert.equal(deliveries.filter((d) => d.channel === "in_app" && d.status === "sent").length, 5);
+      assert.equal(deliveries.filter((d) => d.channel === "email" && d.status === "sent").length, 5);
+      assert.equal(deliveries.filter((d) => d.channel === "push").length, 5, "push attempt logged for each");
+      assert.equal(pushes.length, 5);
+
+      // Match-only recipients get the approved Dec 7 wording without the last-message sentence.
+      const mq = mail.sent.find((x) => x.to === matchedNoMsgs.email);
+      assert.ok(mq, "email to the match-only member");
+      assert.ok(new RegExp("Raveheart has banned the member @" + scam.username).test(mq.text));
+      assert.ok(!/You last exchanged messages/.test(mq.text), "no last-message sentence for a match-only member");
+      assert.ok(/trying to defraud members/.test(mq.text) && /raveheart\.app\/safety/.test(mq.text));
 
       const e = mail.sent.find((x) => x.to === replied.email);
       assert.ok(e, "email to the member who replied");
@@ -146,8 +155,11 @@ describe("fraud-ban notices (Utah 13-67-105 + 15 U.S.C. 45g)", () => {
       await db.prepare(`UPDATE users SET banned_at=?, ban_fraud=1 WHERE id=?`).run(bannedAt, scam.id);
       let r = await mod.fraudNoticeSweep();
       assert.ok(r.rerun >= 1, JSON.stringify(r));
-      // The re-run's email failed once; the same sweep retried it.
-      const d = await db.prepare(`SELECT * FROM fraud_notice_deliveries WHERE banned_id=? AND channel='email'`).get(scam.id);
+      // The re-run's email failed once. Spec A.8 backoff: the first retry is due ~10 minutes later.
+      let d = await db.prepare(`SELECT * FROM fraud_notice_deliveries WHERE banned_id=? AND channel='email'`).get(scam.id);
+      assert.equal(d.status, "failed", "not retried before the 10-minute backoff");
+      r = await mod.fraudNoticeSweep(Date.now() + 11 * 60e3);
+      d = await db.prepare(`SELECT * FROM fraud_notice_deliveries WHERE banned_id=? AND channel='email'`).get(scam.id);
       assert.equal(d.status, "sent", "retried inside the 24h window");
       assert.equal(Number(d.attempts), 2);
 

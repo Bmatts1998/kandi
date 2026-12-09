@@ -212,7 +212,7 @@ describe("selfie verification v2", () => {
     assert.equal(r.status, 400);
     r = await admin("DELETE", "/api/admin/users/" + admin.id, { confirm: "boston" });
     assert.equal(r.status, 400);
-    r = await admin("DELETE", "/api/admin/users/" + other.id, { confirm: "sv_other" });
+    r = await admin("DELETE", "/api/admin/users/" + other.id, { confirm: "sv_other", fraudRisk: false });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal((await other("GET", "/api/me")).status, 401);
     assert.equal((await admin("DELETE", "/api/admin/users/" + other.id, { confirm: "sv_other" })).status, 404);

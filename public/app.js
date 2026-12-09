@@ -5548,7 +5548,8 @@
           <button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="dismiss">Dismiss</button>
           ${t.id && !t.deletedAt ? `<button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="warn">Warn</button>
           <button type="button" class="btn sm danger" data-act="admin-report-action" data-id="${r.id}" data-action="ban">Ban</button>
-          <button type="button" class="btn sm danger" data-act="admin-report-action" data-id="${r.id}" data-action="ban" data-fraud="1">Ban for fraud</button>` : ""}
+          <button type="button" class="btn sm danger" data-act="admin-report-action" data-id="${r.id}" data-action="ban" data-fraud="1">Ban for fraud</button>
+          <button type="button" class="btn sm ghost" data-act="admin-open-fraud-case" data-id="${t.id}" data-report="${r.id}">Open fraud case</button>` : ""}
         </div>` : `<p class="tiny" style="margin-top:8px">${esc(r.resolution || "")} ${esc(when(r.resolvedAt))}${r.resolutionNote ? " · " + esc(r.resolutionNote) : ""}</p>
         <button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="reopen">Reopen</button>`;
       return `<div class="admin-verify-card">
@@ -5562,7 +5563,7 @@
       </div>`;
     }).join("");
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Reports queue</span></div></div>
-      <div class="scroll pad">${sectionBar}${tabBar}${takedownQueueHtml(when)}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it.</p>${list}</div></div>`;
+      <div class="scroll pad">${sectionBar}${tabBar}${takedownQueueHtml(when)}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it, or matched with it. Every ban asks whether it is a fraud ban. <a href="/fraud-cases.html" target="_blank" rel="noopener">Fraud cases</a></p>${list}</div></div>`;
   }
 
   function viewAdminAccess(sectionBar) {
@@ -5664,6 +5665,11 @@
         <h2 class="h2">Delete ${esc(del.name || "@" + del.username)}'s account?</h2>
         <p class="sub" style="margin-top:8px">This permanently removes @${esc(del.username)} and their photos, posts, matches, and messages. It can't be undone.</p>
         <input data-field="adminDeleteConfirm" placeholder="Type ${esc(del.username)} to confirm" value="${esc(state.drafts.adminDeleteConfirm || "")}" autocapitalize="none" autocorrect="off" spellcheck="false" style="margin-top:12px" />
+        <p class="sub" style="margin-top:12px">Is this a fraud ban? (a significant risk they'll try to get money from another member by fraud)</p>
+        <div class="row" style="gap:6px;margin-top:6px">
+          <button type="button" class="chip${del.fraudRisk === true ? " on" : ""}" data-act="admin-delete-fraud" data-id="yes">Yes, fraud: send notices first</button>
+          <button type="button" class="chip${del.fraudRisk === false ? " on" : ""}" data-act="admin-delete-fraud" data-id="no">No, not fraud</button>
+        </div>
         <button type="button" class="btn danger" data-act="admin-delete-confirm" style="margin-top:12px">Delete account</button>
         <button type="button" class="btn ghost" data-act="admin-delete-cancel" style="margin-top:8px">Cancel</button>
       </div></div>` : "";
@@ -9670,14 +9676,28 @@
       }
       if (act === "admin-report-action") {
         const action = el.getAttribute("data-action");
-        const fraud = el.getAttribute("data-fraud") === "1";
+        let fraud = el.getAttribute("data-fraud") === "1";
         const note = String(state.drafts["reportNote" + id] || "").trim();
-        if (action === "ban" && !window.confirm(fraud ? "Ban this account for fraud? Everyone who messaged it or got a message from it will get a fraud notice." : "Ban this account? They will be signed out and hidden from everyone.")) return;
+        if (action === "ban" && !fraud) {
+          // S-U6: a plain Ban must answer the fraud question. OK = yes (fraud ban), Cancel = no.
+          fraud = window.confirm("Is this a fraud ban? Is there a significant risk this member will try to get money from another member by fraud?\n\nOK = Yes, fraud ban (fraud notices go out).\nCancel = No, not fraud.");
+        }
+        if (action === "ban" && !window.confirm(fraud ? "Ban this account for fraud? Everyone who messaged it, got a message from it, or matched with it will get a fraud notice." : "Ban this account as NOT fraud? They will be signed out and hidden from everyone.")) return;
         try {
-          const r = await api("/api/admin/reports/" + id, { method: "POST", body: { action, note, fraud } });
+          const body = { action, note };
+          if (action === "ban") body.fraudRisk = Boolean(fraud);
+          const r = await api("/api/admin/reports/" + id, { method: "POST", body });
           toast(action === "dismiss" ? "Report dismissed." : (action === "warn" ? "Warning sent." : (action === "ban" ? "Account banned" + (fraud ? " · fraud notices sent: " + (r.fraudNotices || 0) : "") + "." : "Report reopened.")));
         } catch (err) { toast((err && err.message) || "Couldn't update that report.", "err"); return; }
         await loadAdminReports();
+        return;
+      }
+      if (act === "admin-open-fraud-case") {
+        if (!window.confirm("Open a fraud case on this account? This starts the alert ladder. It does not ban anyone.")) return;
+        try {
+          const r = await api("/api/admin/fraud-cases", { method: "POST", body: { targetId: Number(id), reportId: Number(el.getAttribute("data-report")) || null, source: "manual" } });
+          toast(r.existing ? "A fraud case is already open (#" + r.case.id + ")." : "Fraud case #" + r.case.id + " opened.");
+        } catch (err) { toast((err && err.message) || "Couldn't open a fraud case.", "err"); }
         return;
       }
       if (act === "open-admin-lineups") {
@@ -9836,13 +9856,15 @@
         render(); return;
       }
       if (act === "admin-delete-cancel") { state.adminDelete = null; render(); return; }
+      if (act === "admin-delete-fraud") { if (state.adminDelete) state.adminDelete.fraudRisk = id === "yes"; render(); return; }
       if (act === "admin-delete-confirm") {
         const d = state.adminDelete;
         if (!d) return;
         const typed = String(state.drafts.adminDeleteConfirm || "").trim().toLowerCase();
         if (typed !== String(d.username || "").toLowerCase()) { toast("Type their username exactly to confirm.", "err"); return; }
+        if (d.fraudRisk !== true && d.fraudRisk !== false) { toast("Answer whether this is a fraud ban.", "err"); return; }
         try {
-          await api("/api/admin/users/" + d.userId, { method: "DELETE", body: { confirm: typed } });
+          await api("/api/admin/users/" + d.userId, { method: "DELETE", body: { confirm: typed, fraudRisk: d.fraudRisk } });
           state.adminDelete = null;
           state.drafts.adminDeleteConfirm = "";
           toast("@" + d.username + "'s account was deleted.");
@@ -11244,7 +11266,7 @@
   const root = document.getElementById("app");
   // Actions that only change local UI never need a busy guard.
   const INSTANT = new Set(["close", "hard-reload", "share-close", "share-login", "share-signup", "venue-map-open", "show-invite-open", "show-invite-close", "show-invite-share", "share-reset", "show-signup", "show-login", "show-forgot", "open-email", "song-play", "song-spotify", "song-pick", "song-up", "song-down", "video-tap", "video-sound", "show-pick-open", "show-pick-cancel", "show-pick-cat", "show-pick-toggle", "song-change", "song-cancel-change", "song-remove", "toggle-agree-terms", "tab", "feed-tab", "billing", "pick-plan", "report-reason", "share-with",
-    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-launch-banner", "launch-banner-open", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel",
+    "set-genre", "set-event-filter", "set-sets-filter", "set-gender-filter", "toggle-admin-set", "set-signup-gender", "set-signup-intent", "event-cat", "post-event", "like-chip", "pick-prompt", "dismiss-ios-tip", "dismiss-photo-nudge", "dismiss-launch-banner", "launch-banner-open", "dismiss-selfie-banner", "dismiss-dob-banner", "dismiss-email-nudge", "open-dob-prompt", "close-dob-prompt", "admin-delete-user", "admin-delete-cancel", "admin-delete-fraud",
     "edit-profile", "event", "paywall", "remove-post-photo", "report", "report-post", "delete-account", "share-loc", "onboard-back", "post-like-tap", "filters", "city-change",
     "settings", "profile-tab", "post-view", "pf-expand", "photo-view", "photo-view-close", "photo-view-prev", "photo-view-next", "edit-set-gender", "edit-set-pronouns", "edit-set-sex", "edit-set-trades",
     "edit-toggle-vibe", "edit-toggle-look", "edit-toggle-interested", "edit-toggle-hobby", "edit-add-hobby",

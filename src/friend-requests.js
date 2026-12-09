@@ -196,6 +196,7 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     if (!m) {
       const info = await db().prepare(`INSERT INTO matches (a_id, b_id, match_kind) VALUES (?,?,?)`).run(a, b, "friend");
       try { await followRules.clearUnmatched(db(), a, b); } catch (_) {}
+      await require("./moderation").recordMatchContact(db(), a, b);
       m = await db().prepare(`SELECT * FROM matches WHERE id=?`).get(Number(info.lastInsertRowid));
     }
     await db().prepare(`DELETE FROM friend_requests WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(a, b, b, a);
@@ -229,6 +230,8 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
     const refused = screeningNotice.checkUser(me);
     if (refused) return refused;
     await ensureTables();
+    // Spec A.4: an account on a protective hold can't send requests from any caller.
+    if (me && me.hold_at) return { status: 403, body: require("./fraud-cases").holdError() };
     toId = Number(toId);
     if (!Number.isInteger(toId) || toId < 1 || toId === Number(me.id)) return { status: 400, body: { error: "Pick someone to add." } };
     if (!rateOk("freq-h:" + me.id, 10, 3600000) || !rateOk("freq-d:" + me.id, 30, 86400000)) {

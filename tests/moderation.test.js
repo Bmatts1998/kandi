@@ -185,7 +185,7 @@ describe("moderation and safety fixes", () => {
     assert.equal(r.status, 200);
     let me = await scam.c("GET", "/api/me");
     assert.equal(me.data.user.notices.warning.note, "No money requests.");
-    r = await admin("POST", "/api/admin/reports/" + reportId, { action: "ban", fraud: true, note: "Romance scam" });
+    r = await admin("POST", "/api/admin/reports/" + reportId, { action: "ban", fraudRisk: true, note: "Romance scam" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.fraudNotices, 2, "every member who received a message gets the notice, replied or not");
     const gone = await scam.c("GET", "/api/me");

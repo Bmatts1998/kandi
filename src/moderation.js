@@ -112,6 +112,7 @@ async function migrateModeration(db) {
     ["deadline_at", "TEXT"],
     ["escalated_at", "TEXT"],
     ["source", "TEXT"],
+    ["no_email_alert_at", "TEXT"],
   ]);
   await addColumns(db, "users", [["fraud_notified_at", "TEXT"]]);
   await db.exec(`CREATE TABLE IF NOT EXISTS fraud_notice_deliveries (
@@ -136,6 +137,10 @@ async function migrateModeration(db) {
     last_message_at TEXT,
     PRIMARY KEY (user_id, other_id)
   )`);
+  // Spec A (G4): matches are recorded too, so a member who only matched (no messages)
+  // is still found after the match row is deleted by block, report or unmatch.
+  await addColumns(db, "chat_contacts", [["kind", "TEXT DEFAULT 'chat'"], ["matched_at", "TEXT"]]);
+  await addColumns(db, "fraud_notices", [["case_id", "INTEGER"]]);
   try { await db.exec("CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status)"); } catch (_) {}
   try { await db.exec("CREATE INDEX IF NOT EXISTS idx_fraud_notices_user ON fraud_notices(user_id)"); } catch (_) {}
   // Older rows had no status.
@@ -146,16 +151,32 @@ async function migrateModeration(db) {
 function isBanned(user) { return Boolean(user && user.banned_at); }
 
 // Call before deleting a match's messages (block, report, unmatch).
+// A chat with zero messages still records the match (kind 'match', matched_at), Spec A.6.
 async function rememberChatContact(db, matchId) {
   try {
-    const m = await db.prepare(`SELECT a_id, b_id FROM matches WHERE id=?`).get(matchId);
+    const m = await db.prepare(`SELECT a_id, b_id, created_at FROM matches WHERE id=?`).get(matchId);
     if (!m) return;
     const last = await db.prepare(`SELECT MAX(created_at) AS at, COUNT(*) AS c FROM messages WHERE match_id=?`).get(matchId);
-    if (!last || !Number(last.c)) return;
+    const matchedAt = m.created_at || nowIso();
     for (const [u, o] of [[m.a_id, m.b_id], [m.b_id, m.a_id]]) {
-      await db.prepare(`INSERT INTO chat_contacts (user_id, other_id, last_message_at) VALUES (?,?,?) ON CONFLICT (user_id, other_id) DO UPDATE SET last_message_at=excluded.last_message_at`).run(u, o, last.at);
+      if (last && Number(last.c)) {
+        await db.prepare(`INSERT INTO chat_contacts (user_id, other_id, last_message_at, kind, matched_at) VALUES (?,?,?,?,?) ON CONFLICT (user_id, other_id) DO UPDATE SET last_message_at=excluded.last_message_at, kind='chat', matched_at=COALESCE(chat_contacts.matched_at, excluded.matched_at)`).run(u, o, last.at, "chat", matchedAt);
+      } else {
+        await db.prepare(`INSERT INTO chat_contacts (user_id, other_id, last_message_at, kind, matched_at) VALUES (?,?,?,?,?) ON CONFLICT (user_id, other_id) DO UPDATE SET matched_at=COALESCE(chat_contacts.matched_at, excluded.matched_at)`).run(u, o, null, "match", matchedAt);
+      }
     }
   } catch (err) { console.error("[moderation] remember chat contact failed:", err && err.message); }
+}
+
+// Records a match the moment it is created (Spec A.6: src/server.js maybeMatch and
+// src/friend-requests.js makeFriends). Never overwrites an existing contact row.
+async function recordMatchContact(db, aId, bId, at) {
+  const when = at || nowIso();
+  for (const [u, o] of [[aId, bId], [bId, aId]]) {
+    try {
+      await db.prepare(`INSERT INTO chat_contacts (user_id, other_id, last_message_at, kind, matched_at) VALUES (?,?,?,?,?) ON CONFLICT (user_id, other_id) DO UPDATE SET matched_at=COALESCE(chat_contacts.matched_at, excluded.matched_at)`).run(Number(u), Number(o), null, "match", when);
+    } catch (err) { console.error("[moderation] record match contact failed:", err && err.message); }
+  }
 }
 
 function profileSnapshot(u) {
@@ -247,9 +268,17 @@ async function buildEvidence(db, { reporterId, target, postId, messageId, photoU
   return evidence;
 }
 
+// Email retry schedule for fraud notices (Spec A.8): about 10 min, 30 min, 1 h, 2 h,
+// 4 h, 6 h, 8 h, 12 h after the first attempt; cap 10 attempts; only before the deadline.
+const EMAIL_RETRY_MIN = [10, 30, 60, 120, 240, 360, 480, 720];
+const MAX_EMAIL_ATTEMPTS = 10;
+
 function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
   const db = () => getDb();
   const E = env || process.env;
+  // Late-bound hooks from src/fraud-cases.js (case opening on a report, per-delivery audit).
+  const hooks = { onReport: null, onDelivery: null, onNoEmail: null };
+  function setHooks(h) { Object.assign(hooks, h || {}); }
 
   async function adminIds() {
     const rows = await db().prepare(`SELECT id, username, is_admin FROM users`).all();
@@ -309,6 +338,10 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     );
     const row = await db().prepare(`SELECT * FROM reports WHERE id=?`).get(Number(info.lastInsertRowid));
     alertAdmins(row).catch((err) => console.error("[moderation] alert failed:", err.message || err));
+    // Spec A.3.1: a scam report opens (or attaches to) a fraud case.
+    if (hooks.onReport) {
+      try { await hooks.onReport(row, { reporter, target }); } catch (err) { console.error("[moderation] fraud case open failed:", err && err.message); }
+    }
     return row;
   }
 
@@ -332,25 +365,43 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     }
   }
 
-  // Everyone who messaged the banned account or received a message from it.
+  // Everyone who messaged the banned account or received a message from it, plus
+  // (Spec A.6, Hinge model) everyone who matched with it, even with no messages.
   // 1:1 chats: both directions. Group chats: members who received its messages.
-  async function fraudRecipients(bannedId) {
+  // source: chat / group / chat+group / match (match only when no message either way).
+  async function fraudRecipients(bannedId, opts = {}) {
     const out = new Map();
-    const bump = (uid, at, source) => {
+    const get = (uid) => {
       uid = Number(uid);
-      if (!uid || uid === Number(bannedId)) return;
-      const prev = out.get(uid);
-      if (!prev || String(at || "") > String(prev.lastMessageAt || "")) out.set(uid, { userId: uid, lastMessageAt: at || (prev && prev.lastMessageAt) || null, source: prev && prev.source !== source ? "chat+group" : source });
+      if (!uid || uid === Number(bannedId)) return null;
+      if (!out.has(uid)) out.set(uid, { userId: uid, lastMessageAt: null, matchedAt: null, chat: false, group: false, match: false, extra: "" });
+      return out.get(uid);
+    };
+    const bump = (uid, at, source) => {
+      const r = get(uid);
+      if (!r) return;
+      r[source] = true;
+      if (at && String(at) > String(r.lastMessageAt || "")) r.lastMessageAt = at;
+    };
+    const matched = (uid, at) => {
+      const r = get(uid);
+      if (!r) return;
+      r.match = true;
+      if (at && (!r.matchedAt || String(at) < String(r.matchedAt))) r.matchedAt = at;
     };
     const matches = await db().prepare(`SELECT * FROM matches WHERE a_id=? OR b_id=?`).all(bannedId, bannedId);
     for (const m of matches || []) {
       const other = Number(m.a_id) === Number(bannedId) ? Number(m.b_id) : Number(m.a_id);
       const last = await db().prepare(`SELECT MAX(created_at) AS at, COUNT(*) AS c FROM messages WHERE match_id=? AND from_id IN (?,?)`).get(m.id, bannedId, other);
       if (last && Number(last.c) > 0) bump(other, last.at, "chat");
+      matched(other, m.created_at || null);
     }
     try {
-      const kept = await db().prepare(`SELECT user_id, last_message_at FROM chat_contacts WHERE other_id=?`).all(bannedId);
-      for (const k of kept || []) bump(k.user_id, k.last_message_at, "chat");
+      const kept = await db().prepare(`SELECT user_id, last_message_at, kind, matched_at FROM chat_contacts WHERE other_id=?`).all(bannedId);
+      for (const k of kept || []) {
+        if (k.last_message_at) bump(k.user_id, k.last_message_at, "chat");
+        if (k.matched_at || k.kind === "match") matched(k.user_id, k.matched_at || null);
+      }
     } catch (_) { /* table added at boot */ }
     // Reporters whose saved evidence holds messages with this account.
     try {
@@ -369,7 +420,26 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
         for (const mem of members || []) bump(mem.user_id, c.at, "group");
       }
     } catch (_) { /* no group chats table */ }
-    return Array.from(out.values());
+    // Optional extras (Spec A.6 / decision P12, default off): FRAUD_RECIPIENT_EXTRAS=comments,trades.
+    const extras = String(opts.extras != null ? opts.extras : (E.FRAUD_RECIPIENT_EXTRAS || "")).toLowerCase().split(/[,\s]+/).filter(Boolean);
+    if (extras.includes("comments")) {
+      try {
+        const rows = await db().prepare(`SELECT c.user_id AS uid, MAX(c.created_at) AS at FROM comments c JOIN posts p ON p.id=c.post_id WHERE p.user_id=? GROUP BY c.user_id`).all(bannedId);
+        for (const r of rows || []) bump(r.uid, r.at, "chat");
+        const mine = await db().prepare(`SELECT p.user_id AS uid, MAX(c.created_at) AS at FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.user_id=? GROUP BY p.user_id`).all(bannedId);
+        for (const r of mine || []) bump(r.uid, r.at, "chat");
+      } catch (_) { /* tables differ */ }
+    }
+    if (extras.includes("trades")) {
+      try {
+        const rows = await db().prepare(`SELECT host_id, guest_id FROM trade_offers WHERE (host_id=? OR guest_id=?) AND guest_id IS NOT NULL`).all(bannedId, bannedId);
+        for (const r of rows || []) matched(Number(r.host_id) === Number(bannedId) ? r.guest_id : r.host_id, null);
+      } catch (_) { /* tables differ */ }
+    }
+    return Array.from(out.values()).map((r) => {
+      const source = r.chat && r.group ? "chat+group" : (r.chat ? "chat" : (r.group ? "group" : "match"));
+      return { userId: r.userId, lastMessageAt: source === "match" ? null : r.lastMessageAt, matchedAt: r.matchedAt, source };
+    });
   }
 
   async function logDelivery(noticeId, userId, bannedId, channel, status, detail, providerId) {
@@ -382,12 +452,15 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
       await db().prepare(`INSERT INTO fraud_notice_deliveries (notice_id, user_id, banned_id, channel, status, detail, attempts, provider_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
         .run(noticeId, userId, bannedId, channel, status, clip(detail, 300), 1, providerId || null, at, at);
     }
+    if (hooks.onDelivery) {
+      try { await hooks.onDelivery({ noticeId, userId, bannedId, channel, status, detail: clip(detail, 120), providerId: providerId || null }); } catch (_) {}
+    }
   }
 
   async function sendFraudEmail(notice, banned, u, base) {
     if (!u.email) return logDelivery(notice.id, u.id, banned.id, "email", "skipped", "no email on file");
     if (!mailer.canSend(E)) return logDelivery(notice.id, u.id, banned.id, "email", "failed", "no mail provider configured");
-    const msg = fraudNoticeText(banned, base, { lastMessageAt: notice.last_message_at, contactEmail: contact.contactEmail(E) });
+    const msg = noticeMessageFor(notice, banned, base);
     try {
       const r = await mailer.sendMail({ to: u.email, subject: msg.subject, text: msg.text, html: msg.html, tag: "fraud-ban" }, E);
       if (r && r.sent) return logDelivery(notice.id, u.id, banned.id, "email", "sent", r.provider || "", r.id ? String(r.id) : null);
@@ -410,33 +483,70 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
     }
   }
 
-  async function fraudBanNotify(banned) {
+  // Which wording a notice gets. FRAUD_NOTICE_WORDING unset/"approved" = Boston's
+  // approved Dec 7 text (for match-only recipients the "You last exchanged messages"
+  // sentence is left out because there is no message time). The proposed Spec A.7
+  // variants A/B stay a stub until Boston approves them (fraudNoticeVariant).
+  function noticeMessageFor(notice, banned, base) {
+    const opts = { lastMessageAt: notice.last_message_at, matchedAt: notice.matched_at || null, contactEmail: contact.contactEmail(E) };
+    if (noticeWordingMode(E) === "v2") return fraudNoticeVariant(notice.source === "match" ? "B" : "A", banned, opts);
+    return fraudNoticeText(banned, base, opts);
+  }
+
+  // opts (from src/fraud-cases.js): caseId, deadlineAt, recipients (the frozen list),
+  // initiatedAt. Without opts this is the original path (deadline from banned_at).
+  async function fraudBanNotify(banned, opts = {}) {
     const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
-    const bannedAt = banned.banned_at || nowIso();
-    const deadline = new Date(Date.parse(bannedAt) + 24 * 3600 * 1000).toISOString();
-    const recipients = await fraudRecipients(banned.id);
+    const initiatedAt = opts.initiatedAt || banned.fraud_ban_initiated_at || banned.banned_at || nowIso();
+    const deadline = opts.deadlineAt || new Date(Date.parse(initiatedAt) + 24 * 3600 * 1000).toISOString();
+    const recipients = opts.recipients || await fraudRecipients(banned.id);
     const sent = [];
+    const noEmail = [];
     for (const rcp of recipients) {
       const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(rcp.userId);
       if (!u) continue;
       let notice = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND banned_id=? ORDER BY id DESC LIMIT 1`).get(u.id, banned.id);
       if (!notice) {
-        await db().prepare(`INSERT INTO fraud_notices (user_id, banned_id, banned_username, channels, created_at, last_message_at, deadline_at, source) VALUES (?,?,?,?,?,?,?,?)`)
-          .run(u.id, banned.id, banned.username || "", "in_app", nowIso(), rcp.lastMessageAt || null, deadline, rcp.source);
+        await db().prepare(`INSERT INTO fraud_notices (user_id, banned_id, banned_username, channels, created_at, last_message_at, deadline_at, source, case_id) VALUES (?,?,?,?,?,?,?,?,?)`)
+          .run(u.id, banned.id, banned.username || "", "in_app", nowIso(), rcp.lastMessageAt || null, deadline, rcp.source, opts.caseId || null);
         notice = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND banned_id=? ORDER BY id DESC LIMIT 1`).get(u.id, banned.id);
         await logDelivery(notice.id, u.id, banned.id, "in_app", "sent", "shown on next app open");
       }
+      notice.matched_at = rcp.matchedAt || null;
       const done = await db().prepare(`SELECT channel, status FROM fraud_notice_deliveries WHERE notice_id=?`).all(notice.id);
       const ok = (ch) => (done || []).some((d) => d.channel === ch && (d.status === "sent" || d.status === "skipped"));
       if (!ok("email")) await sendFraudEmail(notice, banned, u, base);
       if (!ok("push")) await sendFraudPush(notice, banned, u);
-      const after = await db().prepare(`SELECT channel FROM fraud_notice_deliveries WHERE notice_id=? AND status='sent'`).all(notice.id);
-      const channels = Array.from(new Set((after || []).map((d) => d.channel)));
+      const after = await db().prepare(`SELECT channel, status, detail FROM fraud_notice_deliveries WHERE notice_id=?`).all(notice.id);
+      const channels = Array.from(new Set((after || []).filter((d) => d.status === "sent").map((d) => d.channel)));
+      if (!u.email) noEmail.push({ userId: Number(u.id), username: u.username || "", noticeId: Number(notice.id) });
       await db().prepare(`UPDATE fraud_notices SET channels=? WHERE id=?`).run(channels.join(","), notice.id);
-      sent.push({ userId: u.id, noticeId: Number(notice.id), channels });
+      sent.push({ userId: u.id, noticeId: Number(notice.id), channels, source: rcp.source });
     }
     await db().prepare(`UPDATE users SET fraud_notified_at=? WHERE id=?`).run(nowIso(), banned.id);
+    // S-U5: a recipient with no email on file can't get the compliance-channel notice.
+    // Alert admins right away (once per member per ban; escalated again at 20 hours).
+    if (noEmail.length) await alertNoEmail(banned, noEmail, opts.caseId || null);
     return sent;
+  }
+
+  async function alertNoEmail(banned, list, caseId) {
+    const fresh = [];
+    for (const r of list) {
+      const n = await db().prepare(`SELECT id, no_email_alert_at FROM fraud_notices WHERE id=?`).get(r.noticeId);
+      if (n && n.no_email_alert_at) continue;
+      try { await db().prepare(`UPDATE fraud_notices SET no_email_alert_at=? WHERE id=?`).run(nowIso(), r.noticeId); } catch (_) {}
+      fresh.push(r);
+    }
+    if (!fresh.length) return;
+    const to = String(E.REPORT_ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
+    const text = "Fraud-ban notices for @" + (banned.username || banned.id) + " (id " + banned.id + "): " + fresh.length + " member(s) have no email on file, so the email notice (the compliance channel) can't be sent: "
+      + fresh.map((r) => "@" + (r.username || r.userId) + " (id " + r.userId + ")").join(", ")
+      + ". The in-app notice is waiting for them. Contact them another way before the 24-hour deadline.";
+    console.error("[moderation] fraud notice: no email on file:", fresh.map((r) => r.userId).join(","));
+    try { if (mailer.canSend(E)) await mailer.sendMail({ to, subject: "Raveheart: fraud notice recipient has no email", text, html: "<p>" + text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])) + "</p>", tag: "fraud-escalation" }, E); } catch (_) {}
+    for (const aid of await adminIds()) { try { if (notifyPush) await notifyPush(aid, { type: "admin-report", reportId: "fraud-noemail-" + banned.id, reason: "Fraud notice: member has no email" }); } catch (_) {} }
+    if (hooks.onNoEmail) { try { await hooks.onNoEmail({ caseId, bannedId: Number(banned.id), count: fresh.length, userIds: fresh.map((r) => r.userId) }); } catch (_) {} }
   }
 
   // Runs on a timer. Catches bans whose notify run never finished (server restart),
@@ -445,7 +555,12 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
   async function fraudNoticeSweep(now = Date.now()) {
     const result = { rerun: 0, retried: 0, escalated: 0 };
     const pending = await db().prepare(`SELECT * FROM users WHERE ban_fraud=1 AND banned_at IS NOT NULL AND fraud_notified_at IS NULL`).all();
-    for (const b of pending || []) { await fraudBanNotify(b); result.rerun++; }
+    for (const b of pending || []) {
+      // Bans recorded through a fraud case are re-run by the case sweep (frozen list,
+      // law-enforcement delay); everything else keeps the original path.
+      if (hooks.rerunForCase) { try { if (await hooks.rerunForCase(b, now)) { result.rerun++; continue; } } catch (_) {} }
+      await fraudBanNotify(b); result.rerun++;
+    }
     const open = await db().prepare(`SELECT n.*, u.banned_at AS b_banned_at FROM fraud_notices n LEFT JOIN users u ON u.id=n.banned_id WHERE n.deadline_at IS NOT NULL AND n.escalated_at IS NULL`).all();
     const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
     for (const n of open || []) {
@@ -457,15 +572,22 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
         const banned = await db().prepare(`SELECT * FROM users WHERE id=?`).get(n.banned_id) || { id: n.banned_id, username: n.banned_username };
         const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(n.user_id);
         if (!u) continue;
-        if (email && email.status === "failed" && Number(email.attempts || 0) < 6) { await sendFraudEmail(n, banned, u, base); result.retried++; }
+        if (email && email.status === "failed" && emailRetryDue(n, email, now)) { await sendFraudEmail(n, banned, u, base); result.retried++; }
         if (push && push.status === "failed" && Number(push.attempts || 0) < 6) { await sendFraudPush(n, banned, u); result.retried++; }
       }
-      const emailOk = email && (email.status === "sent" || email.status === "skipped");
+      // S-U5: "skipped" (no email on file) is NOT delivered; it escalates like a failure.
+      const emailOk = email && email.status === "sent";
+      // Notices that belong to a fraud case get the case-level alerts instead
+      // (+30m, +2h, +20h, +23h, +24h in src/fraud-cases.js).
+      if (n.case_id) continue;
       if (!emailOk && now >= deadline - 4 * 3600 * 1000) {
         await db().prepare(`UPDATE fraud_notices SET escalated_at=? WHERE id=?`).run(new Date(now).toISOString(), n.id);
         result.escalated++;
         const to = String(E.REPORT_ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
-        const text = "Fraud-ban notice " + n.id + " to member " + n.user_id + " (banned account @" + (n.banned_username || n.banned_id) + ") has no email delivered and the 24-hour deadline is " + n.deadline_at + ". The in-app notice is waiting for them. Check the email provider, or contact the member another way. Utah 13-67-105 allows up to 3 days only if circumstances require it.";
+        const noEmail = email && email.status === "skipped";
+        const text = "Fraud-ban notice " + n.id + " to member " + n.user_id + " (banned account @" + (n.banned_username || n.banned_id) + ") has no email delivered and the 24-hour deadline is " + n.deadline_at + "."
+          + (noEmail ? " The member has no email on file and needs another way to be contacted." : "")
+          + " The in-app notice is waiting for them. Check the email provider, or contact the member another way. Utah 13-67-105 allows up to 3 days only if circumstances require it.";
         try { if (mailer.canSend(E)) await mailer.sendMail({ to, subject: "Raveheart: fraud notice not delivered by email", text, html: "<p>" + text + "</p>", tag: "fraud-escalation" }, E); } catch (_) {}
         console.error("[moderation] fraud notice escalation:", text);
         for (const aid of await adminIds()) { try { if (notifyPush) await notifyPush(aid, { type: "admin-report", reportId: "fraud-" + n.id, reason: "Fraud notice not emailed" }); } catch (_) {} }
@@ -481,7 +603,34 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
       paragraphs: fraudNoticeParagraphs({ id: Number(r.banned_id), username: r.banned_username || "" }, { lastMessageAt: r.last_message_at, contactEmail: contact.contactEmail(E) }) }));
   }
 
-  return { createReport, onAccountDeleted, fraudBanNotify, fraudRecipients, fraudNoticeSweep, fraudNoticesFor, alertAdmins, adminIds };
+  function emailRetryDue(n, email, now) {
+    const attempts = Number(email.attempts || 0);
+    if (attempts >= MAX_EMAIL_ATTEMPTS) return false;
+    const idx = attempts - 1;
+    if (idx >= EMAIL_RETRY_MIN.length) return false;
+    const created = Date.parse(toIsoLoose(n.created_at) || "") || Date.parse(toIsoLoose(email.created_at) || "") || 0;
+    return now >= created + EMAIL_RETRY_MIN[Math.max(0, idx)] * 60000;
+  }
+
+  async function resendFailed(noticeIds, now = Date.now()) {
+    const base = ((publicBase && publicBase()) || "https://raveheart.app").replace(/\/$/, "");
+    let resent = 0;
+    for (const id of noticeIds || []) {
+      const n = await db().prepare(`SELECT * FROM fraud_notices WHERE id=?`).get(id);
+      if (!n) continue;
+      const deliveries = await db().prepare(`SELECT * FROM fraud_notice_deliveries WHERE notice_id=?`).all(n.id);
+      const banned = await db().prepare(`SELECT * FROM users WHERE id=?`).get(n.banned_id) || { id: n.banned_id, username: n.banned_username };
+      const u = await db().prepare(`SELECT id, username, name, email FROM users WHERE id=?`).get(n.user_id);
+      if (!u) continue;
+      const email = (deliveries || []).find((d) => d.channel === "email");
+      const push = (deliveries || []).find((d) => d.channel === "push");
+      if (!email || email.status === "failed") { await sendFraudEmail(n, banned, u, base); resent++; }
+      if (!push || push.status === "failed") { await sendFraudPush(n, banned, u); resent++; }
+    }
+    return resent;
+  }
+
+  return { createReport, onAccountDeleted, fraudBanNotify, fraudRecipients, fraudNoticeSweep, fraudNoticesFor, alertAdmins, adminIds, setHooks, resendFailed, noticeMessageFor };
 }
 
 // DB timestamps: SQLite "YYYY-MM-DD HH:MM:SS" (UTC, no zone) and Postgres NOW()::text.
@@ -543,6 +692,40 @@ function fraudNoticeText(banned, base, opts = {}) {
   };
 }
 
+// Spec A.7 proposed wording, variants A (messaged) and B (matched only).
+// STUB / ON HOLD: not used unless FRAUD_NOTICE_WORDING=v2, which must stay unset
+// until Boston approves the final text. Until then members get the Dec 7 approved text.
+const FRAUD_NOTICE_VARIANTS_APPROVED = false;
+function noticeWordingMode(env = process.env) {
+  const v = String(env.FRAUD_NOTICE_WORDING || "").trim().toLowerCase();
+  if (v === "v2" && FRAUD_NOTICE_VARIANTS_APPROVED) return "v2";
+  // Test-only switch so the stubbed variants can be checked (A.12 #9); ignored outside NODE_ENV=test.
+  if (v === "v2-test" && String(env.NODE_ENV || "") === "test") return "v2";
+  return "approved";
+}
+function fraudNoticeVariant(variant, banned, opts = {}) {
+  const username = banned.username ? "@" + banned.username : "member " + banned.id;
+  const contactEmail = opts.contactEmail || contact.contactEmail();
+  const B = variant === "B";
+  const when = formatMtShort(B ? opts.matchedAt : opts.lastMessageAt);
+  const paras = [
+    "Raveheart has removed the member " + username + " (profile ID " + banned.id + ") for suspected fraud."
+      + (when ? (B ? " You matched with them on " + when + "." : " You last exchanged messages with them on " + when + ".") : ""),
+    "This member may have been using a false identity or trying to defraud members. Never send cash, gift cards, crypto or any other form of money, or personal financial information (bank, card or account details), to anyone you meet on Raveheart.",
+    "Learn how to spot and avoid romance scams: raveheart.app/safety and reportfraud.ftc.gov.",
+    "If you sent this member money or information, or have questions, contact Raveheart customer support at " + contactEmail + " and consider reporting it to the FTC at reportfraud.ftc.gov.",
+    "\u2014 " + contact.mailingAddress(),
+  ];
+  const escHtml = (l) => l.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  return {
+    subject: B ? "Safety notice about someone you matched with on Raveheart" : FRAUD_NOTICE_SUBJECT,
+    text: paras.join("\n\n"),
+    html: paras.map((l) => "<p>" + escHtml(l) + "</p>").join(""),
+    paragraphs: paras,
+    variant,
+  };
+}
+
 function publicReport(r) {
   const ev = parseJson(r.evidence, {}) || {};
   return {
@@ -580,7 +763,7 @@ function publicReport(r) {
   };
 }
 
-function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck, deleteSessions }) {
+function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck, deleteSessions, fraudCases }) {
   const db = () => getDb();
   function requireAdmin(req, res) {
     if (!isAdminUser(req.user)) { res.status(404).json({ error: "Not found." }); return false; }
@@ -640,14 +823,17 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
     } else {
       if (!target) return res.status(409).json({ error: "That account no longer exists. Dismiss the report or keep it for the record." });
       if (isAdminUser(target)) return res.status(400).json({ error: "Admin accounts can't be warned or banned here." });
+      // Spec A.8 item 4 / S-U6: a ban must answer the fraud question explicitly (no default).
+      if (action === "ban" && body.fraudRisk !== true && body.fraudRisk !== false) {
+        return res.status(400).json({ error: "Answer the fraud question: is this a ban because of a significant risk the member will try to get money from another member by fraud?", code: "fraud_risk_required" });
+      }
       if (action === "warn") {
         await db().prepare(`UPDATE users SET warned_at=?, warn_note=?, warn_seen_at=NULL WHERE id=?`)
           .run(at, note || "A report about your account was reviewed. Please follow the Raveheart community rules.", target.id);
       } else {
-        const isFraud = body.fraud === true || body.fraud === 1 || String(body.fraud) === "true";
-        await db().prepare(`UPDATE users SET banned_at=?, ban_reason=?, ban_fraud=? WHERE id=?`).run(at, note || report.reason || "", isFraud ? 1 : 0, target.id);
-        if (deleteSessions) await deleteSessions(target.id);
-        if (isFraud) fraud = await moderation.fraudBanNotify(target);
+        // One path for every ban: recordBan() (src/fraud-cases.js).
+        const r = await fraudCases.recordBan({ targetId: target.id, fraudRisk: body.fraudRisk, note: note || report.reason || "", reason: report.reason || "", actorId: req.user.id, role: "admin" });
+        if (r.fraud) fraud = { length: r.notices };
       }
       // One decision resolves every open report about this account.
       await db().prepare(`UPDATE reports SET status='actioned', resolution=?, resolution_note=?, resolved_at=?, resolved_by=? WHERE target_id=? AND COALESCE(status,'open')='open'`)
@@ -663,8 +849,13 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
   app.post("/api/admin/users/:id/unban", auth, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const id = Number(req.params.id);
-    const user = await db().prepare(`SELECT id FROM users WHERE id=?`).get(id);
+    const user = await db().prepare(`SELECT id, ban_fraud FROM users WHERE id=?`).get(id);
     if (!user) return res.status(404).json({ error: "Account not found." });
+    // Spec A.8 (G7): unbanning a fraud-banned account is admin-only and needs a note; it is
+    // logged; fraud_ban_initiated_at and notices already sent are left alone.
+    const note = clip((req.body || {}).note, 500);
+    if (Number(user.ban_fraud) === 1 && note.length < 5) return res.status(400).json({ error: "Add a note saying why this fraud ban is being reversed." });
+    if (fraudCases) await fraudCases.recordUnban(id, { note, actorId: req.user.id });
     await db().prepare(`UPDATE users SET banned_at=NULL, ban_reason=NULL, ban_fraud=0 WHERE id=?`).run(id);
     res.json({ ok: true });
   });
@@ -693,7 +884,10 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
     if (body.safety) await db().prepare(`UPDATE users SET safety_notice_at=COALESCE(safety_notice_at, ?) WHERE id=?`).run(at, req.user.id);
     if (body.screening) await screeningNotice.recordAck(db(), req.user, body, req);
     if (body.warning) await db().prepare(`UPDATE users SET warn_seen_at=? WHERE id=?`).run(at, req.user.id);
-    if (body.fraudNoticeId) await db().prepare(`UPDATE fraud_notices SET seen_at=? WHERE id=? AND user_id=?`).run(at, Number(body.fraudNoticeId), req.user.id);
+    if (body.fraudNoticeId) {
+      await db().prepare(`UPDATE fraud_notices SET seen_at=? WHERE id=? AND user_id=?`).run(at, Number(body.fraudNoticeId), req.user.id);
+      if (fraudCases) await fraudCases.onNoticeSeen(body.fraudNoticeId, req.user.id);
+    }
     if (body.beta) await require("./beta-notice").markSeen(db(), req.user.id);
     const u = await db().prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
     res.json({ ok: true, notices: await publicNotices(u, moderation) });
@@ -746,6 +940,11 @@ module.exports = {
   FRAUD_HELP_URL,
   migrateModeration,
   rememberChatContact,
+  recordMatchContact,
+  fraudNoticeVariant,
+  noticeWordingMode,
+  FRAUD_NOTICE_VARIANTS_APPROVED,
+  EMAIL_RETRY_MIN,
   createModeration,
   installModeration,
   publicNotices,

@@ -15,7 +15,7 @@ const { open, ping: pingDb } = require("./db");
 const { installFeed } = require("./feed-routes");
 const { installChat, startDisappearSweeper, previewText } = require("./chat-routes");
 const { installShowInvites } = require("./show-invites");
-const { installVerification, isAdminUser, maybeStaleVerification, publicStatus, selfieState, selfieGateActive, blockIfSelfieRequired } = require("./verification");
+const { installVerification, isAdminUser, isFraudResponder, maybeStaleVerification, publicStatus, selfieState, selfieGateActive, blockIfSelfieRequired } = require("./verification");
 const referrals = require("./referrals");
 const { normalizeMeetIntent, canConnect, visibleInMode, resolveMode, allowedModes, matchKindFromMode, backfillMatchKinds } = require("./meet-intent");
 const { installGroups } = require("./group-routes");
@@ -54,6 +54,7 @@ const ticketRefresh = require("./ticket-refresh");
 const complianceJobs = require("./compliance-jobs");
 const selfieRetention = require("./selfie-retention");
 const takedownLib = require("./takedown");
+const fraudCasesLib = require("./fraud-cases");
 const banMessage = require("./ban-message");
 const emailPrefs = require("./email-prefs");
 const subCompliance = require("./subscription-compliance");
@@ -398,6 +399,10 @@ async function auth(req, res, next) {
     if (needsTerms(user) && !allowedWhileTermsPending(req)) {
       return res.status(403).json({ error: TERMS_REQUIRED_ERROR, code: "terms_required", needsTerms: true });
     }
+    // Spec A.4: an account on a protective hold can't reach other members (403 account_on_hold).
+    if (fraudCasesLib.isHeld(user) && fraudCasesLib.holdBlocks(req)) {
+      return res.status(403).json(fraudCasesLib.holdError());
+    }
     req.user = await expireComplimentaryIfNeeded(user);
     engagement.recordActivity(user.id).catch(() => {});
     referrals.touchUser(db, req, res, req.user).catch(() => {});
@@ -607,7 +612,8 @@ async function blockedSet(userId) {
   // Banned accounts disappear for everyone (Discover, chats, feed, events).
   try {
     // Accounts Apple's age check marked under 18 are hidden from everyone too.
-    const banned = await db.prepare(`SELECT id FROM users WHERE banned_at IS NOT NULL OR age_check_minor_at IS NOT NULL OR age_check_status='under18'`).all();
+    // Accounts on a fraud-case protective hold are hidden the same way (Spec A.4).
+    const banned = await db.prepare(`SELECT id FROM users WHERE banned_at IS NOT NULL OR age_check_minor_at IS NOT NULL OR age_check_status='under18' OR hold_at IS NOT NULL`).all();
     for (const r of banned || []) if (Number(r.id) !== Number(userId)) set.add(Number(r.id));
   } catch (_) { /* column added at boot */ }
   // Sample (demo) profiles are visible only to Apple's App Review account.
@@ -622,6 +628,22 @@ const moderation = moderationLib.createModeration({
   isAdminUser,
   notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
   publicBase: () => mailer.publicBase(null),
+});
+// Spec A: fraud cases, the escalation ladder, protective hold, recordBan, responder role.
+const fraudCases = fraudCasesLib.createFraudCases({
+  getDb: () => db,
+  isAdminUser,
+  isFraudResponder,
+  notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
+  publicBase: () => mailer.publicBase(null),
+  moderation,
+  deleteSessions: (userId) => db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(userId),
+});
+moderation.setHooks({
+  onReport: (row) => fraudCases.maybeOpenFraudCase(row),
+  onDelivery: (d) => fraudCases.onDelivery(d),
+  rerunForCase: (user, now) => fraudCases.rerunForCase(user, now),
+  onNoEmail: (x) => (x && x.caseId ? fraudCases.logEvent(x.caseId, "notice_no_email_alert", { detail: { count: x.count, recipientIds: x.userIds } }) : null),
 });
 const takedown = takedownLib.createTakedown({
   getDb: () => db,
@@ -817,6 +839,8 @@ app.post("/api/logout", auth, async (req, res) => {
 // Removes an account and everything tied to it. Used by self-delete and by the admin queue.
 async function deleteAccountData(user) {
   const id = Number(user.id);
+  // Spec A.4 item 6 / G9: an open fraud case on this account freezes evidence and recipients first.
+  try { await fraudCases.onAccountDeleting(user); } catch (err) { console.error("fraud case freeze on account delete:", err && err.message); }
   const matchIds = (await db.prepare(`SELECT id FROM matches WHERE a_id=? OR b_id=?`).all(id, id)).map((r) => r.id);
   for (const mid of matchIds) {
     await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(mid);
@@ -866,6 +890,7 @@ async function deleteAccountData(user) {
     console.error("Stripe cancel on account delete failed:", err && err.message);
   }
   await db.prepare(`DELETE FROM users WHERE id=?`).run(id);
+  try { await fraudCases.onAccountDeleted(user); } catch (err) { console.error("fraud case contacts on account delete:", err && err.message); }
   // A deleted founder frees their founding slot.
   if (Number(user.is_founder)) {
     try { await founding.syncClaimed(db); } catch (err) { console.error("founding slot release:", err && err.message); }
@@ -1466,6 +1491,7 @@ async function maybeMatch(fromId, toId, kind) {
   const matchKind = kind === "date" ? "date" : "friend";
   const info = await db.prepare(`INSERT INTO matches (a_id, b_id, match_kind) VALUES (?,?,?)`).run(a, b, matchKind);
   try { await followRules.clearUnmatched(db, a, b); } catch (_) {}
+  await moderationLib.recordMatchContact(db, a, b);
   return await db.prepare(`SELECT * FROM matches WHERE id=?`).get(Number(info.lastInsertRowid));
 }
 
@@ -2451,6 +2477,7 @@ installVerification({
   auth,
   upload,
   deleteAccount: deleteAccountData,
+  recordBan: (args) => fraudCases.recordBan(args),
 });
 
 moderationLib.installModeration({
@@ -2461,6 +2488,17 @@ moderationLib.installModeration({
   moderation,
   ageCheck,
   deleteSessions: (userId) => db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(userId),
+  fraudCases,
+});
+
+fraudCasesLib.installFraudCases({
+  app,
+  auth,
+  getDb: () => db,
+  isAdminUser,
+  isFraudResponder,
+  fraudCases,
+  moderation,
 });
 
 takedownLib.installTakedown({
@@ -2709,7 +2747,7 @@ async function boot() {
   }
   try { ticketRefresh.start({ getDb: () => db }); } catch (err) { console.error("ticket refresh failed to start:", err && err.message); }
   try { takedown.start(); } catch (err) { console.error("takedown jobs failed to start:", err && err.message); }
-  try { complianceJobs.start({ getDb: () => db, moderation }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
+  try { complianceJobs.start({ getDb: () => db, moderation, fraudCases }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
   try { selfieRetention.start({ getDb: () => db }); } catch (err) { console.error("selfie retention failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
   try { screeningNotice.logBoot(); } catch (_) {}

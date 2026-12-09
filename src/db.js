@@ -542,7 +542,7 @@ const REPLACE_CONFLICT = {
   blocks: { cols: ["user_id", "blocked_id"], update: ["reason"] },
 };
 
-const SERIAL_TABLES = new Set(["users", "likes", "matches", "messages", "reports", "location_shares", "posts", "comments", "stories", "crews", "crew_requests", "crew_messages", "verification_requests", "referrals", "safety_checks", "safety_alerts", "safety_notifications", "sets_lineup", "takedown_requests", "takedown_targets", "takedown_evidence", "takedown_events"]);
+const SERIAL_TABLES = new Set(["users", "likes", "matches", "messages", "reports", "location_shares", "posts", "comments", "stories", "crews", "crew_requests", "crew_messages", "verification_requests", "referrals", "safety_checks", "safety_alerts", "safety_notifications", "sets_lineup", "takedown_requests", "takedown_targets", "takedown_evidence", "takedown_events", "fraud_cases", "fraud_case_events", "fraud_case_recipients", "fraud_case_evidence", "fraud_case_replies"]);
 
 function tableName(sql) {
   const m = String(sql).match(/\b(?:INTO|UPDATE|FROM|TABLE)\s+([a-zA-Z_][\w]*)/i);
@@ -1159,6 +1159,7 @@ async function migrate(db) {
   await require("./moderation").migrateModeration(db);
   await require("./screening-notice").migrateScreeningNotice(db);
   await require("./takedown").migrateTakedown(db);
+  await require("./fraud-cases").migrateFraudCases(db);
   await require("./invite-only").migrateInviteOnly(db);
   await require("./beta-notice").migrateBetaNotice(db);
   await require("./subscription-compliance").migrateSubscriptionCompliance(db);
