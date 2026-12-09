@@ -53,6 +53,7 @@ const ticketLinks = require("./ticket-links");
 const ticketRefresh = require("./ticket-refresh");
 const complianceJobs = require("./compliance-jobs");
 const takedownLib = require("./takedown");
+const banMessage = require("./ban-message");
 const emailPrefs = require("./email-prefs");
 const subCompliance = require("./subscription-compliance");
 const founding = require("./founding");
@@ -372,10 +373,10 @@ function allowedWhileBanned(req) {
   if (m === "DELETE" && p === "/api/account") return true;
   return false;
 }
-const BANNED_ERROR = "This account was removed for breaking the Raveheart community rules. If you think this is a mistake, email raveheart.app@gmail.com.";
-// Takedown suspensions get a neutral message that never says who reported.
+// Takedown suspensions get a neutral message that never says who reported. Known non-rules ban
+// reasons (e.g. Utah-only) show that reason; everything else keeps the community-rules wording.
 function bannedError(user) {
-  return user && user.takedown_suspended_id ? takedownLib.SUSPENDED_ERROR + "raveheart.app@gmail.com." : BANNED_ERROR;
+  return banMessage.bannedError(user, { takedownSuspendedError: takedownLib.SUSPENDED_ERROR + "raveheart.app@gmail.com." });
 }
 
 async function auth(req, res, next) {
