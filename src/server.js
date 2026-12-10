@@ -672,7 +672,9 @@ mediaScan.setAlertHook(async (info) => {
   if (!emailed) console.log("[media-scan] quota alert email not sent to " + to + ": " + info.subject);
   try {
     const rows = await db.prepare(`SELECT id, username, is_admin FROM users`).all();
-    const pushText = info.threshold === "cap"
+    const pushText = info.threshold === "nokeys"
+      ? "Photo checks are off: Sightengine keys are missing. Uploads are blocked until they are restored."
+      : info.threshold === "cap"
       ? "Free Sightengine limit reached. Approve the Starter plan to resume photo checks."
       : "Free Sightengine limit nearly reached (80%). Boston needs to approve the Starter plan.";
     for (const u of rows || []) {
@@ -1348,7 +1350,7 @@ async function completeDirectProfileVideo(req, res) {
   const duration = Math.min(60, Math.max(0, Math.round(Number(req.body && req.body.duration) || 0)));
   let entry = { type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration, caption: "" };
   // Direct uploads skip the server upload path, so scan the poster frame here (full size, as uploaded).
-  if (mediaScan.isActive()) {
+  if (mediaScan.mustScan()) {
     let scan = null;
     if (posterId) {
       let buf = null;
@@ -1424,7 +1426,7 @@ app.post("/api/me/video", auth, (req, res) => {
       } catch (_) { posterId = null; /* poster is optional */ }
       const duration = Math.round(Number(done.duration) || Number(req.body && req.body.duration) || 0);
       let entry = { type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration: Math.min(60, Math.max(0, duration)), caption: "" };
-      if (!posterId && mediaScan.isActive()) {
+      if (!posterId && mediaScan.mustScan()) {
         // Fail safe: no poster frame means the video can't be checked, so it is held for review.
         const reason = "Automated: couldn't check this video (no poster frame); held for review";
         entry = mediaScan.stampHeldEntry(entry, { action: "hold", reason });

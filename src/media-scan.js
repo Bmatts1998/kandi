@@ -19,6 +19,11 @@
 // posts, stories and crew photos are refused before anything is stored.
 // Suggestive content is allowed.
 //
+// PRODUCTION WITHOUT KEYS (Boston, Dec 9 2026): on the hosted Render service (RENDER=true), if no
+// provider keys are set, uploads are refused with "We couldn't check this photo right now, try
+// again later." (profile photos are held for review) and admin gets a "keys missing" email + push, at
+// most once a day. Dev and tests (no RENDER env) still let uploads through unscanned.
+//
 // FAIL SAFE (Boston, Dec 9 2026): if a scan errors or the free quota is used up,
 // an image never passes unscanned. Profile photos (and profile videos) are held
 // for review; chat photos, posts, stories and crew photos are refused with
@@ -80,6 +85,62 @@ function configuredProvider(env = process.env) {
 
 function isActive(env = process.env) {
   return configuredProvider(env) !== "none";
+}
+
+// Production = the hosted Render service. Render sets RENDER=true (and RENDER_SERVICE_ID,
+// RENDER_GIT_COMMIT) on every service automatically, so this can't be forgotten. NODE_ENV is NOT
+// used: the Dockerfile and many tests run with NODE_ENV=production. Same signal as src/email.js.
+function isProduction(env = process.env) {
+  return Boolean(env.RENDER || env.RENDER_SERVICE_ID || env.RENDER_GIT_COMMIT);
+}
+
+// Production with no usable provider keys (Boston, Dec 9 2026): nothing may pass unscanned.
+function keysMissingInProd(env = process.env) {
+  return isProduction(env) && configuredProvider(env) === "none";
+}
+
+// True when uploads must be scanned: a provider is configured, or we are in production
+// (where "no provider" means "fail safe", not "skip"). Dev and tests keep letting uploads through.
+function mustScan(env = process.env) {
+  return isActive(env) || isProduction(env);
+}
+
+const NOKEYS_ALERT_THRESHOLD = "nokeys";
+
+function nokeysAlertText(info) {
+  return {
+    subject: "Raveheart: photo checks are OFF, Sightengine keys are missing",
+    text: [
+      "Raveheart is running in production without working Sightengine keys (SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET), so photo and video checks can't run.",
+      "",
+      "Until the keys are restored, nothing goes through unchecked: new profile photos are held for review, and chat photos, posts, stories and crew photos are refused with \"" + MSG.photoUnavailable + "\"",
+      "",
+      "Alert time (UTC): " + info.at + ". You get at most one of these a day.",
+    ].join("\n"),
+  };
+}
+
+// At most one "keys missing" alert a day (media_scan_alerts row keyed by the UTC date).
+async function alertKeysMissing(db, now) {
+  if (!db) return false;
+  const at = (now instanceof Date ? now : new Date(now || Date.now())).toISOString();
+  const day = at.slice(0, 10);
+  console.error("[media-scan] Sightengine keys are missing in production: refusing uploads (fail safe)");
+  let fresh = false;
+  try {
+    const r = await db.prepare(`INSERT INTO media_scan_alerts (month, threshold, sent_at) VALUES (?,?,?) ON CONFLICT DO NOTHING`)
+      .run(day, NOKEYS_ALERT_THRESHOLD, at);
+    fresh = Boolean(r && Number(r.changes) > 0);
+  } catch (err) {
+    console.error("[media-scan] keys-missing alert record failed:", err && err.message);
+    return false;
+  }
+  if (!fresh) return false;
+  if (alertHook) {
+    try { await alertHook(Object.assign({ threshold: NOKEYS_ALERT_THRESHOLD, month: day, at }, nokeysAlertText({ at }))); }
+    catch (err) { console.error("[media-scan] keys-missing alert send failed:", err && err.message); }
+  }
+  return true;
 }
 
 function decideFromScores({ nudityScore, minorScore, labels } = {}) {
@@ -464,7 +525,13 @@ async function screenBeforeStore({ db, user, buffer, mime, kind, createReport, e
   const E = env || process.env;
   const isVideo = /video/.test(String(kind || ""));
   const isChat = /^chat/.test(String(kind || ""));
-  if (configuredProvider(E) === "none") return { ok: true, result: { action: "skip", provider: "none", reason: "", labels: [] } };
+  if (configuredProvider(E) === "none") {
+    if (keysMissingInProd(E)) {
+      await alertKeysMissing(db, now);
+      return { ok: false, status: 503, code: "scan_unavailable", error: isVideo ? MSG.videoUnavailable : MSG.photoUnavailable, result: { action: "error", reason: "keys_missing" } };
+    }
+    return { ok: true, result: { action: "skip", provider: "none", reason: "", labels: [] } };
+  }
   if (!buffer || !buffer.length) {
     return { ok: false, status: 503, code: "scan_unavailable", error: isVideo ? MSG.videoUnavailable : MSG.photoUnavailable, result: { action: "error", reason: "no_image" } };
   }
@@ -520,12 +587,19 @@ async function reviewUpload({ db, user, fileId, buffer, mime, photoUrl, createRe
   const E = env || process.env;
   let result;
   try {
+    if (keysMissingInProd(E)) {
+      // Production with no Sightengine keys: never pass unscanned. Hold for review and alert admin.
+      await alertKeysMissing(db, now);
+      const err = new Error("Sightengine keys are missing");
+      err.keysMissing = true;
+      throw err;
+    }
     result = await scanBuffer(buffer, mime, E, { db, limits, now });
   } catch (err) {
     // Fail safe: never pass an unscanned image. Hold it for review instead.
-    const why = err && err.quota ? "quota" : "provider_error";
+    const why = err && err.keysMissing ? "keys_missing" : err && err.quota ? "quota" : "provider_error";
     console.error("[media-scan] " + why + ", holding upload for review (fail safe):", err && err.message);
-    result = { action: "hold", failSafe: true, provider: configuredProvider(E), reason: "Automated: couldn't check this photo (" + (why === "quota" ? "scan limit reached" : "scan error") + "); held for review", labels: [why], priority: 0 };
+    result = { action: "hold", failSafe: true, provider: configuredProvider(E), reason: "Automated: couldn't check this photo (" + (why === "quota" ? "scan limit reached" : why === "keys_missing" ? "scanner keys missing" : "scan error") + "); held for review", labels: [why], priority: 0 };
   }
   result.provider = result.provider || configuredProvider(E);
   await markFile(db, fileId, result);
@@ -568,6 +642,11 @@ module.exports = {
   MINOR_HOLD_THRESHOLD,
   configuredProvider,
   isActive,
+  isProduction,
+  keysMissingInProd,
+  mustScan,
+  alertKeysMissing,
+  nokeysAlertText,
   decideFromScores,
   parseSightengine,
   parseHive,

@@ -620,3 +620,118 @@ describe("server: fail safe when the quota is used up", () => {
     assert.match(srv.log(), /Sightengine quota alert \(cap\)/);
   });
 });
+
+describe("unit: production with Sightengine keys missing", () => {
+  const PROD = { RENDER: "true", RENDER_SERVICE_ID: "srv-test" };
+  function nkDb() {
+    const db = memDb();
+    db.raw.exec(`CREATE TABLE photo_files (id TEXT PRIMARY KEY, user_id INTEGER, mime TEXT, data TEXT, thumb_data TEXT, thumb_mime TEXT, ready INTEGER, storage TEXT, object_key TEXT, thumb_key TEXT, scan_status TEXT, scan_labels TEXT, scan_at TEXT, held INTEGER DEFAULT 0)`);
+    db.raw.exec(`CREATE TABLE reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id INTEGER, target_id INTEGER, reason TEXT, status TEXT DEFAULT 'open')`);
+    return db;
+  }
+  test("prod is detected from Render's own env (not NODE_ENV)", () => {
+    assert.equal(scan.isProduction({ RENDER: "true" }), true);
+    assert.equal(scan.isProduction({ RENDER_SERVICE_ID: "srv-x" }), true);
+    assert.equal(scan.isProduction({ NODE_ENV: "production" }), false);
+    assert.equal(scan.isProduction({}), false);
+    assert.equal(scan.keysMissingInProd({ ...PROD }), true);
+    assert.equal(scan.keysMissingInProd({ ...PROD, SIGHTENGINE_API_USER: "u", SIGHTENGINE_API_SECRET: "s" }), false);
+    assert.equal(scan.keysMissingInProd({ NODE_ENV: "production" }), false);
+  });
+  test("production, no keys: every kind of upload is refused with the exact message", async () => {
+    const db = nkDb();
+    await scan.migrateMediaScan(db);
+    for (const kind of ["chat_photo", "post_photo", "story_photo", "crew_photo"]) {
+      const out = await scan.screenBeforeStore({ db, user: { id: 5 }, buffer: await jpeg(64), mime: "image/jpeg", kind, env: { ...PROD } });
+      assert.equal(out.ok, false, kind);
+      assert.equal(out.status, 503);
+      assert.equal(out.code, "scan_unavailable");
+      assert.equal(out.error, "We couldn't check this photo right now, try again later.");
+    }
+    const v = await scan.screenBeforeStore({ db, user: { id: 5 }, buffer: await jpeg(64), mime: "image/jpeg", kind: "post_video", env: { ...PROD } });
+    assert.equal(v.ok, false);
+    assert.equal(v.error, "We couldn't check this video right now, try again later.");
+  });
+  test("production, no keys: a profile photo is held for review and reported, never passed", async () => {
+    const db = nkDb();
+    await scan.migrateMediaScan(db);
+    db.raw.exec(`INSERT INTO photo_files (id, user_id, mime, data) VALUES ('f9', 5, 'image/jpeg', '')`);
+    const reports = [];
+    const r = await scan.reviewUpload({ db, user: { id: 5, username: "u5" }, fileId: "f9", buffer: await jpeg(64), mime: "image/jpeg", createReport: async (o) => { reports.push(o); return { id: 1 }; }, env: { ...PROD } });
+    assert.equal(r.action, "hold");
+    assert.equal(r.failSafe, true);
+    assert.equal(db.raw.prepare("SELECT held FROM photo_files WHERE id='f9'").get().held, 1);
+    assert.equal(reports.length, 1);
+  });
+  test("production, no keys: admin alert fires once a day, not on every upload", async () => {
+    const db = nkDb();
+    await scan.migrateMediaScan(db);
+    const alerts = [];
+    scan.setAlertHook(async (info) => { alerts.push(info); });
+    const day1 = new Date("2026-12-09T20:00:00Z");
+    for (let i = 0; i < 5; i++) await scan.screenBeforeStore({ db, user: { id: 5 }, buffer: await jpeg(64), mime: "image/jpeg", kind: "post_photo", env: { ...PROD }, now: day1 });
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].threshold, "nokeys");
+    assert.match(alerts[0].subject, /keys are missing/i);
+    await scan.screenBeforeStore({ db, user: { id: 5 }, buffer: await jpeg(64), mime: "image/jpeg", kind: "post_photo", env: { ...PROD }, now: new Date("2026-12-10T08:00:00Z") });
+    assert.equal(alerts.length, 2, "a new day alerts again");
+    scan.setAlertHook(null);
+  });
+  test("dev and tests (not production), no keys: uploads still go through unscanned, no alert", async () => {
+    const db = nkDb();
+    await scan.migrateMediaScan(db);
+    const alerts = [];
+    scan.setAlertHook(async (info) => { alerts.push(info); });
+    for (const env of [{}, { NODE_ENV: "production" }, { NODE_ENV: "test" }]) {
+      const out = await scan.screenBeforeStore({ db, user: { id: 5 }, buffer: await jpeg(64), mime: "image/jpeg", kind: "post_photo", env });
+      assert.equal(out.ok, true);
+      assert.equal(out.result.action, "skip");
+    }
+    assert.equal(alerts.length, 0);
+    assert.equal(scan.mustScan({}), false);
+    scan.setAlertHook(null);
+  });
+  test("production WITH keys still scans normally", () => {
+    assert.equal(scan.configuredProvider({ ...PROD, SIGHTENGINE_API_USER: "u", SIGHTENGINE_API_SECRET: "s" }), "sightengine");
+    assert.equal(scan.mustScan({ ...PROD, SIGHTENGINE_API_USER: "u", SIGHTENGINE_API_SECRET: "s" }), true);
+  });
+});
+
+describe("server: production with Sightengine keys missing", () => {
+  let srv, u;
+  before(async () => {
+    srv = startServer({ MEDIA_SCAN_PROVIDER: "", RENDER: "true", RENDER_SERVICE_ID: "srv-test" });
+    await srv.ready;
+    u = await signup(srv.base, "nkuser");
+  });
+  after(() => srv && srv.stop());
+
+  test("post refused with the exact message, profile photo held, one keys-missing alert recorded", async () => {
+    const p = await u.c.form("POST", "/api/posts", photoForm("photos", await jpeg(), { caption: "x" }));
+    assert.equal(p.status, 503);
+    assert.equal(p.data.error, "We couldn't check this photo right now, try again later.");
+    const p2 = await u.c.form("POST", "/api/posts", photoForm("photos", await jpeg(), { caption: "y" }));
+    assert.equal(p2.status, 503);
+    const pr = await u.c.form("POST", "/api/me/photo", photoForm("photo", await jpeg()));
+    assert.equal(pr.data.held, true);
+    const alerts = q(srv.sqlite, "SELECT threshold FROM media_scan_alerts");
+    assert.deepEqual(alerts.map((a) => a.threshold), ["nokeys"]);
+    assert.match(srv.log(), /keys are missing in production/);
+  });
+});
+
+describe("server: no keys outside production keeps uploads working", () => {
+  let srv, u;
+  before(async () => {
+    srv = startServer({ MEDIA_SCAN_PROVIDER: "" });
+    await srv.ready;
+    u = await signup(srv.base, "devuser");
+  });
+  after(() => srv && srv.stop());
+
+  test("post goes through unscanned and no alert is recorded", async () => {
+    const p = await u.c.form("POST", "/api/posts", photoForm("photos", await jpeg(), { caption: "x" }));
+    assert.equal(p.status, 200);
+    assert.equal(q(srv.sqlite, "SELECT threshold FROM media_scan_alerts").length, 0);
+  });
+});
