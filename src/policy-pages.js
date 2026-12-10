@@ -26,6 +26,7 @@ const PAGES = {
   "/refunds": "refund-policy.html",
   "/law-enforcement": "law-enforcement.html",
   "/report-image": "report-image.html",
+  "/copyright": "copyright.html",
 };
 const PATHS = [];
 for (const p of Object.keys(PAGES)) { PATHS.push(p); PATHS.push(p + ".html"); }

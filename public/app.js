@@ -4824,7 +4824,7 @@
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       ${state.pendingShare ? shareCardHtml(state.pendingShare, false) : `<p class="sub" style="margin-top:18px">${esc(state.err || "This profile link isn't working anymore.")}</p><button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>`}
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -4836,7 +4836,7 @@
         <h1 class="wordmark grad">Raveheart</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That show link isn't working anymore.")}</p>
         <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
       </div></div>`;
     }
     const when = ev.date || ev.startsAt || "";
@@ -4863,7 +4863,7 @@
       <p class="sub" style="margin-top:14px">Someone invited you to this show. Create an account or log in to join them on Raveheart.</p>
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -4875,7 +4875,7 @@
         <h1 class="wordmark grad">Raveheart</h1>
         <p class="sub" style="margin-top:18px">${esc(state.err || "That invite code isn't valid.")}</p>
         <button class="btn primary" style="margin-top:16px" data-act="show-login">Go to Raveheart</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
       </div></div>`;
     }
     return `<div class="screen splash top-pad"><div class="inner auth-card">
@@ -4890,7 +4890,7 @@
       ${trustNote()}
       <button class="btn primary" style="margin-top:16px" data-act="share-signup">Create an account</button>
       <button class="btn ghost" style="margin-top:8px" data-act="share-login">I already have an account</button>
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · 18+ only</p>
     </div></div>`;
   }
 
@@ -4925,7 +4925,7 @@
         <button class="btn ghost" style="margin-top:8px" data-act="invite-delete-close">Keep my account</button>` : `
         <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
         <button class="btn ghost" data-act="invite-delete-open" style="margin-top:8px">Delete my account</button>`}
-      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
+      <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/support" style="color:var(--muted)">Support</a></p>
     </div></div>`;
   }
 
@@ -5948,7 +5948,7 @@
         ${state.drafts.gender && state.drafts.showMe ? "" : `<p class="tiny" style="margin-top:12px">Pick one under "I am" and one under "Show me" to continue.</p>`}
         <button class="btn primary" data-act="signup" style="margin-top:16px" ${state.drafts.gender && state.drafts.showMe ? "" : "disabled"}>Create account</button>
         <button class="btn ghost" data-act="show-login" style="margin-top:8px">I already have an account</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
       ` : `
         <input id="f-user" data-field="user" aria-label="Username" placeholder="Username" value="${esc(state.drafts.user)}" style="margin-top:24px" autocapitalize="none" autocomplete="username" autocorrect="off" spellcheck="false" inputmode="text" />
         <input id="f-pass" data-field="pass" type="password" aria-label="Password" autocomplete="current-password" placeholder="Password" value="${esc(state.drafts.pass)}" style="margin-top:8px" />
@@ -5957,7 +5957,7 @@
         <button class="btn primary" data-act="login" style="margin-top:16px">Log in</button>
         ${cfg.passwordReset ? `<button class="btn ghost" data-act="show-forgot" style="margin-top:8px">Forgot password?</button>` : ""}
         <button class="btn ghost" data-act="show-signup" style="margin-top:8px">${invOnly ? "I have an invite" : "Create an account"}</button>
-        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
+        <p class="tiny" style="margin-top:16px"><a href="/privacy" style="color:var(--muted)">Privacy</a> · <a href="/terms" style="color:var(--muted)">Terms</a> · <a href="/copyright" style="color:var(--muted)">Copyright</a> · <a href="/safety" style="color:var(--muted)">Safety</a> · <a href="/report-image" style="color:var(--muted)">Report an image</a> · <a href="/support" style="color:var(--muted)">Support</a> · 18+ only</p>
         ${invOnly ? "" : iosTip()}
       `}
     </div></div>`;
