@@ -73,6 +73,9 @@ function cleanJoinMode(raw) {
   return String(raw || "request") === "public" ? "public" : "request";
 }
 
+const deletionHolds = require("./deletion-holds");
+const chatMedia = require("./chat-media");
+
 function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broadcastToUser, createReport }) {
   function db() {
     return getDb();
@@ -465,11 +468,9 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     const id = Number(req.params.id);
     const mem = await memberRow(id, req.user.id);
     if (!mem || mem.role !== "owner") return res.status(403).json({ error: "Only the owner can delete this crew." });
-    await db().prepare(`DELETE FROM crew_messages WHERE crew_id=?`).run(id);
-    await db().prepare(`DELETE FROM crew_requests WHERE crew_id=?`).run(id);
-    await db().prepare(`DELETE FROM crew_members WHERE crew_id=?`).run(id);
-    await db().prepare(`DELETE FROM crews WHERE id=?`).run(id);
-    res.json({ ok: true });
+    // Evidence/legal holds: unheld crew messages go; a crew with held messages stays (deletion-holds.js).
+    const cleared = await deletionHolds.clearCrewChat(db(), id);
+    res.json(cleared.keptCrew ? { ok: true, kept: true } : { ok: true });
   });
 
   app.post("/api/groups/:id/join", auth, screeningNotice.memberComms(), async (req, res) => {
@@ -511,11 +512,10 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created_at ASC
       `).all(id, req.user.id);
       if (!others.length) {
-        await db().prepare(`DELETE FROM crew_messages WHERE crew_id=?`).run(id);
-        await db().prepare(`DELETE FROM crew_requests WHERE crew_id=?`).run(id);
-        await db().prepare(`DELETE FROM crew_members WHERE crew_id=?`).run(id);
-        await db().prepare(`DELETE FROM crews WHERE id=?`).run(id);
-        return res.json({ ok: true, left: true, deleted: true });
+        // Evidence/legal holds: unheld crew messages go; a crew with held messages stays (deletion-holds.js).
+        const cleared = await deletionHolds.clearCrewChat(db(), id);
+        await db().prepare(`DELETE FROM crew_members WHERE crew_id=? AND user_id=?`).run(id, req.user.id);
+        return res.json({ ok: true, left: true, deleted: !cleared.keptCrew });
       }
       const next = others[0];
       await db().prepare(`UPDATE crew_members SET role='owner' WHERE crew_id=? AND user_id=?`).run(id, next.user_id);
@@ -672,7 +672,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     if (!mem) return res.status(403).json({ error: "Join this crew to see the chat." });
     const blocked = await blockedSet(req.user.id);
     const rows = await db().prepare(`
-      SELECT m.id, m.from_id AS fromId, m.text, m.created_at AS at, m.abuse_flag AS abuseFlag, u.name, u.username, u.photos
+      SELECT m.id, m.from_id AS fromId, m.text, m.created_at AS at, m.abuse_flag AS abuseFlag, m.takedown_at AS takedownAt, u.name, u.username, u.photos
       FROM crew_messages m JOIN users u ON u.id=m.from_id
       WHERE m.crew_id=?
       ORDER BY m.id ASC
@@ -680,7 +680,15 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     const messages = (rows || [])
       .filter((m) => Number(m.fromId) === Number(req.user.id) || !blocked.has(Number(m.fromId)))
       .slice(-200)
-      .map((m) => ({
+      .map((m) => (m.takedownAt ? {
+        // CSAM quarantine (evidence hold): hidden from everyone but admins, like a taken-down chat message.
+        id: Number(m.id),
+        fromId: Number(m.fromId),
+        text: chatMedia.TAKEDOWN_TEXT,
+        at: m.at,
+        hidden: true,
+        from: { id: Number(m.fromId), name: m.name, username: m.username, avatar: firstAvatar(m.photos) },
+      } : {
         id: Number(m.id),
         fromId: Number(m.fromId),
         text: m.text,

@@ -189,6 +189,7 @@ function publicMessage(row) {
 }
 
 module.exports = {
+  TAKEDOWN_TEXT,
   MAX_VOICE_SECONDS,
   MAX_VIDEO_SECONDS,
   MAX_VOICE_BYTES,

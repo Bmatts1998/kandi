@@ -29,7 +29,7 @@
       <div class="muted">Quarantined ${esc(when(c.quarantinedAt))} · ${c.reportId ? "CyberTipline " + esc(c.reportId) + " filed " + esc(when(c.reportFiledAt)) : "report not filed yet"} · ${esc(holdText(c))}</div></div>`).join("");
     app.innerHTML = `<h2>Quarantine</h2>
       <div class="card">
-        <select id="qk"><option value="member">Member (id or @username)</option><option value="photo">Photo (file id or link)</option><option value="video">Video (file id or link)</option><option value="message">Message (id)</option><option value="story">Story (id)</option><option value="post">Post (id)</option></select>
+        <select id="qk"><option value="member">Member (id or @username)</option><option value="photo">Photo (file id or link)</option><option value="video">Video (file id or link)</option><option value="message">Message (id)</option><option value="crew_message">Crew chat message (id)</option><option value="story">Story (id)</option><option value="post">Post (id)</option></select>
         <input id="qi" placeholder="ID, @username or link" />
         <input id="qn" placeholder="Internal note (optional)" />
         <button type="button" class="danger" data-a="quarantine">CSAM quarantine</button>
@@ -40,7 +40,7 @@
         <select id="lt"><option value="preservation">Preservation (18 USC 2703(f), 90 days)</option><option value="other">Other (court order, subpoena, litigation)</option></select>
         <input id="lr" placeholder="Reference number (agency case / letter no.)" />
         <input id="la" placeholder="Accounts: ids or @usernames, comma separated" />
-        <input id="li" placeholder="Items: photo:ID, video:ID, message:ID, story:ID, post:ID (optional)" />
+        <input id="li" placeholder="Items: photo:ID, video:ID, message:ID, crew_message:ID, story:ID, post:ID (optional)" />
         <label class="muted">End date (other only) <input id="le" type="date" /></label>
         <label><input id="lnd" type="checkbox" /> Nondisclosure (no member notice)</label>
         <input id="ln" placeholder="Internal note (optional)" />

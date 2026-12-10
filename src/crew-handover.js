@@ -20,11 +20,10 @@ async function handOverCrewsForUser(db, userId) {
       ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created_at ASC, user_id ASC
     `).all(crewId, id);
     if (!others.length) {
-      await db.prepare(`DELETE FROM crew_messages WHERE crew_id=?`).run(crewId);
-      await db.prepare(`DELETE FROM crew_requests WHERE crew_id=?`).run(crewId);
-      await db.prepare(`DELETE FROM crew_members WHERE crew_id=?`).run(crewId);
-      await db.prepare(`DELETE FROM crews WHERE id=?`).run(crewId);
-      out.deleted.push(crewId);
+      // Evidence/legal holds: unheld crew messages go; a crew with held messages stays (deletion-holds.js).
+      const r = await require("./deletion-holds").clearCrewChat(db, crewId);
+      if (r.keptCrew) out.kept = (out.kept || []).concat([crewId]);
+      else out.deleted.push(crewId);
       continue;
     }
     const next = others[0];
