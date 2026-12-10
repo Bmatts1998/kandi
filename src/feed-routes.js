@@ -6,6 +6,8 @@ const crypto = require("crypto");
 const { normalizePhoto, sniffImageMime, savePhotoFile, removePhotoFile } = require("./photo");
 const { listUpcomingForProfile, goingEventIds } = require("./meetup");
 const { contentRejected } = require("./content-filter");
+const mediaScan = require("./media-scan");
+const abuseFilter = require("./abuse-filter");
 const { finishVideo } = require("./video");
 const demoHide = require("./demo-hide");
 const accessHide = require("./access-hide");
@@ -163,8 +165,8 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
     await removePhotoFile(db(), fileId);
   }
 
-  async function storeBuffer(userId, buffer, mime, ext) {
-    return savePhotoFile(db(), { userId, buffer, mime, ext });
+  async function storeBuffer(userId, buffer, mime, ext, prescan) {
+    return savePhotoFile(db(), { userId, buffer, mime, ext, prescan });
   }
 
   async function attachCounts(rows) {
@@ -309,6 +311,9 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
         let videoId = null;
         let posterId = null;
         const photoIds = [];
+        // Every image is checked for nudity BEFORE anything is stored (Boston, Dec 9 2026):
+        // explicit -> refused with a message, scan error / quota -> refused (fail safe).
+        const screen = (buffer, mime, kind) => mediaScan.screenBeforeStore({ db: db(), user: req.user, buffer, mime, kind, createReport });
         if (videoFile) {
           if (videoFile.size > videoCap) {
             return res.status(400).json({ error: "That video didn't get shrunk before sending. Close and reopen Raveheart, then try again." });
@@ -322,24 +327,38 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
           }
           const done = await finishVideo(videoFile.buffer, mime, { maxSeconds: 60, wantPoster: !posterFile });
           if (done.tooLong) return res.status(400).json({ error: "Videos can be up to 60 seconds. Trim it in Photos and try again." });
-          videoId = await storeBuffer(req.user.id, done.buffer, done.mime, done.ext);
-          if (!posterFile && done.poster) {
-            try { posterId = await storeBuffer(req.user.id, done.poster, "image/jpeg", ".jpg"); } catch (_) {}
-          }
+          let poster = null;
           if (posterFile) {
             try {
               const normalized = await normalizePhoto(posterFile.buffer);
-              posterId = await storeBuffer(req.user.id, normalized.buffer, normalized.mime, normalized.ext);
+              poster = { buffer: normalized.buffer, mime: normalized.mime, ext: normalized.ext };
             } catch (_) { /* poster is optional */ }
           }
+          if (!poster && done.poster) poster = { buffer: done.poster, mime: "image/jpeg", ext: ".jpg" };
+          const check = await screen(poster && poster.buffer, poster && poster.mime, "post_video");
+          if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+          videoId = await storeBuffer(req.user.id, done.buffer, done.mime, done.ext);
+          if (poster) {
+            try { posterId = await storeBuffer(req.user.id, poster.buffer, poster.mime, poster.ext, check.result); } catch (_) { /* poster is optional */ }
+          }
         } else {
+          const ready = [];
           for (const file of imageFiles) {
             try {
-              const normalized = await normalizePhoto(file.buffer);
-              photoIds.push(await storeBuffer(req.user.id, normalized.buffer, normalized.mime, normalized.ext));
+              ready.push(await normalizePhoto(file.buffer));
             } catch (normErr) {
               return res.status(normErr.status || 400).json({ error: normErr.message || "Couldn't process one of those photos." });
             }
+          }
+          const checks = [];
+          for (const normalized of ready) {
+            // Full-size variant, not the thumb.
+            const check = await screen(normalized.buffer, normalized.mime, "post_photo");
+            if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+            checks.push(check.result);
+          }
+          for (let i = 0; i < ready.length; i++) {
+            photoIds.push(await storeBuffer(req.user.id, ready[i].buffer, ready[i].mime, ready[i].ext, checks[i]));
           }
         }
         const photoId = photoIds[0] || null;
@@ -435,6 +454,8 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
     if (!text) return res.status(400).json({ error: "Write a comment." });
     const commentBad = contentRejected(text);
     if (commentBad) return res.status(400).json({ error: commentBad });
+    // Harassment word list: "Are you sure?" unless the sender confirms (prompt only).
+    if (abuseFilter.needsConfirm(req, res, text).stop) return;
     const post = await db().prepare(`SELECT * FROM posts WHERE id=?`).get(id);
     if (!post) return res.status(404).json({ error: "Post not found." });
     const blocked = await blockedSet(req.user.id);

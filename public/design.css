@@ -727,6 +727,10 @@ button.photo-strip-item[data-act="photo-view"] {
 /* Per-message and per-photo report buttons (safety review). */
 .bubble-flag { display: block; margin-top: 4px; padding: 0; border: 0; background: none; color: inherit; opacity: .55; font-size: 11px; text-decoration: underline; cursor: pointer; }
 .bubble-flag:hover, .bubble-flag:focus-visible { opacity: 1; }
+/* Harassment word list: "Does this bother you?" under a flagged message (recipient only). */
+.abuse-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent-soft); font-size: 12px; }
+.abuse-prompt .abuse-btn { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
+.abuse-prompt .abuse-btn:hover, .abuse-prompt .abuse-btn:focus-visible { background: var(--accent-soft); }
 .media-viewer .mv-report { position: absolute; z-index: 3; top: calc(8px + var(--safe-t, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); background: rgba(0,0,0,.45); color: #fff; }
 .safety-list li { line-height: 1.45; }
 

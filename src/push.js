@@ -109,6 +109,17 @@ function describeEvent(payload, opts) {
       data: { type: "admin-report", reportId: String(payload.reportId || "") },
     };
   }
+  if (type === "admin-alert") {
+    // Operational alert for admins (e.g. the Sightengine free-limit warning).
+    return {
+      kind: "report",
+      title: "Raveheart admin",
+      body: String(payload.text || "Admin alert").slice(0, 140),
+      actorId: 0,
+      collapse: "admin-alert-" + String(payload.key || ""),
+      data: { type: "admin-alert" },
+    };
+  }
   if (type === "fraud-notice") {
     return {
       kind: "safety",

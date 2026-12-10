@@ -2324,8 +2324,67 @@
         const ok = await askScreeningNotice(err.data.notice || null);
         if (ok) return apiCore(path, Object.assign({}, opts, { screeningRetried: true }));
       }
+      // Harassment word list (server side): "Are you sure?" with Send / Edit. Send re-sends with confirm=1.
+      if (err && err.status === 409 && err.data && err.data.code === "are_you_sure" && !opts.abuseConfirmed) {
+        const send = await askAreYouSure(err.data.error || "");
+        if (send) return api(path, Object.assign({}, opts, { abuseConfirmed: true, body: withConfirm(opts.body) }));
+        const quiet = new Error("");
+        quiet.status = 409;
+        quiet.data = { code: "are_you_sure_edit" };
+        throw quiet;
+      }
       throw err;
     }
+  }
+  function withConfirm(body) {
+    if (typeof FormData !== "undefined" && body instanceof FormData) { body.set("confirm", "1"); return body; }
+    if (body && typeof body === "object") return Object.assign({}, body, { confirm: 1 });
+    return { confirm: 1 };
+  }
+  // A small standalone sheet (outside render()) so a re-render can't drop it.
+  function askAreYouSure(message) {
+    return new Promise((resolve) => {
+      const bg = document.createElement("div");
+      bg.className = "sheet-bg abuse-confirm";
+      bg.setAttribute("role", "dialog");
+      bg.setAttribute("aria-modal", "true");
+      bg.style.zIndex = "10050";
+      bg.innerHTML = `<div class="sheet" data-stop="1"><div class="grab"></div>
+        <h2 class="h2" style="font-size:22px">Are you sure?</h2>
+        <p class="sub">${esc(message || "This message may come across as hurtful or threatening. You can edit it, or send it anyway.")}</p>
+        <button type="button" class="btn primary" style="margin-top:14px;width:100%" data-abuse="send">Send</button>
+        <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-abuse="edit">Edit</button></div>`;
+      const done = (val) => { try { bg.remove(); } catch (_) {} resolve(val); };
+      bg.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const b = e.target && e.target.closest ? e.target.closest("[data-abuse]") : null;
+        if (b) return done(b.getAttribute("data-abuse") === "send");
+        if (e.target === bg) done(false);
+      }, true);
+      document.body.appendChild(bg);
+      const first = bg.querySelector('[data-abuse="edit"]');
+      if (first) try { first.focus(); } catch (_) {}
+    });
+  }
+  // "It's fine" on a flagged message is remembered on this device.
+  function abuseFineKey(kind, id) { return kind + ":" + id; }
+  function abuseFineSet() {
+    try { return new Set(JSON.parse(localStorage.getItem("kandi-abuse-fine") || "[]")); } catch (_) { return new Set(); }
+  }
+  function abuseIsFine(kind, id) { return abuseFineSet().has(abuseFineKey(kind, id)); }
+  function abuseMarkFine(key) {
+    const set = abuseFineSet();
+    set.add(key);
+    try { localStorage.setItem("kandi-abuse-fine", JSON.stringify(Array.from(set).slice(-500))); } catch (_) {}
+  }
+  function abusePromptHtml(kind, msgId, userId) {
+    if (abuseIsFine(kind, msgId)) return "";
+    const reportAct = kind === "chat" ? `data-act="abuse-report-msg" data-id="${Number(msgId)}"` : `data-act="abuse-report-user" data-id="${Number(userId)}"`;
+    return `<div class="abuse-prompt" data-abuse-key="${esc(abuseFineKey(kind, msgId))}" role="group" aria-label="Does this bother you?">
+      <span>Does this bother you?</span>
+      <button type="button" class="abuse-btn" ${reportAct}>Report</button>
+      <button type="button" class="abuse-btn" data-act="abuse-fine" data-id="${esc(abuseFineKey(kind, msgId))}">It's fine</button>
+    </div>`;
   }
   async function apiCore(path, opts) {
     opts = opts || {};
@@ -7250,6 +7309,7 @@
     return `<div class="crew-msg${Number(m.fromId) === Number(state.me.id) ? " me" : ""}" data-crew-msg="${m.id}">
             <div class="tiny">${esc((m.from && m.from.name) || (Number(m.fromId) === Number(state.me.id) ? "You" : "Member"))} · ${esc(timeAgo(m.at))}${Number(m.fromId) !== Number(state.me.id) && m.fromId ? ` · <button type="button" class="tiny crew-report" data-act="report" data-id="${Number(m.fromId)}" aria-label="Report this message">Report</button>` : ""}</div>
             <div>${esc(m.text)}</div>
+            ${m.flagged && Number(m.fromId) !== Number(state.me.id) && m.fromId ? abusePromptHtml("crew", m.id, m.fromId) : ""}
           </div>`;
   }
   function appendCrewMessage(row) {
@@ -7295,7 +7355,8 @@
     }
     const opened = mine && m.disappear && m.readAt ? `<div class="bubble-meta">Opened</div>` : (mine && m.disappear && !m.readAt ? `<div class="bubble-meta">Sent</div>` : "");
     const flag = !mine && m.id && typ !== "show_invite" ? `<button type="button" class="bubble-flag" data-act="report-msg" data-id="${m.id}" aria-label="Report this message">Report</button>` : "";
-    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${flag}</div>`;
+    const bother = !mine && m.id && m.flagged ? abusePromptHtml("chat", m.id, m.fromId) : "";
+    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${flag}${bother}</div>`;
   }
   async function sendChatMedia(opts) {
     if (!state.chatWith) return null;
@@ -8619,6 +8680,24 @@
       state.drafts.misconductUser = ""; state.drafts.misconductDetails = "";
       state.overlay = null; render();
       toast("Report sent. Our team reviews every report within 24 hours. In an emergency, call 911.");
+      return;
+    }
+    if (act === "abuse-report-msg") {
+      // "Does this bother you?" -> Report: the existing message report sheet, Harassment preselected.
+      const other = state.chatWith;
+      if (!other) return;
+      state.overlay = { type: "report", id: Number(other.id), reason: "Harassment or threats", messageId: Number(id), context: "message" };
+      setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      return;
+    }
+    if (act === "abuse-report-user") {
+      state.overlay = { type: "report", id: Number(id), reason: "Harassment or threats" };
+      setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      return;
+    }
+    if (act === "abuse-fine") {
+      abuseMarkFine(String(id || ""));
+      document.querySelectorAll(".abuse-prompt").forEach((n) => { if (n.getAttribute("data-abuse-key") === String(id || "")) n.remove(); });
       return;
     }
     if (act === "report-msg") {

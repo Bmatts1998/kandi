@@ -445,7 +445,9 @@ async function sendUploadedMedia(req, res, db) {
 let mediaScanHook = null;
 function setMediaScanHook(fn) { mediaScanHook = typeof fn === "function" ? fn : null; }
 
-async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir, scanOut } = {}) {
+// prescan: a scan result from media-scan.screenBeforeStore (the image was already checked
+// before storing), recorded on the file instead of scanning again.
+async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir, scanOut, prescan } = {}) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   let outBuf = buf;
   let outMime = mime || "application/octet-stream";
@@ -516,12 +518,19 @@ async function savePhotoFile(db, { id, userId, buffer, mime, ext, uploadDir, sca
       mediaCache.set(fileId + ":full", { buffer: outBuf, mime: outMime });
     }
   }
-  if (mediaScanHook && !isVideoOrAudioMime(outMime) && (thumbBuf || outBuf)) {
+  if (prescan && typeof prescan === "object") {
+    try { await require("./media-scan").markFile(db, fileId, prescan); } catch (_) { /* best effort */ }
+    if (scanOut && typeof scanOut === "object") scanOut.result = prescan;
+  } else if (mediaScanHook && !isVideoOrAudioMime(outMime) && outBuf) {
     try {
-      const scan = await mediaScanHook({ db, fileId, userId, buffer: thumbBuf || outBuf, mime: thumbMime || outMime });
+      // Scan the full-size variant (up to 1080 px), not the 320 px thumb.
+      const scan = await mediaScanHook({ db, fileId, userId, buffer: outBuf, mime: outMime });
       if (scanOut && typeof scanOut === "object") scanOut.result = scan;
     } catch (err) {
-      console.error("[media-scan] hook failed:", err && err.message);
+      console.error("[media-scan] hook failed, holding file (fail safe):", err && err.message);
+      const held = { action: "hold", failSafe: true, reason: "Automated: couldn't check this photo (scan error); held for review", labels: ["provider_error"] };
+      try { await require("./media-scan").markFile(db, fileId, held); } catch (_) { /* best effort */ }
+      if (scanOut && typeof scanOut === "object") scanOut.result = held;
     }
   }
   return fileId;

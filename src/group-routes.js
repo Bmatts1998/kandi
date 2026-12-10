@@ -4,6 +4,8 @@ const crypto = require("crypto");
 const screeningNotice = require("./screening-notice");
 const { normalizePhoto, savePhotoFile } = require("./photo");
 const { contentRejected } = require("./content-filter");
+const mediaScan = require("./media-scan");
+const abuseFilter = require("./abuse-filter");
 const { eventIsListed } = require("./event-end");
 const demoHide = require("./demo-hide");
 
@@ -71,7 +73,7 @@ function cleanJoinMode(raw) {
   return String(raw || "request") === "public" ? "public" : "request";
 }
 
-function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broadcastToUser }) {
+function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broadcastToUser, createReport }) {
   function db() {
     return getDb();
   }
@@ -436,11 +438,16 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         if (!req.file) return res.status(400).json({ error: "Choose a photo to upload." });
         let fileId;
         try {
+          // Checked for nudity BEFORE it is stored, on the full-size variant (Boston, Dec 9 2026).
+          const normalized = await normalizePhoto(req.file.buffer);
+          const check = await mediaScan.screenBeforeStore({ db: db(), user: req.user, buffer: normalized.buffer, mime: normalized.mime, kind: "crew_photo", createReport });
+          if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
           fileId = await savePhotoFile(db(), {
             id: `crew-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.webp`,
             userId: req.user.id,
             buffer: req.file.buffer,
             mime: req.file.mimetype,
+            prescan: check.result,
           });
         } catch (normErr) {
           return res.status(normErr.status || 400).json({ error: normErr.message || "Couldn't process that photo." });
@@ -665,7 +672,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     if (!mem) return res.status(403).json({ error: "Join this crew to see the chat." });
     const blocked = await blockedSet(req.user.id);
     const rows = await db().prepare(`
-      SELECT m.id, m.from_id AS fromId, m.text, m.created_at AS at, u.name, u.username, u.photos
+      SELECT m.id, m.from_id AS fromId, m.text, m.created_at AS at, m.abuse_flag AS abuseFlag, u.name, u.username, u.photos
       FROM crew_messages m JOIN users u ON u.id=m.from_id
       WHERE m.crew_id=?
       ORDER BY m.id ASC
@@ -678,6 +685,7 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         fromId: Number(m.fromId),
         text: m.text,
         at: m.at,
+        flagged: Number(m.abuseFlag) === 1 || undefined,
         from: { id: Number(m.fromId), name: m.name, username: m.username, avatar: firstAvatar(m.photos) },
       }));
     res.json({ messages });
@@ -691,14 +699,17 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     if (!text) return res.status(400).json({ error: "Message is empty." });
     const crewMsgBad = contentRejected(text);
     if (crewMsgBad) return res.status(400).json({ error: crewMsgBad });
-    const info = await db().prepare(`INSERT INTO crew_messages (crew_id, from_id, text, created_at) VALUES (?,?,?,datetime('now'))`)
-      .run(id, req.user.id, text);
+    // Harassment word list: "Are you sure?" unless the sender confirms (prompt only).
+    const abuse = abuseFilter.needsConfirm(req, res, text);
+    if (abuse.stop) return;
+    const info = await db().prepare(`INSERT INTO crew_messages (crew_id, from_id, text, created_at, abuse_flag) VALUES (?,?,?,datetime('now'),?)`)
+      .run(id, req.user.id, text, abuse.flag ? 1 : 0);
     const msg = await db().prepare(`SELECT id, from_id AS fromId, text, created_at AS at FROM crew_messages WHERE id=?`)
       .get(Number(info.lastInsertRowid));
     const payload = {
       type: "crew-message",
       crewId: id,
-      message: { id: Number(msg.id), fromId: Number(msg.fromId), text: msg.text, at: msg.at },
+      message: { id: Number(msg.id), fromId: Number(msg.fromId), text: msg.text, at: msg.at, flagged: abuse.flag || undefined },
       from: { id: Number(req.user.id), name: req.user.name, username: req.user.username, avatar: firstAvatar(req.user.photos) },
     };
     const members = await db().prepare(`SELECT user_id FROM crew_members WHERE crew_id=?`).all(id);

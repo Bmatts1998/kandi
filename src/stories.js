@@ -1,6 +1,8 @@
 "use strict";
 
 const { contentRejected } = require("./content-filter");
+const mediaScan = require("./media-scan");
+const abuseFilter = require("./abuse-filter");
 const screeningNotice = require("./screening-notice");
 
 const fs = require("fs");
@@ -30,7 +32,7 @@ function firstAvatar(photosJson) {
   }
 }
 
-function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, uploadDir }) {
+function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, uploadDir, createReport }) {
   function db() {
     return getDb();
   }
@@ -72,8 +74,8 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     }
   }
 
-  async function storeBuffer(userId, buffer, mime, ext) {
-    return savePhotoFile(db(), { userId, buffer, mime, ext, uploadDir });
+  async function storeBuffer(userId, buffer, mime, ext, prescan) {
+    return savePhotoFile(db(), { userId, buffer, mime, ext, uploadDir, prescan });
   }
 
   async function cleanupExpired() {
@@ -289,6 +291,9 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
         let mediaId;
         let posterId = null;
 
+        // Checked for nudity BEFORE anything is stored (Boston, Dec 9 2026): explicit -> refused,
+        // scan error / quota -> refused (fail safe).
+        const screen = (buffer, mime, kind) => mediaScan.screenBeforeStore({ db: db(), user: req.user, buffer, mime, kind, createReport });
         if (imageMime) {
           let normalized;
           try {
@@ -296,7 +301,9 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
           } catch (normErr) {
             return res.status(normErr.status || 400).json({ error: normErr.message || "Couldn't process that photo." });
           }
-          mediaId = await storeBuffer(req.user.id, normalized.buffer, normalized.mime, normalized.ext);
+          const check = await screen(normalized.buffer, normalized.mime, "story_photo");
+          if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+          mediaId = await storeBuffer(req.user.id, normalized.buffer, normalized.mime, normalized.ext, check.result);
         } else if (videoMime) {
           const room = await require("./storage-guard").videoUploadAllowed(db());
           if (!room.ok) return res.status(507).json({ error: room.error, code: "storage_full" });
@@ -307,15 +314,19 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
           const done = await finishVideo(file.buffer, videoMime, { maxSeconds: MAX_STORY_VIDEO_SECONDS, wantPoster: !hasPoster });
           if (done.tooLong) return res.status(400).json({ error: "Story videos can be up to 60 seconds." });
           kind = "video";
-          mediaId = await storeBuffer(req.user.id, done.buffer, done.mime, done.ext);
-          if (!hasPoster && done.poster) {
-            try { posterId = await storeBuffer(req.user.id, done.poster, "image/jpeg", ".jpg"); } catch (_) {}
-          }
+          let poster = null;
           if (hasPoster) {
             try {
               const normalized = await normalizePhoto(posterFile.buffer);
-              posterId = await storeBuffer(req.user.id, normalized.buffer, normalized.mime, normalized.ext);
+              poster = { buffer: normalized.buffer, mime: normalized.mime, ext: normalized.ext };
             } catch (_) { /* poster is optional */ }
+          }
+          if (!poster && done.poster) poster = { buffer: done.poster, mime: "image/jpeg", ext: ".jpg" };
+          const check = await screen(poster && poster.buffer, poster && poster.mime, "story_video");
+          if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+          mediaId = await storeBuffer(req.user.id, done.buffer, done.mime, done.ext);
+          if (poster) {
+            try { posterId = await storeBuffer(req.user.id, poster.buffer, poster.mime, poster.ext, check.result); } catch (_) { /* poster is optional */ }
           }
         } else {
           return res.status(400).json({ error: "Please choose a photo or a video (.mov or .mp4, up to 60 seconds)." });
@@ -391,6 +402,9 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     const replyBad = contentRejected(text);
     if (replyBad) return res.status(400).json({ error: replyBad });
     if (!text) return res.status(400).json({ error: "Message is empty." });
+    // Harassment word list: "Are you sure?" unless the sender confirms (prompt only).
+    const abuse = abuseFilter.needsConfirm(req, res, text);
+    if (abuse.stop) return;
     const cutoff = storyCutoffIso();
     const row = await db().prepare(`SELECT * FROM stories WHERE id=? AND created_at>=?`).get(id, cutoff);
     if (!row) return res.status(404).json({ error: "Story not found." });
@@ -402,8 +416,9 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     const match = await db().prepare(`SELECT * FROM matches WHERE a_id=? AND b_id=?`).get(a, b);
     if (!match) return res.status(403).json({ error: "Match with them first to reply to their story.", code: "need_match" });
     const body = "Replied to your story: " + text;
-    const info = await db().prepare(`INSERT INTO messages (match_id, from_id, text) VALUES (?,?,?)`).run(match.id, req.user.id, body);
+    const info = await db().prepare(`INSERT INTO messages (match_id, from_id, text, abuse_flag) VALUES (?,?,?,?)`).run(match.id, req.user.id, body, abuse.flag ? 1 : 0);
     const msg = await db().prepare(`SELECT id, from_id as fromId, text, created_at as at FROM messages WHERE id=?`).get(Number(info.lastInsertRowid));
+    if (abuse.flag && msg) msg.flagged = true;
     if (typeof broadcastToUser === "function") {
       broadcastToUser(otherId, { type: "message", matchId: match.id, message: msg, from: publicUser(req.user) });
     }

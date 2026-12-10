@@ -33,6 +33,7 @@ const {
 const { parseTunes, MAX_TUNES } = require("./tunes");
 const { installStories } = require("./stories");
 const { contentRejected, rejectedFromAll } = require("./content-filter");
+const abuseFilter = require("./abuse-filter");
 const { acceptedTerms, stampAcceptance, publicTerms, needsTerms, allowedWhileTermsPending, TERMS_REQUIRED_ERROR } = require("./terms");
 
 const { sendBuffer, MAX_VIDEO_BYTES } = require("./media");
@@ -657,6 +658,30 @@ const takedown = takedownLib.createTakedown({
   removePhotoFile: (d, id) => removePhotoFile(d, id),
   uploadDir,
 });
+// Sightengine free-limit alerts (80% and cap, once each per month): admin email + push.
+mediaScan.setAlertHook(async (info) => {
+  const to = String(process.env.REPORT_ALERT_EMAIL || mediaScan.DEFAULT_ALERT_EMAIL).trim();
+  let emailed = false;
+  if (mailer.canSend(process.env)) {
+    try {
+      const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+      const r = await mailer.sendMail({ to, subject: info.subject, text: info.text, html: "<pre style=\"font:14px/1.5 -apple-system,sans-serif;white-space:pre-wrap\">" + esc(info.text) + "</pre>", tag: "media-scan-quota" }, process.env);
+      emailed = Boolean(r && r.sent);
+    } catch (err) { console.error("[media-scan] quota alert email failed:", err && err.message); }
+  }
+  if (!emailed) console.log("[media-scan] quota alert email not sent to " + to + ": " + info.subject);
+  try {
+    const rows = await db.prepare(`SELECT id, username, is_admin FROM users`).all();
+    const pushText = info.threshold === "cap"
+      ? "Free Sightengine limit reached. Approve the Starter plan to resume photo checks."
+      : "Free Sightengine limit nearly reached (80%). Boston needs to approve the Starter plan.";
+    for (const u of rows || []) {
+      if (!isAdminUser(u)) continue;
+      try { await push.notify(Number(u.id), { type: "admin-alert", key: "sightengine-" + info.threshold + "-" + info.month, text: pushText }, {}); } catch (_) {}
+    }
+  } catch (err) { console.error("[media-scan] quota alert push failed:", err && err.message); }
+  return { emailed };
+});
 setMediaScanHook(async ({ db: hookDb, fileId, userId, buffer, mime }) => {
   let user = null;
   try { user = await hookDb.prepare(`SELECT * FROM users WHERE id=?`).get(userId); } catch (_) {}
@@ -704,6 +729,9 @@ app.post("/api/signup", async (req, res) => {
   if (!acceptedTerms(req.body)) return res.status(400).json({ error: "Please agree to the Terms of Service and Privacy Policy to create an account." });
   const nameBad = contentRejected(name);
   if (nameBad) return res.status(400).json({ error: nameBad });
+  // Slurs are hard-blocked in usernames and display names (Boston, Dec 9 2026).
+  if (abuseFilter.hasSlur(username)) return res.status(400).json({ error: abuseFilter.USERNAME_SLUR_MESSAGE, field: "username", code: "slur_blocked" });
+  if (abuseFilter.hasSlur(name)) return res.status(400).json({ error: abuseFilter.NAME_SLUR_MESSAGE, field: "name", code: "slur_blocked" });
   const dob = parseProfileDob(req.body.dateOfBirth || req.body.date_of_birth, { required: true });
   if (dob.error) return res.status(400).json({ error: dob.error, field: "dateOfBirth" });
   const age = dob.age;
@@ -1061,6 +1089,8 @@ app.put("/api/me", auth, async (req, res) => {
   if (!name || name.length < 2) return res.status(400).json({ error: "Name is required." });
   const profileBad = rejectedFromAll([name, bio, body.prompts, body.favoriteArtists, body.favoriteFestival, body.favoriteVenue, body.favoriteHangout, body.raveTotem, body.hobbies]);
   if (profileBad) return res.status(400).json({ error: profileBad });
+  if (body.name != null && abuseFilter.hasSlur(name)) return res.status(400).json({ error: abuseFilter.NAME_SLUR_MESSAGE, field: "name", code: "slur_blocked" });
+  if (body.bio != null && abuseFilter.hasSlur(bio)) return res.status(400).json({ error: abuseFilter.BIO_SLUR_MESSAGE, field: "bio", code: "slur_blocked" });
   let showUpcoming = req.user.show_upcoming;
   if (body.showUpcoming != null || body.show_upcoming != null) {
     showUpcoming = (body.showUpcoming ?? body.show_upcoming) ? 1 : 0;
@@ -1316,10 +1346,40 @@ async function completeDirectProfileVideo(req, res) {
     }
   }
   const duration = Math.min(60, Math.max(0, Math.round(Number(req.body && req.body.duration) || 0)));
-  list.push({ type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration, caption: "" });
+  let entry = { type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration, caption: "" };
+  // Direct uploads skip the server upload path, so scan the poster frame here (full size, as uploaded).
+  if (mediaScan.isActive()) {
+    let scan = null;
+    if (posterId) {
+      let buf = null;
+      let pmime = "image/jpeg";
+      try {
+        const obj = await objectStore.getObject(posterKey);
+        if (obj && obj.body) { buf = Buffer.isBuffer(obj.body) ? obj.body : Buffer.from(obj.body); pmime = obj.contentType || pmime; }
+      } catch (err) { console.error("profile-video direct poster fetch failed:", err && err.message); }
+      if (buf && buf.length) {
+        scan = await mediaScan.reviewUpload({ db, user: fresh, fileId: posterId, buffer: buf, mime: pmime, photoUrl: "/uploads/" + posterId, createReport: (opts) => moderation.createReport(opts) });
+      }
+    }
+    if (!scan) {
+      // Fail safe: no poster we could read means the video isn't checked, so hold it for review.
+      scan = { action: "hold", failSafe: true, reason: "Automated: couldn't check this video (no poster frame); held for review", labels: ["no_poster"] };
+      if (posterId) await mediaScan.markFile(db, posterId, scan);
+    }
+    if (scan.action === "hold") {
+      entry = mediaScan.stampHeldEntry(entry, scan);
+      await mediaScan.markFile(db, videoId, Object.assign({}, scan, { labels: ["from_poster"].concat(scan.labels || []) }));
+    }
+  }
+  list.push(entry);
   const user = await saveUserPhotos(req.user.id, list);
-  console.log("profile-video direct ok", { userId: Number(req.user.id), bytes: head.contentLength || 0, videoId });
-  res.json({ user });
+  console.log("profile-video direct ok", { userId: Number(req.user.id), bytes: head.contentLength || 0, videoId, held: Boolean(entry.held) });
+  const payload = { user };
+  if (entry.held) {
+    payload.held = true;
+    payload.warning = "That video was held for review and is not visible to other members.";
+  }
+  res.json(payload);
 }
 
 // Profile videos: same browser shrink (public/video-prep.js), server finish and storage as posts/stories.
@@ -1364,9 +1424,15 @@ app.post("/api/me/video", auth, (req, res) => {
       } catch (_) { posterId = null; /* poster is optional */ }
       const duration = Math.round(Number(done.duration) || Number(req.body && req.body.duration) || 0);
       let entry = { type: "video", url: "/uploads/" + videoId, poster: posterId ? "/uploads/" + posterId : null, duration: Math.min(60, Math.max(0, duration)), caption: "" };
+      if (!posterId && mediaScan.isActive()) {
+        // Fail safe: no poster frame means the video can't be checked, so it is held for review.
+        const reason = "Automated: couldn't check this video (no poster frame); held for review";
+        entry = mediaScan.stampHeldEntry(entry, { action: "hold", reason });
+        await mediaScan.markFile(db, videoId, { action: "hold", failSafe: true, reason, labels: ["no_poster"] });
+      }
       if (posterId) {
-        const pRow = await db.prepare(`SELECT scan_status, scan_labels FROM photo_files WHERE id=?`).get(posterId);
-        if (pRow && (pRow.scan_status === "flagged" || pRow.scan_status === "pending")) {
+        const pRow = await db.prepare(`SELECT scan_status, scan_labels, held FROM photo_files WHERE id=?`).get(posterId);
+        if (pRow && (pRow.scan_status === "flagged" || pRow.scan_status === "pending" || Number(pRow.held) === 1)) {
           let reason = "Automated: possible nudity or sexual content";
           try {
             const labels = pRow.scan_labels ? JSON.parse(pRow.scan_labels) : {};
@@ -2461,6 +2527,7 @@ function broadcastToUser(userId, payload) {
 installObjectStoreRoutes({ app, auth });
 installStories({
   app,
+  createReport: (args) => moderation.createReport(args),
   getDb: () => db,
   auth,
   publicUser,
@@ -2511,6 +2578,7 @@ showCrew.installShowCrew({
 
 installChat({
   app,
+  createReport: (args) => moderation.createReport(args),
   getDb: () => db,
   auth,
   publicUser,
@@ -2592,6 +2660,7 @@ sets.installSets({
 
 installGroups({
   app,
+  createReport: (args) => moderation.createReport(args),
   getDb: () => db,
   auth,
   upload,
@@ -2816,6 +2885,7 @@ async function boot() {
     const bf = await banBlocklist.backfill(db);
     if (bf && bf.users) console.log("ban blocklist: " + bf.users + " banned account(s) checked.");
   } catch (err) { console.error("ban blocklist backfill failed:", err && err.message); }
+  try { await abuseFilter.migrateAbuse(db); } catch (err) { console.error("abuse-filter migrate failed:", err && err.message); }
   try { screeningNotice.logBoot(); } catch (_) {}
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);

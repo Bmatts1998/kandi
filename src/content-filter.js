@@ -49,4 +49,4 @@ function rejectedFromAll(parts) {
   return null;
 }
 
-module.exports = { contentRejected, rejectedFromAll };
+module.exports = { contentRejected, rejectedFromAll, normalize };

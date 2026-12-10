@@ -38,7 +38,7 @@ describe("media-scan helpers", () => {
     assert.equal(explicit.action, "hold");
   });
 
-  test("provider errors fail open and mark the file for manual review", async () => {
+  test("provider errors fail SAFE: the file is held for manual review (Dec 9 2026)", async () => {
     const updates = [];
     const db = {
       prepare(sql) {
@@ -55,12 +55,13 @@ describe("media-scan helpers", () => {
       mime: "image/png",
       env: { MEDIA_SCAN_PROVIDER: "mock", MEDIA_SCAN_MOCK_RESULT: "error" },
     });
-    assert.equal(result.action, "error");
-    assert.equal(result.reason, "provider_error");
+    assert.equal(result.action, "hold");
+    assert.equal(result.failSafe, true);
+    assert.match(result.reason, /couldn't check this photo/);
     const mark = updates.find((u) => /scan_status/.test(u.sql));
     assert.ok(mark, "markFile should record scan_status");
     assert.equal(mark.args[0], "error");
-    assert.equal(mark.args[3], 0); // held stays 0 (fail open)
+    assert.equal(mark.args[3], 1); // held (fail safe, never passes unscanned)
   });
 
   test("trafficking and under-18 reasons are high priority", () => {

@@ -183,6 +183,8 @@ function publicMessage(row) {
     preview: typ === "show_invite" ? previewText(row) : undefined,
     disappear: Boolean(Number(row.disappear)),
     readAt: readAt || null,
+    // Harassment word list: the sender confirmed "Are you sure?"; the recipient sees "Does this bother you?".
+    flagged: Number(row.abuse_flag) === 1 || undefined,
   };
 }
 

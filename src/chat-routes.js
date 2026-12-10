@@ -7,6 +7,8 @@ const crypto = require("crypto");
 const multer = require("multer");
 const { buildVariants, variantForQuery } = require("./photo");
 const { contentRejected } = require("./content-filter");
+const mediaScan = require("./media-scan");
+const abuseFilter = require("./abuse-filter");
 const { sendBuffer } = require("./media");
 const { finishVideo } = require("./video");
 const objectStore = require("./object-store");
@@ -72,7 +74,7 @@ function cachePath(id) {
   return path.join(cacheDir, String(id).replace(/[^a-zA-Z0-9._-]/g, "_"));
 }
 
-async function saveChatFile(db, { userId, matchId, buffer, mime, ext }) {
+async function saveChatFile(db, { userId, matchId, buffer, mime, ext, variants: prebuilt }) {
   let outBuf = buffer;
   let outMime = mime;
   let outExt = ext;
@@ -80,7 +82,8 @@ async function saveChatFile(db, { userId, matchId, buffer, mime, ext }) {
   let thumbMime = null;
   const looksImage = String(mime || "").toLowerCase().startsWith("image/");
   if (looksImage) {
-    const variants = await buildVariants(buffer);
+    // prebuilt: variants already made for the nudity check (CHAT_MEDIA_SCAN).
+    const variants = prebuilt || await buildVariants(buffer);
     outBuf = variants.full.buffer;
     outMime = variants.full.mime;
     outExt = variants.full.ext;
@@ -220,7 +223,7 @@ async function markDisappearRead(db, { match, readerId, messageIds, broadcastToU
   return { readIds: newly, readAt: newly.length ? now : null };
 }
 
-function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadcastToUser, sharedShows, getDemoChat, selfieGate }) {
+function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadcastToUser, sharedShows, getDemoChat, selfieGate, createReport }) {
   const db = () => getDb();
 
   async function requireMatch(req, res, otherId) {
@@ -315,6 +318,11 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     const text = String(body.text || "").trim().slice(0, 1000);
     const msgBad = contentRejected(text);
     if (msgBad) return res.status(400).json({ error: msgBad });
+    // Harassment word list: "Are you sure?" unless the sender confirms (prompt only).
+    const abuse = text ? abuseFilter.needsConfirm(req, res, text) : { stop: false, flag: false };
+    if (abuse.stop) return;
+    // Chat media nudity check: behind CHAT_MEDIA_SCAN (default off) until the Privacy Policy covers it.
+    const scanChat = mediaScan.chatScanOn();
     let typ = String(body.type || body.attachType || "").trim().toLowerCase();
     if (typ === "audio") typ = "voice";
     if (typ && !["voice", "photo", "video", "music"].includes(typ)) {
@@ -358,7 +366,15 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
       }
       const sniffed = sniffMedia(mediaFile.buffer);
       if (typ === "photo") {
-        const savedPhoto = await saveChatFile(db(), { userId: req.user.id, matchId: match.id, buffer: mediaFile.buffer, mime: mediaFile.mimetype || "image/jpeg", ext: ".jpg" });
+        let variants = null;
+        if (scanChat) {
+          // Explicit photos are blocked from sending and nothing is stored (Boston, Dec 9 2026).
+          try { variants = await buildVariants(mediaFile.buffer); }
+          catch (normErr) { return res.status(normErr.status || 400).json({ error: normErr.message || "Couldn't process that photo." }); }
+          const check = await mediaScan.screenBeforeStore({ db: db(), user: req.user, buffer: variants.full.buffer, mime: variants.full.mime, kind: "chat_photo", createReport });
+          if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+        }
+        const savedPhoto = await saveChatFile(db(), { userId: req.user.id, matchId: match.id, buffer: mediaFile.buffer, mime: mediaFile.mimetype || "image/jpeg", ext: ".jpg", variants });
         mediaId = savedPhoto.id;
         mime = savedPhoto.mime;
       } else if (typ === "voice") {
@@ -390,6 +406,16 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
         }
         const done = await finishVideo(mediaFile.buffer, mime, { maxSeconds: MAX_VIDEO_SECONDS, wantPoster: !(posterFile && posterFile.buffer) });
         if (done.tooLong) return res.status(400).json({ error: "Videos can be up to 60 seconds." });
+        if (scanChat) {
+          // Scan the poster frame before anything is stored.
+          let frame = null;
+          if (posterFile && posterFile.buffer) {
+            try { frame = (await buildVariants(posterFile.buffer)).full; } catch (_) { frame = null; }
+          }
+          if (!frame && done.poster) frame = { buffer: done.poster, mime: "image/jpeg" };
+          const check = await mediaScan.screenBeforeStore({ db: db(), user: req.user, buffer: frame && frame.buffer, mime: frame && frame.mime, kind: "chat_video", createReport });
+          if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+        }
         mime = done.mime;
         mediaId = (await saveChatFile(db(), { userId: req.user.id, matchId: match.id, buffer: done.buffer, mime, ext: done.ext })).id;
         if (!(posterFile && posterFile.buffer) && done.poster) {
@@ -409,9 +435,9 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     const caption = typ === "music" && parseMusicLink(text) ? "" : text;
     const disappear = typ === "system" ? 0 : (Number(match.disappear) ? 1 : 0);
     const info = await db().prepare(
-      `INSERT INTO messages (match_id, from_id, text, attach_type, media_id, duration, mime, link_url, waveform, poster_id, disappear, read_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(match.id, req.user.id, caption, typ, mediaId, duration, mime, linkUrl, waveform, posterId, disappear, "");
+      `INSERT INTO messages (match_id, from_id, text, attach_type, media_id, duration, mime, link_url, waveform, poster_id, disappear, read_at, abuse_flag)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).run(match.id, req.user.id, caption, typ, mediaId, duration, mime, linkUrl, waveform, posterId, disappear, "", abuse.flag ? 1 : 0);
     const row = await db().prepare(`SELECT * FROM messages WHERE id=?`).get(Number(info.lastInsertRowid));
     const msg = publicMessage(row);
     broadcastToUser(otherId, { type: "message", matchId: match.id, message: msg, from: publicUser(req.user) });
