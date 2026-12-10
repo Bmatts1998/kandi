@@ -39,40 +39,52 @@ function publicTerms(user) {
   };
 }
 
-// While a member still needs to agree to the current Terms (gate flag on), every other
-// authenticated route is refused with 403 terms_required (deny by default, so no messaging,
-// like, pass, match, meet, story reply, invite, friend request, follow, trade or crew chat
-// route can be missed). These stay open: reading the Terms (public HTML, not behind auth),
-// account settings, deleting the account, billing cancellation, and signing out. Login and
-// signup are unauthenticated. Support pages are public HTML.
+// While a member still needs to agree to the current Terms (gate flag on), only the actions on the
+// blocked list are refused with 403 terms_required: sending one-on-one messages (text, photo, video,
+// voice, music), story replies (they create a chat message), likes (which create matches on a mutual
+// like) and crew chat sends. Everything else (discover, browsing, follows, trades, comments, passes,
+// rewind, meet and invites, friend requests, settings, deletion, support) stays open. The gate screen
+// itself is shown at app load from GET /api/me needsTerms.
+//
+// Reviewed list (tests/terms-gate.test.js checks it against the code):
+//   messages:  POST /api/chats/:userId        (chat-routes.js, INSERT INTO messages; text + all media)
+//              POST /api/stories/:id/reply   (stories.js, INSERT INTO messages)
+//   likes:     POST /api/like                (server.js, INSERT INTO likes; mutual like -> INSERT INTO matches)
+//   crew chat: POST /api/groups/:id/messages (group-routes.js, INSERT INTO crew_messages)
+// Left open on purpose: POST /api/chats/:userId/disappear (a system notice about a setting),
+// POST /api/events/:id/invite and POST /api/events/invites/:messageId/respond (invites, Boston's open
+// list), POST /api/friends/requests/:fromId/respond and /api/friends/scan (friend requests, open list).
+const BLOCKED_WHILE_PENDING = [
+  { method: "POST", path: "/api/chats/:userId", why: "one-on-one message send (text and media)" },
+  { method: "POST", path: "/api/stories/:id/reply", why: "story reply creates a chat message" },
+  { method: "POST", path: "/api/like", why: "like; a mutual like creates a match" },
+  { method: "POST", path: "/api/groups/:id/messages", why: "crew chat send" },
+];
+
+function pathMatches(pattern, p) {
+  const a = pattern.split("/");
+  const b = p.split("/");
+  if (a.length !== b.length) return false;
+  return a.every((seg, i) => (seg.startsWith(":") ? b[i].length > 0 : seg === b[i]));
+}
+
+function blockedWhileTermsPending(req) {
+  const p = String(req.originalUrl || req.url || "").split("?")[0].replace(/\/+$/, "") || "/";
+  return BLOCKED_WHILE_PENDING.some((r) => r.method === req.method && pathMatches(r.path, p));
+}
+
+// Kept for the existing tests/callers: routes that stay usable while terms are pending.
 const ALLOWED_WHILE_PENDING = new Set([
   "GET /api/me",
   "POST /api/logout",
   "DELETE /api/account",
   "POST /api/terms/accept",
   "POST /api/age-check",
-  // Account settings
-  "PUT /api/me",
-  "PUT /api/me/push-settings",
-  "PUT /api/me/share-settings",
-  "PUT /api/me/sets-privacy",
-  "POST /api/me/email",
-  "POST /api/email/resend",
-  "POST /api/push/register",
-  "POST /api/push/unregister",
-  "POST /api/push/web/subscribe",
-  "POST /api/push/web/unsubscribe",
-  "GET /api/push/web/key",
-  // Ending a paid plan must stay possible
-  "POST /api/billing/cancel",
-  "POST /api/billing/portal",
-  "GET /api/billing/terms",
-  "POST /api/subscribe/cancel",
 ]);
 
+// The auth middleware asks this: is the request allowed? True unless it is on the blocked list.
 function allowedWhileTermsPending(req) {
-  const p = String(req.originalUrl || req.url || "").split("?")[0];
-  return ALLOWED_WHILE_PENDING.has(req.method + " " + p);
+  return !blockedWhileTermsPending(req);
 }
 
 const TERMS_REQUIRED_ERROR = "Please agree to the updated Terms of Service to keep using Raveheart.";
@@ -144,6 +156,8 @@ module.exports = {
   TERMS_VERSION,
   gateEnabled,
   ALLOWED_WHILE_PENDING,
+  BLOCKED_WHILE_PENDING,
+  blockedWhileTermsPending,
   recordAcceptance,
   migrateTermsAcceptances,
   acceptedTerms,

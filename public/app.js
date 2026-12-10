@@ -2728,7 +2728,7 @@
   }
   document.addEventListener("visibilitychange", sendVisibility);
   function connectWs() {
-    if (!state.me || state.me.emailLocked || isAgeBlocked(state.me) || needsTermsAccept(state.me)) return;
+    if (!state.me || state.me.emailLocked || isAgeBlocked(state.me)) return;
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
     clearTimeout(wsTimer);
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -2741,7 +2741,7 @@
     ws.onopen = () => { wsRetry = 0; sendVisibility(); if (pushApi()) pushInit(); };
     ws.onclose = (ev) => {
       ws = null;
-      if (!state.me || ev.code === 4001 || ev.code === 4004 || needsTermsAccept(state.me)) return;
+      if (!state.me || ev.code === 4001 || ev.code === 4004) return;
       wsRetry = Math.min(wsRetry + 1, 6);
       wsTimer = setTimeout(connectWs, 1000 * Math.pow(2, wsRetry - 1));
     };

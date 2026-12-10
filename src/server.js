@@ -2786,10 +2786,6 @@ wss.on("connection", (ws, req) => {
       ws.close(4003, "email_unverified");
       return;
     }
-    if (needsTerms(user)) {
-      ws.close(4004, "terms_required");
-      return;
-    }
     if (!sockets.has(user.id)) sockets.set(user.id, new Set());
     sockets.get(user.id).add(ws);
     ws.send(JSON.stringify({ type: "hello", userId: user.id }));

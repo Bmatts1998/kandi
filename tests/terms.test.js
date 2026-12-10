@@ -185,7 +185,7 @@ describe("terms acceptance", () => {
     assert.strictEqual(stale.data.user.currentTermsVersion, TERMS_VERSION);
   });
 
-  test("stale terms block liking and discovery until the member agrees", async () => {
+  test("stale terms block liking (not discovery) until the member agrees", async () => {
     const targetCall = client(srv.base);
     const target = await targetCall("POST", "/api/signup", signupBody("termstarget"));
     assert.strictEqual(target.status, 200, JSON.stringify(target.data));
@@ -206,8 +206,7 @@ describe("terms acceptance", () => {
     assert.strictEqual(like.data.code, "terms_required");
 
     const discover = await call("GET", "/api/discover");
-    assert.strictEqual(discover.status, 403);
-    assert.strictEqual(discover.data.code, "terms_required");
+    assert.strictEqual(discover.status, 200, JSON.stringify(discover.data));
 
     const logout = await call("POST", "/api/logout", {});
     assert.strictEqual(logout.status, 200, JSON.stringify(logout.data));
@@ -226,9 +225,10 @@ describe("terms acceptance", () => {
     db.prepare("UPDATE users SET terms_version=?, terms_accepted_at=? WHERE username=?").run("2026-12-03", "2026-12-03T00:00:00.000Z", "termsaccept");
     db.close();
 
-    const blocked = await call("GET", "/api/discover");
+    const blocked = await call("POST", "/api/like", { userId: target.data.user.id, type: "photo", targetId: "0" });
     assert.strictEqual(blocked.status, 403);
     assert.strictEqual(blocked.data.code, "terms_required");
+    assert.strictEqual((await call("GET", "/api/discover")).status, 200);
 
     const accept = await call("POST", "/api/terms/accept", {});
     assert.strictEqual(accept.status, 200, JSON.stringify(accept.data));

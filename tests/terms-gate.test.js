@@ -180,35 +180,15 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     assert.notEqual((r.data && r.data.code) || "", "terms_required");
   });
 
-  test("blocks messaging, likes, matching and crew chat sends on the server with terms_required", async () => {
+  test("blocks only message sends, story replies, likes and crew chat sends on the server with terms_required", async () => {
     const T = target.id;
-    const actions = [
-      ["POST", "/api/like", { userId: T, type: "photo", targetId: "0" }],
-      ["POST", "/api/pass", { userId: T }],
-      ["POST", "/api/rewind", {}],
+    const blocked = [
       ["POST", "/api/chats/" + T, { text: "hello" }],
-      ["POST", "/api/chats/" + T + "/disappear", {}],
-      ["POST", "/api/groups/1/messages", { text: "hello crew" }],
-      ["POST", "/api/groups", { name: "x" }],
-      ["POST", "/api/groups/1/join", {}],
-      ["POST", "/api/groups/1/invite", {}],
-      ["POST", "/api/matches/" + T + "/meet", {}],
-      ["POST", "/api/events/1/meet", {}],
-      ["POST", "/api/events/1/invite", {}],
-      ["POST", "/api/events/invites/1/respond", {}],
       ["POST", "/api/stories/1/reply", { text: "hi" }],
-      ["POST", "/api/friends/request", { toId: T }],
-      ["POST", "/api/friends/requests/" + T + "/respond", {}],
-      ["POST", "/api/users/" + T + "/follow", {}],
-      ["POST", "/api/trades/offers", {}],
-      ["POST", "/api/posts/1/comments", { text: "hi" }],
-      ["POST", "/api/show-crew/1/note", { text: "hi" }],
-      ["GET", "/api/chats/" + T],
-      ["GET", "/api/groups/1/messages"],
-      ["GET", "/api/discover"],
-      ["GET", "/api/matches"],
+      ["POST", "/api/like", { userId: T, type: "photo", targetId: "0" }],
+      ["POST", "/api/groups/1/messages", { text: "hello crew" }],
     ];
-    for (const [m, u, body] of actions) {
+    for (const [m, u, body] of blocked) {
       const r = await stale.c(m, u, body);
       assert.equal(r.status, 403, m + " " + u + " -> " + r.status + " " + JSON.stringify(r.data));
       assert.equal(r.data.code, "terms_required", m + " " + u);
@@ -220,49 +200,120 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     assert.notEqual(ok.data.code, "terms_required");
   });
 
-  test("route sweep: every authenticated route is refused for a stale member except the open list", async () => {
+  test("formerly-blocked routes are open again: discover, browsing, follows, trades, comments, passes, rewind, meet, invites, friend requests", async () => {
+    const T = target.id;
+    const open = [
+      ["GET", "/api/discover"],
+      ["GET", "/api/matches"],
+      ["GET", "/api/likes-received"],
+      ["GET", "/api/chats/" + T],
+      ["GET", "/api/groups/1/messages"],
+      ["GET", "/api/stories"],
+      ["GET", "/api/notifications"],
+      ["GET", "/api/events"],
+      ["POST", "/api/pass", { userId: T }],
+      ["POST", "/api/rewind", {}],
+      ["POST", "/api/chats/" + T + "/disappear", {}],
+      ["POST", "/api/groups", { name: "x" }],
+      ["POST", "/api/groups/1/join", {}],
+      ["POST", "/api/groups/1/invite", {}],
+      ["POST", "/api/matches/" + T + "/meet", {}],
+      ["POST", "/api/events/1/meet", {}],
+      ["POST", "/api/events/1/invite", {}],
+      ["POST", "/api/events/invites/1/respond", {}],
+      ["POST", "/api/friends/request", { toId: T }],
+      ["POST", "/api/friends/requests/" + T + "/respond", {}],
+      ["POST", "/api/friends/scan", {}],
+      ["POST", "/api/users/" + T + "/follow", {}],
+      ["POST", "/api/trades/offers", {}],
+      ["POST", "/api/posts/1/comments", { text: "hi" }],
+      ["POST", "/api/posts/1/like", {}],
+      ["POST", "/api/show-crew/1/note", { text: "hi" }],
+      ["POST", "/api/stories/1/view", {}],
+    ];
+    for (const [m, u, body] of open) {
+      const r = await stale.c(m, u, body);
+      assert.notEqual((r.data && r.data.code) || "", "terms_required", m + " " + u + " must be open: " + r.status + " " + JSON.stringify(r.data).slice(0, 120));
+    }
+    // the gate screen still gets its signal at app load
+    assert.equal((await stale.c("GET", "/api/me")).data.user.needsTerms, true);
+  });
+
+  test("route sweep: the set of routes that answer terms_required for a stale member is exactly the reviewed blocked list", async () => {
     const dumpPath = path.join(os.tmpdir(), "kandi-tg-routes-" + process.pid + "-" + Date.now() + ".json");
     const s = startServer({ TERMS_REACCEPT_GATE: "1", ROUTE_DUMP_PATH: dumpPath }, { preload: path.join(__dirname, "route-dump-preload.js") });
     await s.ready;
     try {
       for (let i = 0; i < 50 && !fs.existsSync(dumpPath); i++) await wait(100);
-      const routes = JSON.parse(fs.readFileSync(dumpPath, "utf8")).filter((r) => r.path.startsWith("/api") && /^\/[A-Za-z0-9_\-\/:.]+$/.test(r.path));
+      const routes = JSON.parse(fs.readFileSync(dumpPath, "utf8")).filter((r) => r.path.startsWith("/api") && /^\/[A-Za-z0-9_\-\/:]+$/.test(r.path));
       assert.ok(routes.length > 200, "routes found: " + routes.length);
       const st = await signup(s.base, "tgsweep");
       makeStale(s.sqlite, st.id, "2026-12-05");
-      const anon = client(s.base);
-      const publicRoutes = [];
-      const problems = [];
-      const open = [];
+      const gated = [];
       for (const r of routes) {
+        // Destructive or session-ending routes would change the member mid-sweep; the gate never blocks them.
+        if (r.method === "DELETE" || /\/(logout|account|password\/reset|terms\/accept|claim)$/.test(r.path)) continue;
+        // Re-apply the stale version before every call, so no earlier call in the sweep can lift the gate.
+        makeStale(s.sqlite, st.id, "2026-12-05");
         const url = r.path.replace(/:[A-Za-z]+/g, "1");
-        const key = r.method + " " + r.path;
-        if (terms.ALLOWED_WHILE_PENDING.has(key)) { open.push(key); continue; }
-        if (key === "POST /api/login") { publicRoutes.push(key); continue; } // 401 means wrong password here, not "needs auth"
-        const a = await anon(r.method, url, r.method === "GET" ? undefined : {});
-        if (a.status !== 401) { publicRoutes.push(key); continue; }
         const x = await st.c(r.method, url, r.method === "GET" ? undefined : {});
-        if (!(x.status === 403 && x.data && x.data.code === "terms_required")) problems.push(key + " -> " + x.status + " " + JSON.stringify(x.data).slice(0, 80));
+        if (x.status === 403 && x.data && x.data.code === "terms_required") gated.push(r.method + " " + r.path);
       }
-      assert.deepEqual(problems, [], "routes that are NOT gated for a stale member");
-      assert.deepEqual(open.sort(), Array.from(terms.ALLOWED_WHILE_PENDING).filter((k) => routes.some((r) => r.method + " " + r.path === k)).sort(), "every open-list route exists");
-      // Public (unauthenticated) routes can't send as a member. Reviewing this list is the point.
-      const expectedPublic = ["GET /api/auth/config", "GET /api/badges", "GET /api/billing/terms", "GET /api/claim/:token", "GET /api/events", "GET /api/events/:id", "GET /api/health", "GET /api/health/deep", "GET /api/kandi-designs", "GET /api/media/config", "GET /api/plans", "GET /api/plus/founding", "GET /api/push/web/key", "GET /api/referral/preview/:code", "GET /api/safety-link/:token", "GET /api/share/:username", "GET /api/shows/:id", "GET /api/version", "POST /api/claim", "POST /api/email/verify", "POST /api/login", "POST /api/password/forgot", "POST /api/password/reset", "POST /api/signup", "POST /api/stripe/webhook", "POST /api/takedown", "POST /unsubscribe"];
-      const unexpected = publicRoutes.filter((k) => !expectedPublic.includes(k)).filter((k) => !k.startsWith("GET /api/responder") && !k.startsWith("GET /api/events/") && !k.startsWith("GET /api/genres"));
-      assert.deepEqual(unexpected, [], "unauthenticated routes not on the reviewed list: any new public route that sends messages, likes or crew chat must go through auth");
-      for (const k of publicRoutes) assert.ok(!/(\/like|\/pass$|\/rewind|\/chats|\/messages|\/matches|\/meet|\/follow|\/friends|\/reply|\/offers|\/comments)/.test(k) || /^GET /.test(k), "public route looks like a member action: " + k);
+      const reviewed = terms.BLOCKED_WHILE_PENDING.map((r) => r.method + " " + r.path).sort();
+      assert.deepEqual(gated.sort(), reviewed, "routes gated for a stale member differ from the reviewed blocked list");
+      assert.deepEqual(reviewed, ["POST /api/chats/:userId", "POST /api/groups/:id/messages", "POST /api/like", "POST /api/stories/:id/reply"]);
     } finally { s.stop(); try { fs.unlinkSync(dumpPath); } catch (_) {} }
   });
 
-  test("the websocket closes with terms_required for a stale member", async () => {
+  test("no send, like or match path is missed: every INSERT into messages, crew_messages, likes or matches belongs to a reviewed file, and its route is blocked or explicitly open", async () => {
+    const srcDir = path.join(__dirname, "..", "src");
+    const hits = {};
+    for (const f of fs.readdirSync(srcDir).filter((n) => n.endsWith(".js"))) {
+      const src = fs.readFileSync(path.join(srcDir, f), "utf8");
+      const re = /INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(messages|crew_messages|likes|matches)\b/gi;
+      let m;
+      while ((m = re.exec(src))) (hits[f] = hits[f] || []).push(m[1].toLowerCase());
+    }
+    // Reviewed: which files write these tables, and whether a member action there is blocked.
+    // terms.js only has the append-only terms_acceptances log; seed.js only seeds demo data.
+    delete hits["terms.js"];
+    delete hits["seed.js"];
+    const reviewedFiles = {
+      "chat-routes.js": "POST /api/chats/:userId (blocked); disappear toggle writes a system notice (open)",
+      "stories.js": "POST /api/stories/:id/reply (blocked)",
+      "group-routes.js": "POST /api/groups/:id/messages (blocked)",
+      "server.js": "POST /api/like (blocked); mutual like creates the match; signup welcome likes from demos (not a member action)",
+      "show-invites.js": "event invites write a chat message: OPEN by Boston's list",
+      "friend-requests.js": "accepting a friend request creates a friend match: OPEN by Boston's list",
+      "demo-chat.js": "demo auto-replies only, not a member action",
+    };
+    assert.deepEqual(Object.keys(hits).sort(), Object.keys(reviewedFiles).sort(), "a new file writes messages/likes/matches: review it against the gate");
+    // Blocked routes really map to the blocked-list constants.
+    const blocked = terms.BLOCKED_WHILE_PENDING.map((r) => r.method + " " + r.path);
+    for (const k of ["POST /api/chats/:userId", "POST /api/stories/:id/reply", "POST /api/like", "POST /api/groups/:id/messages"]) assert.ok(blocked.includes(k), k);
+    // Each blocked route's handler file contains the INSERT (so the list is not a typo of a route that does nothing).
+    for (const [file, route] of [["chat-routes.js", "/api/chats/:userId"], ["stories.js", "/api/stories/:id/reply"], ["group-routes.js", "/api/groups/:id/messages"], ["server.js", "/api/like"]]) {
+      const src = fs.readFileSync(path.join(srcDir, file), "utf8");
+      assert.ok(src.includes('"' + route + '"'), file + " registers " + route);
+    }
+  });
+
+  test("the websocket stays open for a stale member (no 4004); it has no send action, sends go over HTTP", async () => {
     const ws = new WebSocket("ws://127.0.0.1:" + srv.port + "/ws", { headers: { Cookie: stale.c.cookie() } });
-    const code = await new Promise((resolve) => {
-      ws.on("close", (c) => resolve(c));
+    const res = await new Promise((resolve) => {
+      ws.on("close", (c) => resolve({ closed: c }));
+      ws.on("message", (d) => resolve({ hello: JSON.parse(String(d)).type }));
       ws.on("error", () => {});
-      setTimeout(() => resolve(null), 4000);
+      setTimeout(() => resolve({ timeout: true }), 4000);
     });
+    // try to send a message frame over the socket: it is ignored (the socket only accepts visibility)
+    try { ws.send(JSON.stringify({ type: "message", to: target.id, text: "via ws" })); } catch (_) {}
+    await wait(300);
+    const ready = ws.readyState;
     ws.terminate();
-    assert.equal(code, 4004);
+    assert.equal(res.hello, "hello", JSON.stringify(res));
+    assert.equal(ready, WebSocket.OPEN);
+    assert.equal(q(srv.sqlite, "SELECT COUNT(*) AS n FROM messages WHERE from_id=? AND text='via ws'", stale.id)[0].n, 0);
   });
 
   test("Terms, settings, billing cancel, sign-out and delete-account stay open", async () => {
