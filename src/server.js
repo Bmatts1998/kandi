@@ -55,6 +55,8 @@ const complianceJobs = require("./compliance-jobs");
 const selfieRetention = require("./selfie-retention");
 const takedownLib = require("./takedown");
 const fraudCasesLib = require("./fraud-cases");
+const banBlocklist = require("./ban-blocklist");
+const { handOverCrewsForUser } = require("./crew-handover");
 const banMessage = require("./ban-message");
 const emailPrefs = require("./email-prefs");
 const subCompliance = require("./subscription-compliance");
@@ -736,6 +738,12 @@ app.post("/api/signup", async (req, res) => {
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
   const interestedIn = JSON.stringify(normalizeInterestedIn(req.body.interestedIn));
+  // Banned members' emails and usernames can't be used to sign up again (one-way blocklist, same message for both).
+  try {
+    if ((await banBlocklist.isBlocked(db, { email, username })).blocked) {
+      return res.status(403).json({ error: banBlocklist.BLOCKED_MESSAGE, code: banBlocklist.BLOCKED_CODE });
+    }
+  } catch (err) { console.error("ban blocklist check failed:", err && err.message); }
   const exists = await db.prepare(`SELECT id FROM users WHERE lower(username)=?`).get(username);
   if (exists) return res.status(409).json({ error: "That username is taken." });
   if (await emailTaken(email)) return res.status(409).json({ error: "That email is already on a Raveheart account. Log in instead, or use a different email.", field: "email" });
@@ -838,11 +846,32 @@ app.post("/api/logout", auth, async (req, res) => {
 });
 
 // Removes an account and everything tied to it. Used by self-delete and by the admin queue.
-async function deleteAccountData(user) {
+// Billing is cancelled first: if Stripe can't cancel, nothing is deleted and the caller gets a 502.
+async function cancelBillingBeforeDelete(user) {
+  const r = await billing.cancelStripeForUser(user, billing.getConfig());
+  if (!r || !r.ok) {
+    const err = new Error(billing.BILLING_CANCEL_ERROR);
+    err.status = 502;
+    err.code = "billing_cancel_failed";
+    throw err;
+  }
+  return r;
+}
+
+async function deleteAccountData(user, opts = {}) {
   const id = Number(user.id);
+  if (!opts.billingCanceled) await cancelBillingBeforeDelete(user);
   // Spec A.4 item 6 / G9: an open fraud case on this account freezes evidence and recipients first.
   try { await fraudCases.onAccountDeleting(user); } catch (err) { console.error("fraud case freeze on account delete:", err && err.message); }
   const matchIds = (await db.prepare(`SELECT id FROM matches WHERE a_id=? OR b_id=?`).all(id, id)).map((r) => r.id);
+  // Chat files the other person uploaded in these chats go too (rows and bucket objects), except report evidence (held=1).
+  for (const mid of matchIds) {
+    try {
+      const files = await db.prepare(`SELECT id, object_key, thumb_key FROM chat_files WHERE match_id=? AND COALESCE(held,0)=0`).all(mid);
+      await objectStore.deleteKeys((files || []).flatMap((r) => [r.object_key, r.thumb_key]));
+      await db.prepare(`DELETE FROM chat_files WHERE match_id=? AND COALESCE(held,0)=0`).run(mid);
+    } catch (err) { console.error("object-store delete chat files on account close:", err && err.message); }
+  }
   for (const mid of matchIds) {
     await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(mid);
   }
@@ -884,12 +913,22 @@ async function deleteAccountData(user) {
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
   try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   try { await db.prepare(`DELETE FROM web_push_subs WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
+  // Rave groups this member created are handed to another member (or deleted if nobody else is in them) before the user row goes.
+  await handOverCrewsForUser(db, id);
+  // Leftovers tied to this member. subscription_consents is kept on purpose (legal and tax records).
+  for (const sql of [
+    `DELETE FROM subscription_notices WHERE user_id=?`,
+    `DELETE FROM screening_notice_acks WHERE user_id=?`,
+    `DELETE FROM unmatched_pairs WHERE a_id=? OR b_id=?`,
+    `DELETE FROM trade_offers WHERE host_id=? OR guest_id=?`,
+    `DELETE FROM referrals WHERE inviter_id=? OR (invitee_id=? AND inviter_rewarded_at IS NULL)`,
+    `UPDATE referrals SET signup_ip=NULL, device_id=NULL WHERE invitee_id=?`,
+  ]) {
+    try { await db.prepare(sql).run(...Array(sql.split("?").length - 1).fill(id)); } catch (err) { console.error("account delete cleanup:", err && err.message); }
+  }
   await showCrew.deleteUserCrewData(db, id);
   try { await friendRequests.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
   try { await showFriends.deleteUserData(id); } catch (_) { /* table may not exist yet */ }
-  try { await billing.cancelStripeForUser(user, billing.getConfig()); } catch (err) {
-    console.error("Stripe cancel on account delete failed:", err && err.message);
-  }
   await db.prepare(`DELETE FROM users WHERE id=?`).run(id);
   try { await fraudCases.onAccountDeleted(user); } catch (err) { console.error("fraud case contacts on account delete:", err && err.message); }
   // A deleted founder frees their founding slot.
@@ -898,16 +937,30 @@ async function deleteAccountData(user) {
   }
 }
 
+const DELETION_BLOCKED_MESSAGE = "This account can't be deleted in the app right now. Email raveheart.app@gmail.com to request deletion.";
+function deletionBlocked(u) {
+  return Boolean(u && (u.banned_at || Number(u.ban_fraud) === 1 || u.fraud_ban_initiated_at || u.hold_at));
+}
+
 app.delete("/api/account", auth, async (req, res) => {
   if (req.user.is_demo) {
     return res.status(403).json({ error: "Demo profiles can't be deleted." });
+  }
+  // Banned or held accounts can't delete themselves (that would shed the ban); an admin can still delete them.
+  if (deletionBlocked(req.user)) {
+    return res.status(403).json({ error: DELETION_BLOCKED_MESSAGE, code: "deletion_blocked" });
   }
   const username = String(req.body.username || "").trim().toLowerCase();
   const confirm = String(req.body.confirm || "").trim();
   if (username !== String(req.user.username).toLowerCase() || confirm !== "DELETE") {
     return res.status(400).json({ error: "Type your username and DELETE (all caps) to confirm." });
   }
-  await deleteAccountData(req.user);
+  try {
+    await deleteAccountData(req.user);
+  } catch (err) {
+    if (err && err.code === "billing_cancel_failed") return res.status(502).json({ error: err.message, code: err.code });
+    throw err;
+  }
   clearSessionCookie(res);
   res.json({ ok: true });
 });
@@ -931,6 +984,7 @@ app.get("/api/me", auth, async (req, res) => {
       notices: await moderationLib.publicNotices(req.user, moderation),
       ...selfBillingExtra(req.user, req),
     }),
+    deletionBlocked: deletionBlocked(req.user),
     likesLeft: isPlus(req.user) ? null : Math.max(0, DAILY_LIKES - await likesUsedToday(req.user.id)),
     live: live ? { on: true, eventId: live.event_id, meetupSpot: live.meetup_spot } : { on: false },
     locationShare: share ? { with: share.share_with, event: share.event_label, at: share.created_at } : null,
@@ -2260,6 +2314,11 @@ app.post("/api/me/email", auth, async (req, res) => {
   const same = mailer.normalizeEmail(user.email) === check.value;
   if (same && user.email_verified_at) return res.json({ ok: true, user: publicUser(user, selfEmailExtra(user)) });
   if (!same) {
+    try {
+      if ((await banBlocklist.isBlocked(db, { email: check.value })).blocked) {
+        return res.status(403).json({ error: banBlocklist.BLOCKED_MESSAGE, code: banBlocklist.BLOCKED_CODE, field: "email" });
+      }
+    } catch (err) { console.error("ban blocklist check failed:", err && err.message); }
     if (await emailTaken(check.value, user.id)) return res.status(409).json({ error: "That email is already on another Raveheart account.", field: "email" });
     await db.prepare(`UPDATE users SET email=?, email_verified_at=NULL, email_verify_token_hash=NULL, email_verify_expires_at=NULL WHERE id=?`).run(check.value, user.id);
     user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(user.id);
@@ -2478,6 +2537,7 @@ installVerification({
   auth,
   upload,
   deleteAccount: deleteAccountData,
+  cancelBilling: cancelBillingBeforeDelete,
   recordBan: (args) => fraudCases.recordBan(args),
 });
 
@@ -2751,6 +2811,10 @@ async function boot() {
   try { complianceJobs.start({ getDb: () => db, moderation, fraudCases }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
   try { selfieRetention.start({ getDb: () => db }); } catch (err) { console.error("selfie retention failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }
+  try {
+    const bf = await banBlocklist.backfill(db);
+    if (bf && bf.users) console.log("ban blocklist: " + bf.users + " banned account(s) checked.");
+  } catch (err) { console.error("ban blocklist backfill failed:", err && err.message); }
   try { screeningNotice.logBoot(); } catch (_) {}
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);

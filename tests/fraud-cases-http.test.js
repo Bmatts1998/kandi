@@ -197,14 +197,16 @@ describe("Spec A over HTTP", () => {
     assert.equal(n[0].bannedUsername, "fcscam2", "stored username used");
   });
 
-  test("deleting your own account while on hold still works", async () => {
+  test("a held account can't self-delete (blocked); an admin delete still works", async () => {
     const s3 = await signup(srv.base, "fcheld3");
     const opened = await admin.c("POST", "/api/admin/fraud-cases", { targetId: s3.id, source: "manual", note: "inbox report" });
     assert.equal(opened.status, 200, JSON.stringify(opened.data));
     await admin.c("POST", "/api/responder/cases/" + opened.data.case.id + "/hold", { on: true, note: "check" });
     const r = await s3.c("DELETE", "/api/account", { username: "fcheld3", confirm: "DELETE" });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    const d = await admin.c("GET", "/api/responder/cases/" + opened.data.case.id);
-    assert.ok(d.data.case.events.some((e) => e.event === "target_account_deleted"));
+    assert.equal(r.status, 403, JSON.stringify(r.data));
+    assert.equal(r.data.code, "deletion_blocked");
+    const r2 = await admin.c("DELETE", "/api/admin/users/" + s3.id, { confirm: "fcheld3", fraudRisk: false });
+    assert.equal(r2.status, 200, JSON.stringify(r2.data));
+    assert.equal((await s3.c("GET", "/api/me")).status, 401, "account is gone after the admin delete");
   });
 });

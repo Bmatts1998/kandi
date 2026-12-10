@@ -217,7 +217,7 @@ function profilePhotoUrls(photosJson) {
   }
 }
 
-function installVerification({ app, getDb, auth, upload, deleteAccount, recordBan }) {
+function installVerification({ app, getDb, auth, upload, deleteAccount, cancelBilling, recordBan }) {
   const db = () => getDb();
 
   function requireAdmin(req, res) {
@@ -442,12 +442,22 @@ function installVerification({ app, getDb, auth, upload, deleteAccount, recordBa
     if (fraudRisk !== true && fraudRisk !== false) {
       return res.status(400).json({ error: "Answer the fraud question: is this a fraud ban (a significant risk they'll try to get money from another member by fraud)?", code: "fraud_risk_required" });
     }
+    // Billing is cancelled before anything else is recorded or deleted; if Stripe can't cancel, nothing changes.
+    let billingCanceled = false;
+    if (typeof cancelBilling === "function") {
+      try { await cancelBilling(user); billingCanceled = true; } catch (err) {
+        return res.status(err.status || 502).json({ error: err.message || "We couldn't cancel their membership.", code: err.code || "billing_cancel_failed" });
+      }
+    }
     if (recordBan) {
       try {
         await recordBan({ targetId: user.id, fraudRisk: fraudRisk === true || Number(user.ban_fraud) === 1, note: String((req.body && req.body.note) || "").slice(0, 500) || "Account deleted by admin", actorId: req.user.id, role: "admin" });
       } catch (err) { return res.status(err.status || 500).json({ error: err.message || "Couldn't record the ban." }); }
     }
-    await deleteAccount(user);
+    try { await deleteAccount(user, { billingCanceled }); } catch (err) {
+      if (err && err.code === "billing_cancel_failed") return res.status(502).json({ error: err.message, code: err.code });
+      throw err;
+    }
     console.log("admin " + req.user.id + " deleted account " + id);
     res.json({ ok: true, deleted: id });
   });

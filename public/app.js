@@ -3355,6 +3355,7 @@
   function applyMe(data) {
     state.me = data.user;
     if (data.navV2 !== undefined) state.navV2Server = Boolean(data.navV2);
+    state.deletionBlocked = Boolean(data.deletionBlocked);
     if (state.me && Array.isArray(data.upcomingShows)) state.me.upcomingShows = data.upcomingShows;
     if (state.me && Array.isArray(data.events)) state.me.events = data.events.map(String);
     state.likesLeft = data.likesLeft == null ? null : data.likesLeft;
@@ -7785,9 +7786,16 @@
         <button class="btn ghost" style="margin-top:8px" data-act="close">Done</button></div></div>`;
     }
     if (o.type === "deleteAccount") {
+      if (state.deletionBlocked) {
+        return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
+        <h2 class="h2">Delete your account?</h2>
+        <p class="muted" data-testid="delete-blocked-note" style="margin-top:8px">This account can't be deleted in the app right now. Email <a href="mailto:raveheart.app@gmail.com?subject=Delete%20my%20account" style="color:var(--muted)">raveheart.app@gmail.com</a> to request deletion.</p>
+        <button class="btn ghost" style="margin-top:16px" data-act="close">Close</button></div></div>`;
+      }
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2">Delete your account?</h2>
         <p class="muted" style="margin-top:8px">This permanently deletes your profile, photos, likes, matches, and messages. You can't undo it. Demo profiles can't be deleted.</p>
+        <p class="tiny" data-testid="delete-apple-note" style="margin-top:8px">Deleting your account doesn't cancel an App Store subscription. Cancel it in Settings, Apple ID, Subscriptions.</p>
         <input data-field="deleteUser" placeholder="Type your username" value="${esc(state.drafts.deleteUser || "")}" style="margin-top:16px" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <input data-field="deleteConfirm" placeholder="Type DELETE in all caps" value="${esc(state.drafts.deleteConfirm || "")}" style="margin-top:8px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />
         ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}

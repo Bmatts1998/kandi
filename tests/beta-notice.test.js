@@ -74,9 +74,9 @@ describe("Terms: Feedback and Beta testers sections", () => {
     const sv = html.indexOf("<h2>Selfie verification</h2>");
     assert.ok(yc < fb && fb < bt && bt < sv);
   });
-  test("Terms 'last updated' is December 8, 2026", () => {
-    assert.ok(html.includes("<p>Last updated December 8, 2026.</p>"));
-    assert.ok(!html.includes("Last updated December 7, 2026"));
+  test("Terms 'last updated' is December 9, 2026", () => {
+    assert.ok(html.includes("<p>Last updated December 9, 2026.</p>"));
+    assert.ok(!html.includes("Last updated December 8, 2026"));
   });
   test("the in-app notice uses the same Beta testers text", () => {
     assert.equal(betaNotice.TEXT, BETA);

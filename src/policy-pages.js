@@ -27,6 +27,7 @@ const PAGES = {
   "/law-enforcement": "law-enforcement.html",
   "/report-image": "report-image.html",
   "/copyright": "copyright.html",
+  "/delete-account": "delete-account.html",
 };
 const PATHS = [];
 for (const p of Object.keys(PAGES)) { PATHS.push(p); PATHS.push(p + ".html"); }
@@ -52,6 +53,10 @@ function forAudience(html, native) {
 function render(file, native) { return forAudience(load(file), Boolean(native)); }
 
 function install(app, isNativeRequest) {
+  // App Store and Play Store "data deletion" URLs people commonly look for all land on one page.
+  app.get(["/account-deletion", "/account-deletion.html", "/data-deletion", "/data-deletion.html"], (req, res) => {
+    res.redirect(301, "/delete-account");
+  });
   app.get(PATHS, (req, res) => {
     const clean = req.path.replace(/\.html$/, "");
     const native = isNativeRequest(req);

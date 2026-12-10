@@ -25,6 +25,7 @@ const crypto = require("node:crypto");
 const mailer = require("./email");
 const contact = require("./contact");
 const { retentionDays: takedownRetentionDays } = require("./takedown");
+const banBlocklist = require("./ban-blocklist");
 
 const ACTIVE = ["open", "held"];
 const DECISIONS = new Set(["fraud_ban", "ordinary_ban", "reject"]);
@@ -574,6 +575,11 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
     return { ok: true };
   }
 
+  // Banned members' email and username go on the one-way signup blocklist. A failure here never undoes the ban.
+  async function blocklistBan(target) {
+    try { await banBlocklist.recordBan(db(), target); } catch (err) { console.error("[ban-blocklist] store failed:", err && err.message); }
+  }
+
   // ---- recordBan (A.8) ----
   // Every ban from the report queue, the case decision endpoint and admin delete goes through here.
   async function recordBan({ targetId, fraudRisk, note, actorId = null, role = "admin", caseId = null, reason = "", decision = null }) {
@@ -590,6 +596,7 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
     const banReason = clip(note, 500) || clip(reason, 200) || "";
     if (!fraudRisk) {
       await db().prepare(`UPDATE users SET banned_at=?, ban_reason=?, ban_fraud=0, hold_at=NULL, hold_case_id=NULL WHERE id=?`).run(at, banReason, target.id);
+      await blocklistBan(target);
       if (deleteSessions) await deleteSessions(target.id);
       if (c && ACTIVE.includes(c.state)) {
         if (c.hold_at && !c.hold_lifted_at) await liftHold(c.id, { actorId, role, note: "ordinary ban recorded", nextState: "ordinary_ban", silent: true });
@@ -606,6 +613,7 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
     }
     const before = await db().prepare(`SELECT fraud_ban_initiated_at FROM users WHERE id=?`).get(target.id);
     await db().prepare(`UPDATE users SET banned_at=?, ban_reason=?, ban_fraud=1, fraud_ban_initiated_at=COALESCE(fraud_ban_initiated_at, ?), hold_at=NULL, hold_case_id=NULL WHERE id=?`).run(at, banReason, at, target.id);
+    await blocklistBan(target);
     if (deleteSessions) await deleteSessions(target.id);
     const u = await db().prepare(`SELECT * FROM users WHERE id=?`).get(target.id);
     const initiated = u.fraud_ban_initiated_at || at;

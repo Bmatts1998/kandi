@@ -251,7 +251,7 @@ const SQLITE_SCHEMA = `
       created_by INTEGER NOT NULL,
       is_demo INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
+      FOREIGN KEY (created_by) REFERENCES users(id)
     );
     CREATE TABLE IF NOT EXISTS crew_members (
       crew_id INTEGER NOT NULL,
@@ -503,7 +503,7 @@ const PG_SCHEMA = `
       bio TEXT DEFAULT '',
       home_scene TEXT DEFAULT '',
       join_mode TEXT NOT NULL DEFAULT 'request',
-      created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_by INTEGER NOT NULL REFERENCES users(id),
       is_demo INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (NOW()::text)
     );
@@ -904,10 +904,22 @@ async function migrate(db) {
       bio TEXT DEFAULT '',
       home_scene TEXT DEFAULT '',
       join_mode TEXT NOT NULL DEFAULT 'request',
-      created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_by INTEGER NOT NULL REFERENCES users(id),
       is_demo INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (NOW()::text)
     )`);
+    // A group must never disappear because its creator's user row was deleted: account deletion hands the group
+    // to another member first (src/crew-handover.js). Existing databases get the cascade replaced by NO ACTION,
+    // so a missed handover makes the user delete fail instead of removing the group.
+    try {
+      await db.exec(`DO $$ DECLARE c text; BEGIN
+        SELECT conname INTO c FROM pg_constraint WHERE conrelid = 'crews'::regclass AND contype = 'f' AND confrelid = 'users'::regclass AND confdeltype = 'c';
+        IF c IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE crews DROP CONSTRAINT %I', c);
+          EXECUTE format('ALTER TABLE crews ADD CONSTRAINT %I FOREIGN KEY (created_by) REFERENCES users(id)', c);
+        END IF;
+      END $$;`);
+    } catch (err) { console.error("crews created_by constraint update failed:", err && err.message); }
     await db.exec(`CREATE TABLE IF NOT EXISTS crew_members (
       crew_id INTEGER NOT NULL REFERENCES crews(id) ON DELETE CASCADE,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

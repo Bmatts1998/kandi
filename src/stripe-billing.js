@@ -448,17 +448,76 @@ function resetPriceCache() {
   priceCache.details = {};
 }
 
-async function cancelStripeForUser(user, config) {
-  if (!user || !user.stripe_subscription_id || !config.enabled) return { skipped: true };
-  const stripe = getStripe(config);
-  if (!stripe) return { skipped: true };
+const BILLING_CANCEL_ERROR = "We couldn't cancel your membership. Please try again or email raveheart.app@gmail.com.";
+const CANCELABLE_STATUSES = new Set(["active", "trialing", "past_due"]);
+
+function stripeErrInfo(err) {
+  // Never log err.message: Stripe auth errors can echo part of a key.
+  return [err && err.type, err && err.code, err && err.statusCode].filter(Boolean).join(" ") || "error";
+}
+function stripeMissing(err) {
+  return Boolean(err && (err.code === "resource_missing" || err.statusCode === 404));
+}
+
+// Cancels one subscription right away: no proration invoice, no final invoice, no more charges.
+// Already canceled or already gone counts as done.
+async function cancelOneSubscription(stripe, subId) {
   try {
-    await stripe.subscriptions.cancel(user.stripe_subscription_id);
-    return { ok: true };
+    await stripe.subscriptions.cancel(subId, { invoice_now: false, prorate: false });
+    return true;
   } catch (err) {
-    console.error("Stripe cancel on account delete failed:", err && err.message);
-    return { ok: false };
+    if (stripeMissing(err)) return true;
+    try {
+      const sub = await stripe.subscriptions.retrieve(subId);
+      if (sub && sub.status === "canceled") return true;
+    } catch (err2) {
+      if (stripeMissing(err2)) return true;
+    }
+    console.error("Stripe cancel on account delete failed:", stripeErrInfo(err));
+    return false;
   }
+}
+
+// Account deletion: cancel billing BEFORE the user row is removed. Keeps the Stripe customer record.
+// - stored subscription id: cancel it
+// - no stored id but a customer id: list the customer's active / trialing / past_due subscriptions and cancel them all
+// - Stripe not configured (or any cancel/list fails) while the user has a customer or subscription id: ok:false (the caller aborts)
+// Returns { ok, canceled, skipped?, error? }. Never throws, never logs keys.
+async function cancelStripeForUser(user, config) {
+  const subId = user && user.stripe_subscription_id ? String(user.stripe_subscription_id) : "";
+  const customerId = user && user.stripe_customer_id ? String(user.stripe_customer_id) : "";
+  if (!subId && !customerId) return { ok: true, skipped: true, canceled: 0 };
+  let stripe = null;
+  try { stripe = config && config.secretKey ? getStripe(config) : null; } catch (err) { console.error("Stripe client failed:", stripeErrInfo(err)); }
+  if (!stripe || !stripe.subscriptions) return { ok: false, canceled: 0, error: "stripe_not_configured" };
+  let canceled = 0;
+  if (subId) {
+    if (!(await cancelOneSubscription(stripe, subId))) return { ok: false, canceled, error: "cancel_failed" };
+    canceled += 1;
+    return { ok: true, canceled };
+  }
+  const ids = [];
+  try {
+    let startingAfter = null;
+    for (let page = 0; page < 10; page += 1) {
+      const params = { customer: customerId, status: "all", limit: 100 };
+      if (startingAfter) params.starting_after = startingAfter;
+      const list = await stripe.subscriptions.list(params);
+      const rows = (list && list.data) || [];
+      for (const sub of rows) if (sub && sub.id && CANCELABLE_STATUSES.has(sub.status)) ids.push(String(sub.id));
+      if (!(list && list.has_more) || !rows.length) break;
+      startingAfter = rows[rows.length - 1].id;
+    }
+  } catch (err) {
+    if (stripeMissing(err)) return { ok: true, canceled: 0 };
+    console.error("Stripe subscription lookup on account delete failed:", stripeErrInfo(err));
+    return { ok: false, canceled, error: "lookup_failed" };
+  }
+  for (const id of ids) {
+    if (!(await cancelOneSubscription(stripe, id))) return { ok: false, canceled, error: "cancel_failed" };
+    canceled += 1;
+  }
+  return { ok: true, canceled };
 }
 
 // Keeps renewal/trial dates in sync for the reminder emails and sends the
@@ -738,6 +797,7 @@ module.exports = {
   loadPriceDetails,
   resetPriceCache,
   cancelStripeForUser,
+  BILLING_CANCEL_ERROR,
   afterStripeEvent,
   installStripeBilling,
   mountStripeWebhook,
