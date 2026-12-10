@@ -115,9 +115,19 @@ describe("Stripe dating-services public policy pages", () => {
     const html = readPublic("law-enforcement.html");
     assert.match(html, /raveheart\.app@gmail\.com/);
     assert.match(html, /valid legal process/i);
-    assert.match(html, /To obtain subscriber records, law enforcement must present a search warrant issued by a court upon probable cause \(Utah Code 77-23c-104\)\./);
-    assert.doesNotMatch(html, /subpoena/i);
-    assert.match(html, /emergency involving death or serious bodily harm/i);
+    // Law Enforcement Guide (Boston approved via Launch & Trust Desk, Dec 9 2026 8:21 PM MT).
+    assert.match(html, /<h1>Law Enforcement Guide<\/h1>/);
+    assert.match(html, /Last updated December 9, 2026\./);
+    assert.match(html, /subject line "Law Enforcement Request"\. For an emergency, use "EMERGENCY: Law Enforcement Request"\./);
+    assert.match(html, /Utah Code 77-23c-104/);
+    assert.match(html, /Utah Code 77-22-2\.5/);
+    assert.match(html, /Content requires a search warrant from every agency\./);
+    assert.match(html, /subpoena/i);
+    assert.match(html, /emergency involving danger of death or serious physical injury/i);
+    assert.match(html, /as soon as possible\. We don't guarantee response hours/);
+    assert.match(html, /We notify a member when we receive legal process/);
+    assert.doesNotMatch(html, /phone number \| /i);
+    assert.doesNotMatch(html, /\[[^\]]*Decision[^\]]*\]/);
     assert.match(html, /call 911/);
   });
 });
@@ -142,7 +152,7 @@ describe("policy page routes are public HTML, not the app shell", () => {
     ["/refund-policy", "Refund Policy"],
     ["/refund", "Refund Policy"],
     ["/refunds", "Refund Policy"],
-    ["/law-enforcement", "Law Enforcement Protocols"],
+    ["/law-enforcement", "Law Enforcement Guide"],
     ["/support", "Support"],
   ];
 
