@@ -2450,6 +2450,9 @@
           } else if (res.status === 403 && data && data.code === "terms_required" && state.me && state.view !== "termsAccept" && state.view !== "verify" && state.view !== "ageBlocked" && !(state.screeningSheet && termsSendBoxApplies())) {
             if (data.user) state.me = Object.assign({}, state.me, data.user);
             else state.me.needsTerms = true;
+            rememberTermsReturn();
+            // Keep the blocked action (not a read) so it can run again once the member agrees.
+            if (method !== "GET") state.termsRetry = { path, opts };
             state.view = "termsAccept"; state.overlay = null; state.err = "";
             render();
           }
@@ -2474,6 +2477,8 @@
   let toastTimer = null;
   function toast(msg, kind) {
     if (!msg) return;
+    // The gate screen is already up for this error; don't stack a red toast on it.
+    if (state.view === "termsAccept" && /^Please agree to the updated Terms of Service/.test(String(msg))) return;
     let el = document.getElementById("kandi-toast");
     if (!el) {
       el = document.createElement("div");
@@ -2932,7 +2937,19 @@
   function needsTermsAccept(me) {
     return Boolean(me && me.needsTerms);
   }
+  // Non-blocking banner (TERMS_REACCEPT_GATE on, member on an older Terms version). It replaces the launch
+  // screen: the full gate screen shows only after a blocked action returns terms_required, or when the
+  // member taps this banner.
+  function termsBannerHtml() {
+    if (!state.me || !needsTermsAccept(state.me) || state.view !== "app" || state.termsSendBox) return "";
+    return `<div class="terms-banner" data-testid="terms-banner" role="status"><span>We updated our Terms — review and agree</span><button type="button" class="terms-banner-btn" data-act="open-terms-accept" data-testid="terms-banner-open">Review</button></div>`;
+  }
+  // Remember where the member was (and the blocked action, if any) so the app can put them back after they agree.
+  function rememberTermsReturn() {
+    if (state.view === "app") state.termsReturn = { view: "app", overlay: state.overlay, tab: state.tab };
+  }
   function enterTermsAccept() {
+    rememberTermsReturn();
     state.view = "termsAccept"; state.overlay = null; state.err = ""; state.info = "";
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     render();
@@ -3359,10 +3376,8 @@
     applyMe(me);
     if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
     if (state.me && state.me.emailLocked) { enterVerify(); await syncAppleAgeCheck(); return; }
-    if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
     await syncAppleAgeCheck();
     if (isAgeBlocked(state.me)) return;
-    if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
     if (isAdminPath() && state.me && state.me.isAdmin) {
       connectWs();
       await openAdminSection(adminSectionFromPath());
@@ -8554,7 +8569,6 @@
     else if (state.view === "joinLanding") html = viewJoinLanding();
     else if (state.view === "adminVerify") html = viewAdminVerify();
     else if (state.view === "onboard") { html = viewOnboard(); if (state.showPicker) html = html.replace(/<\/div>\s*$/, viewShowPicker() + "</div>"); }
-    else if (needsTermsAccept(state.me)) html = viewTermsAccept();
     else if (state.me && state.me.selfie && state.me.selfie.blocked) html = viewSelfieGate();
     else {
       let body = "";
@@ -8574,7 +8588,7 @@
       const storyOpen = Boolean(state.storyViewer);
       html = `<div class="screen has-tabs${storyOpen ? " story-open" : ""}"></div>`;
       // Parse each part on its own so stray or nested tags in one screen stay contained inside .screen.
-      appParts = [body, safetyDock(), SC && SC.pillHtml ? SC.pillHtml() : "", tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : "", state.termsSendBox && termsSendBoxApplies() ? termsSendBoxHtml() : ""];
+      appParts = [body, safetyDock(), SC && SC.pillHtml ? SC.pillHtml() : "", tabbar(), overlays(), viewGenreSheet(), viewShowPicker(), photoViewerHtml(), state.screeningSheet ? screeningSheetHtml() : "", state.termsSendBox && termsSendBoxApplies() ? termsSendBoxHtml() : "", termsBannerHtml()];
     }
     // Keep scroll position and the focused field across re-renders (likes, follows, typing feedback).
     const v = state.storyViewer;
@@ -9175,7 +9189,6 @@
         }
         const data = await api("/api/claim", { method: "POST", body: { token: state.claimToken, password, age, acceptedTerms: true } });
         applyMe(data);
-        if (needsTermsAccept(state.me)) { enterTermsAccept(); history.replaceState({}, "", "/"); return; }
         connectWs();
         history.replaceState({}, "", "/");
         if (state.drafts.claimFile) {
@@ -9463,7 +9476,6 @@
           if (!quietCheck) { state.info = ""; state.err = "Not confirmed yet. Tap the link in the email we sent, then try again."; render(); }
           return;
         }
-        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         state.err = ""; state.info = "";
         state.view = needsOnboard(state.me) ? "onboard" : "app";
         if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
@@ -9504,12 +9516,14 @@
         state.err = "";
         render(); return;
       }
+      if (act === "open-terms-accept") { state.termsRetry = null; enterTermsAccept(); return; }
       if (act === "accept-terms") {
         const data = await api("/api/terms/accept", { method: "POST", body: {} });
         if (data.user) state.me = Object.assign({}, state.me || {}, data.user);
         else if (state.me) state.me.needsTerms = false;
         state.err = ""; state.info = "";
         if (state.termsSendBox) {
+          state.termsRetry = null;
           if (needsTermsAccept(state.me)) { render(); return; }
           state.termsSendBox = false;
           render();
@@ -9522,17 +9536,27 @@
         }
         if (isAgeBlocked(state.me)) { enterAgeBlocked(); return; }
         if (state.me && state.me.emailLocked) { enterVerify(); return; }
-        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         state.view = needsOnboard(state.me) ? "onboard" : "app";
         if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
+        const ret = state.termsReturn; state.termsReturn = null;
+        const retry = state.termsRetry; state.termsRetry = null;
         state.overlay = null; state.tab = "home";
+        if (ret && state.view === "app") { state.overlay = ret.overlay || null; state.tab = ret.tab || "home"; }
         connectWs();
         render();
         if (state.view === "onboard") await loadEvents(); else await refreshAll();
-        await openPendingShow();
-        await openPendingMap();
+        if (!ret) { await openPendingShow(); await openPendingMap(); }
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
+        if (retry && state.view === "app") {
+          // The blocked action never ran (403), so running it again can't double-send.
+          try {
+            await api(retry.path, retry.opts);
+            toast("Thanks. That went through.");
+          } catch (e) { toast((e && e.message) || "Couldn't finish that. Try again.", "err"); }
+          await refreshAll();
+          render();
+        }
         if (await maybeOpenAdmin()) return;
         maybeShowAmbassadorNotice() || maybeShowPrefsCard();
         render(); return;
@@ -9560,7 +9584,6 @@
           if (data.emailSent === false) { state.err = "We couldn't send the email just now. Tap Resend email."; render(); }
           return;
         }
-        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         // City was picked on the Create account form, so onboarding resumes past "Where do you live?".
         state.view = "onboard"; state.onboardStep = onboardResumeStep(state.me); state.overlay = null;
         connectWs();
@@ -9576,7 +9599,6 @@
         await syncAppleAgeCheck();
         if (isAgeBlocked(state.me)) return;
         if (state.me && state.me.emailLocked) { enterVerify(); return; }
-        if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
         state.view = needsOnboard(state.me) ? "onboard" : "app";
         if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
         state.overlay = null; state.tab = "home";
@@ -9601,8 +9623,7 @@
         state.ageCheckBusy = false;
         if (!isAgeBlocked(state.me)) {
           if (state.me && state.me.emailLocked) { enterVerify(); return; }
-          if (needsTermsAccept(state.me)) { enterTermsAccept(); return; }
-          state.view = needsOnboard(state.me) ? "onboard" : "app";
+            state.view = needsOnboard(state.me) ? "onboard" : "app";
           if (state.view === "onboard") state.onboardStep = onboardResumeStep(state.me);
           state.overlay = null;
           connectWs();

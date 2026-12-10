@@ -40,25 +40,31 @@ function publicTerms(user) {
 }
 
 // While a member still needs to agree to the current Terms (gate flag on), only the actions on the
-// blocked list are refused with 403 terms_required: sending one-on-one messages (text, photo, video,
-// voice, music), story replies (they create a chat message), likes (which create matches on a mutual
-// like) and crew chat sends. Everything else (discover, browsing, follows, trades, comments, passes,
-// rewind, meet and invites, friend requests, settings, deletion, support) stays open. The gate screen
-// itself is shown at app load from GET /api/me needsTerms.
-//
-// Reviewed list (tests/terms-gate.test.js checks it against the code):
+// blocked list are refused with 403 terms_required. Boston's reviewed list (Dec 9 2026):
 //   messages:  POST /api/chats/:userId        (chat-routes.js, INSERT INTO messages; text + all media)
 //              POST /api/stories/:id/reply   (stories.js, INSERT INTO messages)
-//   likes:     POST /api/like                (server.js, INSERT INTO likes; mutual like -> INSERT INTO matches)
+//   likes:     POST /api/like                (server.js, INSERT INTO likes; a mutual like creates the match)
 //   crew chat: POST /api/groups/:id/messages (group-routes.js, INSERT INTO crew_messages)
-// Left open on purpose: POST /api/chats/:userId/disappear (a system notice about a setting),
-// POST /api/events/:id/invite and POST /api/events/invites/:messageId/respond (invites, Boston's open
-// list), POST /api/friends/requests/:fromId/respond and /api/friends/scan (friend requests, open list).
+//   invites:   POST /api/events/:id/invite   (show-invites.js, INSERT INTO messages)
+//              POST /api/events/invites/:messageId/respond (any response)
+//   friends:   POST /api/friends/requests/:fromId/respond when ACCEPTING (creates a friend match);
+//              declining stays open, and sending a friend request stays open.
+// Open on purpose: POST /api/chats/:userId/disappear (the disappearing-messages toggle), discover,
+// browsing, follows, trades, comments, passes, rewind, meet, friend requests (sending), settings,
+// deletion and support. The app shows a non-blocking banner at load (from GET /api/me needsTerms) and
+// the full gate screen only when one of these blocked actions returns terms_required.
+function isFriendAccept(req) {
+  const b = req.body || {};
+  return Boolean(b.accept === true || b.accept === "true" || b.response === "accept");
+}
 const BLOCKED_WHILE_PENDING = [
   { method: "POST", path: "/api/chats/:userId", why: "one-on-one message send (text and media)" },
   { method: "POST", path: "/api/stories/:id/reply", why: "story reply creates a chat message" },
   { method: "POST", path: "/api/like", why: "like; a mutual like creates a match" },
   { method: "POST", path: "/api/groups/:id/messages", why: "crew chat send" },
+  { method: "POST", path: "/api/events/:id/invite", why: "show invite creates a chat message" },
+  { method: "POST", path: "/api/events/invites/:messageId/respond", why: "invite response" },
+  { method: "POST", path: "/api/friends/requests/:fromId/respond", when: isFriendAccept, why: "accepting a friend request creates a friend match (declining stays open)" },
 ];
 
 function pathMatches(pattern, p) {
@@ -70,7 +76,7 @@ function pathMatches(pattern, p) {
 
 function blockedWhileTermsPending(req) {
   const p = String(req.originalUrl || req.url || "").split("?")[0].replace(/\/+$/, "") || "/";
-  return BLOCKED_WHILE_PENDING.some((r) => r.method === req.method && pathMatches(r.path, p));
+  return BLOCKED_WHILE_PENDING.some((r) => r.method === req.method && pathMatches(r.path, p) && (!r.when || r.when(req)));
 }
 
 // Kept for the existing tests/callers: routes that stay usable while terms are pending.

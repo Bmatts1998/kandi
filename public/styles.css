@@ -1100,3 +1100,10 @@ body.sp-dock-on #app { padding-bottom: 130px; }
     .explainer-post .explainer-av { background: #000 url("/icons/icon-192.png") center/cover no-repeat; border: 1.5px solid rgba(255, 92, 0, .7); box-shadow: 0 0 10px rgba(255, 92, 0, .35); }
     .explainer-post .explainer-img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: contain; background: #000; }
     .explainer-post .explainer-body { padding-top: 12px; }
+
+/* Terms re-accept banner (non-blocking). It sits in the flow at the top of the app screen, so it never covers a button. */
+.terms-banner { order: -1; flex: none; display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  padding: calc(8px + var(--safe-t)) 12px 8px; background: #000; border-bottom: 1px solid rgba(255,92,0,.55); color: #ffd4b0; font-size: 13.5px; line-height: 1.3; z-index: 21; }
+.terms-banner span { flex: 1; min-width: 0; }
+.terms-banner-btn { flex: none; height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: linear-gradient(90deg,#ff8a1a,#ff5c00); color: #fff; font-weight: 700; font-size: 13px; }
+body.chat-open .terms-banner, body.sheet-open .terms-banner { display: none; }

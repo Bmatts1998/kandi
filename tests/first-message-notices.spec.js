@@ -150,16 +150,22 @@ test("A send that needs the updated Terms shows a box over the chat and sends af
   await shot(page, "05-sent-after-terms.png");
 });
 
-test("Full-page re-accept at app open is unchanged", async ({ page }) => {
+test("App open shows the non-blocking Terms banner; the full re-accept screen opens from it", async ({ page }) => {
   const tag = String(Date.now() % 100000);
   const me = await signup(page, "reacc" + tag, "Re Accept");
   exec("UPDATE users SET terms_version='2026-12-03' WHERE id=?", me.id);
   await page.goto("/");
+  await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("terms-accept")).toHaveCount(0);
+  const banner = page.getByTestId("terms-banner");
+  await expect(banner).toContainText("We updated our Terms — review and agree");
+  await banner.getByRole("button", { name: "Review" }).click();
   const card = page.getByTestId("terms-accept");
   await expect(card).toBeVisible({ timeout: 30_000 });
   await expect(card.getByRole("heading", { name: "We updated our Terms" })).toBeVisible();
   await card.getByRole("button", { name: "I agree" }).click();
   await expect(page.locator(".tabbar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("terms-banner")).toHaveCount(0);
 });
 
 test("First message with both notices: Before you message, then the terms box, then the message sends", async ({ page, browser }) => {

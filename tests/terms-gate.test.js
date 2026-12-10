@@ -180,13 +180,17 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     assert.notEqual((r.data && r.data.code) || "", "terms_required");
   });
 
-  test("blocks only message sends, story replies, likes and crew chat sends on the server with terms_required", async () => {
+  test("blocks only message sends, story replies, likes, crew chat sends, invites and friend-request accepts on the server with terms_required", async () => {
     const T = target.id;
     const blocked = [
       ["POST", "/api/chats/" + T, { text: "hello" }],
       ["POST", "/api/stories/1/reply", { text: "hi" }],
       ["POST", "/api/like", { userId: T, type: "photo", targetId: "0" }],
       ["POST", "/api/groups/1/messages", { text: "hello crew" }],
+      ["POST", "/api/events/1/invite", { userId: T }],
+      ["POST", "/api/events/invites/1/respond", { response: "in" }],
+      ["POST", "/api/friends/requests/" + T + "/respond", { accept: true }],
+      ["POST", "/api/friends/requests/" + T + "/respond", { response: "accept" }],
     ];
     for (const [m, u, body] of blocked) {
       const r = await stale.c(m, u, body);
@@ -200,7 +204,7 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     assert.notEqual(ok.data.code, "terms_required");
   });
 
-  test("formerly-blocked routes are open again: discover, browsing, follows, trades, comments, passes, rewind, meet, invites, friend requests", async () => {
+  test("routes outside the blocked list stay open: discover, browsing, follows, trades, comments, passes, rewind, meet, sending and declining friend requests, the disappearing-messages toggle", async () => {
     const T = target.id;
     const open = [
       ["GET", "/api/discover"],
@@ -219,11 +223,10 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
       ["POST", "/api/groups/1/invite", {}],
       ["POST", "/api/matches/" + T + "/meet", {}],
       ["POST", "/api/events/1/meet", {}],
-      ["POST", "/api/events/1/invite", {}],
-      ["POST", "/api/events/invites/1/respond", {}],
       ["POST", "/api/friends/request", { toId: T }],
-      ["POST", "/api/friends/requests/" + T + "/respond", {}],
       ["POST", "/api/friends/scan", {}],
+      ["POST", "/api/friends/requests/" + T + "/respond", { accept: false }],
+      ["POST", "/api/friends/requests/" + T + "/respond", { response: "decline" }],
       ["POST", "/api/users/" + T + "/follow", {}],
       ["POST", "/api/trades/offers", {}],
       ["POST", "/api/posts/1/comments", { text: "hi" }],
@@ -260,8 +263,18 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
         if (x.status === 403 && x.data && x.data.code === "terms_required") gated.push(r.method + " " + r.path);
       }
       const reviewed = terms.BLOCKED_WHILE_PENDING.map((r) => r.method + " " + r.path).sort();
+      // The sweep sends {} bodies, so the accept-only friend route (blocked when ACCEPTING) is checked with an accept body below.
+      const acceptOnly = terms.BLOCKED_WHILE_PENDING.filter((r) => r.when).map((r) => r.method + " " + r.path);
+      assert.deepEqual(acceptOnly, ["POST /api/friends/requests/:fromId/respond"]);
+      makeStale(s.sqlite, st.id, "2026-12-05");
+      const acc = await st.c("POST", "/api/friends/requests/1/respond", { accept: true });
+      assert.equal(acc.data.code, "terms_required");
+      gated.push(acceptOnly[0]);
       assert.deepEqual(gated.sort(), reviewed, "routes gated for a stale member differ from the reviewed blocked list");
-      assert.deepEqual(reviewed, ["POST /api/chats/:userId", "POST /api/groups/:id/messages", "POST /api/like", "POST /api/stories/:id/reply"]);
+      assert.deepEqual(reviewed, [
+        "POST /api/chats/:userId", "POST /api/events/:id/invite", "POST /api/events/invites/:messageId/respond",
+        "POST /api/friends/requests/:fromId/respond", "POST /api/groups/:id/messages", "POST /api/like", "POST /api/stories/:id/reply",
+      ]);
     } finally { s.stop(); try { fs.unlinkSync(dumpPath); } catch (_) {} }
   });
 
@@ -283,16 +296,16 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
       "stories.js": "POST /api/stories/:id/reply (blocked)",
       "group-routes.js": "POST /api/groups/:id/messages (blocked)",
       "server.js": "POST /api/like (blocked); mutual like creates the match; signup welcome likes from demos (not a member action)",
-      "show-invites.js": "event invites write a chat message: OPEN by Boston's list",
-      "friend-requests.js": "accepting a friend request creates a friend match: OPEN by Boston's list",
+      "show-invites.js": "POST /api/events/:id/invite writes a chat message (blocked); invite-respond (blocked)",
+      "friend-requests.js": "accepting a friend request creates a friend match (blocked on accept only); sending and declining are open",
       "demo-chat.js": "demo auto-replies only, not a member action",
     };
     assert.deepEqual(Object.keys(hits).sort(), Object.keys(reviewedFiles).sort(), "a new file writes messages/likes/matches: review it against the gate");
     // Blocked routes really map to the blocked-list constants.
     const blocked = terms.BLOCKED_WHILE_PENDING.map((r) => r.method + " " + r.path);
-    for (const k of ["POST /api/chats/:userId", "POST /api/stories/:id/reply", "POST /api/like", "POST /api/groups/:id/messages"]) assert.ok(blocked.includes(k), k);
+    for (const k of ["POST /api/chats/:userId", "POST /api/stories/:id/reply", "POST /api/like", "POST /api/groups/:id/messages", "POST /api/events/:id/invite", "POST /api/friends/requests/:fromId/respond"]) assert.ok(blocked.includes(k), k);
     // Each blocked route's handler file contains the INSERT (so the list is not a typo of a route that does nothing).
-    for (const [file, route] of [["chat-routes.js", "/api/chats/:userId"], ["stories.js", "/api/stories/:id/reply"], ["group-routes.js", "/api/groups/:id/messages"], ["server.js", "/api/like"]]) {
+    for (const [file, route] of [["chat-routes.js", "/api/chats/:userId"], ["stories.js", "/api/stories/:id/reply"], ["group-routes.js", "/api/groups/:id/messages"], ["server.js", "/api/like"], ["show-invites.js", "/api/events/:id/invite"], ["show-invites.js", "/api/events/invites/:messageId/respond"], ["friend-requests.js", "/api/friends/requests/:fromId/respond"]]) {
       const src = fs.readFileSync(path.join(srcDir, file), "utf8");
       assert.ok(src.includes('"' + route + '"'), file + " registers " + route);
     }
@@ -468,5 +481,29 @@ describe("acceptance log: append-only, kept on deletion, covered by legal holds"
     assert.deepEqual(acct.termsAcceptances.map((t) => t.version), ["2026-12-09", "2026-12-09"]);
     const view = q(srv.sqlite, "SELECT COUNT(*) AS n FROM evidence_links WHERE case_id=? AND table_name='terms_acceptances'", caseId);
     assert.equal(Number(view[0].n), 0, "CSAM capture embeds the log in the case record; it does not need row flags");
+  });
+});
+
+describe("app load banner and retry after accepting (client)", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  test("a non-blocking banner replaces the launch screen, with the approved text", () => {
+    assert.ok(app.includes("We updated our Terms — review and agree"));
+    assert.match(app, /function termsBannerHtml\(\)/);
+    assert.match(app, /data-act="open-terms-accept"/);
+    // nothing sends a member to the blocking screen at launch, login, signup, verify or claim
+    assert.equal((app.match(/enterTermsAccept\(\)/g) || []).length, 2, "only the function itself and the banner tap call it");
+    assert.ok(!/else if \(needsTermsAccept\(state\.me\)\) html = viewTermsAccept\(\)/.test(app), "render must not take over the screen just because terms are pending");
+    // the banner is only drawn in the app view and never while the send-time box is up
+    assert.match(app, /state\.view !== "app" \|\| state\.termsSendBox\) return ""/);
+  });
+  test("the full gate screen comes from a blocked action's terms_required, and the action is retried after agreeing", () => {
+    assert.match(app, /state\.termsRetry = \{ path, opts \}/);
+    assert.match(app, /const retry = state\.termsRetry; state\.termsRetry = null;/);
+    assert.match(app, /await api\(retry\.path, retry\.opts\)/);
+    assert.match(app, /state\.overlay = ret\.overlay \|\| null; state\.tab = ret\.tab \|\| "home"/);
+  });
+  test("the banner has styles in the black and neon orange look", () => {
+    const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
+    assert.match(css, /\.terms-banner \{[^}]*background: #000;[^}]*rgba\(255,92,0/);
   });
 });
