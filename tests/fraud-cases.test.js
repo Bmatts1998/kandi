@@ -328,9 +328,15 @@ describe("fraud cases (Spec A)", () => {
     assert.ok(mail.sent.some((x) => /has no email/.test(x.subject)), "no-email alert right away");
     const d0 = await db.prepare(`SELECT d.* FROM fraud_notice_deliveries d JOIN fraud_notices n ON n.id=d.notice_id WHERE n.user_id=? AND d.channel='email'`).get(v.id);
     assert.equal(d0.status, "failed");
-    await mod.fraudNoticeSweep(Date.now() + 5 * 60e3);
+    // The moderation module stamps notice/delivery created_at with the real clock, while the
+    // case deadline comes from the fake clock. Put the stamps on the fake clock so the retry
+    // schedule (10 min after the first attempt) and the deadline share one timeline.
+    const fakeIso = new Date(start).toISOString();
+    await db.prepare(`UPDATE fraud_notices SET created_at=? WHERE id=?`).run(fakeIso, d0.notice_id);
+    await db.prepare(`UPDATE fraud_notice_deliveries SET created_at=?, updated_at=? WHERE id=?`).run(fakeIso, fakeIso, d0.id);
+    await mod.fraudNoticeSweep(start + 5 * 60e3);
     assert.equal((await db.prepare(`SELECT status FROM fraud_notice_deliveries WHERE id=?`).get(d0.id)).status, "failed", "not before 10 min");
-    await mod.fraudNoticeSweep(Date.now() + 11 * 60e3);
+    await mod.fraudNoticeSweep(start + 11 * 60e3);
     assert.equal((await db.prepare(`SELECT status FROM fraud_notice_deliveries WHERE id=?`).get(d0.id)).status, "sent", "retried at ~10 min");
     // Alerts: notices started, so +30m does not fire; the no-email member keeps it unfinished.
     await fc.fraudCaseSweep(start + 31 * 60e3);
@@ -358,7 +364,10 @@ describe("fraud cases (Spec A)", () => {
     mail.fail = 1;
     await fc.recordBan({ targetId: t2.id, fraudRisk: true, note: "scam", actorId: 1 });
     const d2 = await db.prepare(`SELECT d.* FROM fraud_notice_deliveries d JOIN fraud_notices n ON n.id=d.notice_id WHERE n.user_id=? AND d.channel='email'`).get(v2.id);
-    await mod.fraudNoticeSweep(Date.now() + 25 * H);
+    // Same fake-clock alignment, so this check fails only if the deadline stops retries.
+    await db.prepare(`UPDATE fraud_notices SET created_at=? WHERE id=?`).run(fakeIso, d2.notice_id);
+    await db.prepare(`UPDATE fraud_notice_deliveries SET created_at=?, updated_at=? WHERE id=?`).run(fakeIso, fakeIso, d2.id);
+    await mod.fraudNoticeSweep(start + 25 * H);
     assert.equal((await db.prepare(`SELECT status, attempts FROM fraud_notice_deliveries WHERE id=?`).get(d2.id)).status, "failed", "no retry after the deadline");
     // LE delay: notices held, then released.
     const t3 = await user("le"); const v3 = await user("lev");
