@@ -2982,8 +2982,66 @@
     if (!isNativeAgeApp() || !me) return false;
     const ac = me.ageCheck || {};
     if (ac.locked || ac.status === "under18" || ac.status === "over18") return false;
-    // Never checked, declined, or unavailable/timed out: ask again on each new launch.
-    return ac.needsCheck !== false;
+    // The server decides when to ask again: never checked, 12 months after a decline, or 30 days
+    // after an "unavailable" result. A device/build reason ("unavailable" because of an old iOS or a
+    // build without the plugin) is asked at most once per app version, which only this device can tell.
+    if (ac.needsCheck === false) return false;
+    if (ac.status === "unavailable" && ageAskedThisVersion()) return false;
+    return true;
+  }
+  // Re-ask limits for the age request (Utah Code 13-76-202(2), Cal. Civ. 1798.501(e)). The server owns the
+  // 12-month (declined) and 30-day (unavailable) windows for signed-in members. This device keeps the one
+  // thing the server can't know: the app version it last asked on. A new account is always asked.
+  const AGE_ASKED_KEY = "rh_age_asked";
+  const AGE_VERSION_REASONS = ["ios_version", "sdk", "plugin_missing", "web"];
+  const AGE_DECLINED_MS = 365 * 86400000;
+  const AGE_UNAVAILABLE_MS = 30 * 86400000;
+  function ageAppVersion() {
+    const i = state.appInfo || {};
+    return i.version ? String(i.version) + "+" + String(i.build || "") : "unknown";
+  }
+  function readAgeAsked() {
+    try {
+      const v = JSON.parse(localStorage.getItem(AGE_ASKED_KEY) || "null");
+      return v && typeof v === "object" ? v : null;
+    } catch (_) { return null; }
+  }
+  function rememberAgeAsked(result) {
+    try {
+      const st = result && result.status;
+      if (st !== "declined" && st !== "unavailable") { localStorage.removeItem(AGE_ASKED_KEY); return; }
+      localStorage.setItem(AGE_ASKED_KEY, JSON.stringify({ status: st, reason: st === "unavailable" ? String(result.reason || "unavailable") : "", version: ageAppVersion(), at: Date.now() }));
+    } catch (_) {}
+  }
+  // True when the last "unavailable" result was a device/build reason and this app version already asked.
+  function ageAskedThisVersion() {
+    const v = readAgeAsked();
+    return Boolean(v && v.status === "unavailable" && AGE_VERSION_REASONS.includes(v.reason) && v.version === ageAppVersion());
+  }
+  // Signed-out launches: don't ask again inside the same limits (declined 12 months; device/build reasons once
+  // per app version; any other unavailable reason 30 days).
+  function ageAskLimited() {
+    const v = readAgeAsked();
+    if (!v) return false;
+    const age = Date.now() - Number(v.at || 0);
+    if (age < 0) return false;
+    if (v.status === "declined") return age < AGE_DECLINED_MS;
+    if (v.status === "unavailable") return AGE_VERSION_REASONS.includes(v.reason) ? v.version === ageAppVersion() : age < AGE_UNAVAILABLE_MS;
+    return false;
+  }
+  // A launch-time answer that already says this person is under 18 (a closed range under 18, or a shared range that
+  // doesn't reach 18). It counts as actual knowledge: sign-up is not offered.
+  function launchSignalUnder18(v) {
+    if (!v || !v.status) return false;
+    const lower = v.lowerBound == null || v.lowerBound === "" ? null : Number(v.lowerBound);
+    const upper = v.upperBound == null || v.upperBound === "" ? null : Number(v.upperBound);
+    if (v.status === "under18") return true;
+    if (v.status === "over18" || v.status === "declined" || v.status === "unavailable" || v.status === "review") return false;
+    if (v.status !== "sharing") return false;
+    if (lower != null && lower >= 18) return false;
+    // Google Play: only a closed range under 18 is a clear minor (anything else goes to review on the server).
+    if ((v.provider || "apple") === "google_play") return upper != null && upper < 18;
+    return true;
   }
   // The native sheet can hang on some devices. If it does, skip it for the rest of
   // this launch only, and still submit its answer if it arrives late.
@@ -3037,13 +3095,14 @@
   }
   async function requestLaunchAgeSignal() {
     try {
-      if (!isNativeAgeApp() || state.me || storedLaunchAge() || agePluginPending) return;
+      if (!isNativeAgeApp() || state.me || storedLaunchAge() || agePluginPending || ageAskLimited()) return;
       const plugin = agePlugin();
       if (!plugin || typeof plugin.requestAgeRange !== "function") return;
       const native = Promise.resolve(plugin.requestAgeRange({ ageGate: 18 }));
       agePluginPending = native;
       const r = await native.finally(() => { agePluginPending = null; });
       if (r && r.status) {
+        rememberAgeAsked(r);
         const keep = { status: r.status, lowerBound: r.lowerBound, upperBound: r.upperBound, declaration: r.declaration, reason: r.reason, provider: r.provider || ageProvider(), at: Date.now(), source: "launch" };
         try { localStorage.setItem(AGE_LAUNCH_KEY, JSON.stringify(keep)); } catch (_) {}
       }
@@ -3095,6 +3154,7 @@
         result = { status: "unavailable", reason: "plugin_error", provider: ageProvider() };
       }
     }
+    if (!launch) rememberAgeAsked(result || { status: "unavailable", reason: "empty" });
     try {
       const data = await api("/api/age-check", { method: "POST", body: result || { status: "unavailable", reason: "empty", provider: ageProvider() } });
       applyAgeCheckResult(data);
@@ -9574,6 +9634,9 @@
         if (!(state.drafts.dateOfBirth || "").trim()) { state.err = "Enter your date of birth."; render(); return; }
         const dobAge = ageFromDobStr(state.drafts.dateOfBirth);
         if (dobAge == null || dobAge < 18) { state.err = "Raveheart is 18+. Check the birthday you entered."; render(); return; }
+        // This device already told us at launch that the person is under 18: don't create the account.
+        const launchAge = storedLaunchAge();
+        if (launchSignalUnder18(launchAge)) { state.err = "Raveheart is 18+. " + ((launchAge.provider === "google_play") ? "Google Play's age check shows this Google account is under 18" : "Apple's age check shows this Apple ID is under 18") + ", so you can't create an account."; render(); return; }
         if (!state.drafts.meetIntent) { state.err = "Choose whether you're here for friends, dating, or both."; render(); return; }
         if (!state.drafts.gender || !state.drafts.showMe) { state.err = "Pick one under \"I am\" and one under \"Show me\"."; render(); return; }
         if (!state.drafts.signupHome) { state.err = "Pick the city you live in."; render(); return; }

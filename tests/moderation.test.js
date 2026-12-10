@@ -107,13 +107,15 @@ describe("moderation and safety fixes", () => {
     assert.equal((await w.c("GET", "/api/users/" + m.id)).status, 404);
   });
 
-  test("declined and unavailable stay usable and are asked again next launch", async () => {
+  test("declined and unavailable stay usable and are asked again only after the re-ask limit", async () => {
     const u = await signup(srv.base, "decliner1");
     let r = await u.c("POST", "/api/age-check", { status: "declined" });
     assert.equal(r.status, 200);
-    assert.equal(r.data.ageCheck.needsCheck, true);
+    assert.equal(r.data.ageCheck.needsCheck, false, "declined: not asked again for 12 months");
     r = await u.c("POST", "/api/age-check", { status: "unavailable", reason: "plugin_timeout" });
-    assert.equal(r.data.ageCheck.needsCheck, true);
+    assert.equal(r.data.ageCheck.needsCheck, false, "passing reason: not asked again for 30 days");
+    r = await u.c("POST", "/api/age-check", { status: "unavailable", reason: "ios_version" });
+    assert.equal(r.data.ageCheck.needsCheck, true, "device/build reason: the app asks once per app version");
     r = await u.c("POST", "/api/age-check", { status: "sharing", lowerBound: 18 });
     assert.equal(r.data.ageCheck.needsCheck, false);
   });

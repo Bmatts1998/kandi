@@ -27,7 +27,7 @@ function startServer(extraEnv) {
       if (/listening on/.test(out)) { clearInterval(iv); clearTimeout(t); resolve(); }
     }, 100);
   });
-  return { child, base, ready, log: () => out, stop: () => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { child, base, ready, sqlitePath: path.join(dir, "k.sqlite"), log: () => out, stop: () => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 function client(base) {
@@ -71,8 +71,9 @@ describe("age-check helpers", () => {
     assert.ok(ageCheck.resolveSubmission({ status: "nope" }).error);
   });
 
-  test("needsCheck is true until a real 18+ share; declines are asked again next launch", () => {
+  test("needsCheck is true until a real 18+ share; a decline or unavailable result is asked again only after its limit", () => {
     assert.equal(ageCheck.publicAgeCheck({}).needsCheck, true);
+    // A result with no time on file, or that is already past its limit, is asked again.
     assert.equal(ageCheck.publicAgeCheck({ age_check_status: "unavailable" }).needsCheck, true);
     assert.equal(ageCheck.publicAgeCheck({ age_check_status: "declined" }).needsCheck, true);
     assert.equal(ageCheck.publicAgeCheck({ age_check_status: "over18", age_check_minor_at: "2026-12-01" }).status, "under18");
@@ -82,9 +83,45 @@ describe("age-check helpers", () => {
   });
 });
 
+describe("re-ask cap", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const daysAgo = (n) => new Date(NOW - n * 86400000).toISOString();
+  const needs = (u) => ageCheck.publicAgeCheck(u, NOW).needsCheck;
+
+  test("declined: not asked again for 12 months, then asked", () => {
+    assert.equal(needs({ age_check_status: "declined", age_check_at: daysAgo(1) }), false);
+    assert.equal(needs({ age_check_status: "declined", age_check_at: daysAgo(200) }), false);
+    assert.equal(needs({ age_check_status: "declined", age_check_at: daysAgo(364) }), false);
+    assert.equal(needs({ age_check_status: "declined", age_check_at: daysAgo(366) }), true);
+  });
+
+  test("unavailable for a passing reason: asked again after 30 days", () => {
+    for (const reason of ["plugin_timeout", "plugin_error", "not_available", "network", "error", "unavailable", ""]) {
+      assert.equal(needs({ age_check_status: "unavailable", age_check_reason: reason, age_check_at: daysAgo(5) }), false, reason);
+      assert.equal(needs({ age_check_status: "unavailable", age_check_reason: reason, age_check_at: daysAgo(29) }), false, reason);
+      assert.equal(needs({ age_check_status: "unavailable", age_check_reason: reason, age_check_at: daysAgo(31) }), true, reason);
+    }
+  });
+
+  test("unavailable for a device or build reason: the server leaves it to the app, which asks once per app version", () => {
+    for (const reason of ["ios_version", "sdk", "plugin_missing", "web"]) {
+      assert.ok(ageCheck.VERSION_REASONS.has(reason));
+      assert.equal(needs({ age_check_status: "unavailable", age_check_reason: reason, age_check_at: daysAgo(1) }), true, reason);
+    }
+  });
+
+  test("a new account (no result yet) is always asked; 18+, review and under-18 are never re-asked", () => {
+    assert.equal(needs({}), true);
+    assert.equal(needs({ age_check_status: null }), true);
+    assert.equal(needs({ age_check_status: "over18", age_check_at: daysAgo(400) }), false);
+    assert.equal(needs({ age_check_status: "review", age_check_at: daysAgo(400) }), false);
+    assert.equal(needs({ age_check_status: "under18", age_check_minor_at: daysAgo(400) }), false);
+  });
+});
+
 describe("age-check API", () => {
   let srv;
-  before(async () => { srv = startServer({ NODE_ENV: "production" }); await srv.ready; });
+  before(async () => { srv = startServer({ NODE_ENV: "production" }); srv.dbFile = () => srv.sqlitePath; await srv.ready; });
   after(() => srv && srv.stop());
 
   test("new accounts start with no Apple age check, and the web client is unchanged", async () => {
@@ -112,8 +149,101 @@ describe("age-check API", () => {
     const me = await call("GET", "/api/me");
     assert.equal(me.status, 200);
     assert.equal(me.data.user.ageCheck.status, "over18");
-    assert.equal(me.data.user.ageCheck.declaration, "selfDeclared");
+    // The declaration text is no longer kept; the field is still there, empty.
+    assert.equal(me.data.user.ageCheck.declaration, "");
     assert.equal(me.data.user.ageCheck.needsCheck, false);
+  });
+
+  test("the range bounds and declaration are never written to the database, and GET /api/me keeps the same shape", async () => {
+    const { DatabaseSync } = require("node:sqlite");
+    const call = client(srv.base);
+    const before = await call("POST", "/api/signup", signupBody("agestore1"));
+    assert.equal(before.status, 200, before.data.error);
+    const meBefore = await call("GET", "/api/me");
+    const shapeBefore = (o) => Object.keys(o).sort();
+    const userKeysBefore = shapeBefore(meBefore.data.user);
+    const ageKeysBefore = shapeBefore(meBefore.data.user.ageCheck);
+    let r = await call("POST", "/api/age-check", { status: "sharing", lowerBound: 18, upperBound: null, declaration: "selfDeclared", provider: "apple" });
+    assert.equal(r.status, 200, r.data.error);
+    assert.equal(r.data.ageCheck.status, "over18");
+    const meAfter = await call("GET", "/api/me");
+    assert.equal(meAfter.status, 200);
+    // Same keys at the top of the user object and inside ageCheck as before any age result existed.
+    assert.deepEqual(shapeBefore(meAfter.data.user), userKeysBefore);
+    assert.deepEqual(shapeBefore(meAfter.data.user.ageCheck), ageKeysBefore);
+    assert.deepEqual(ageKeysBefore, ["at", "declaration", "locked", "needsCheck", "provider", "status"]);
+    assert.equal(meAfter.data.user.ageCheck.provider, "apple");
+    assert.ok(meAfter.data.user.ageCheck.at);
+    assert.equal(meAfter.data.user.ageCheck.locked, false);
+    // Nothing else about the member changed shape: the raw columns are not exposed.
+    for (const k of ["age_check_lower", "age_check_upper", "age_check_declaration", "lowerBound", "upperBound"]) {
+      assert.ok(!(k in meAfter.data.user), k + " must not be on the user");
+    }
+    // And the stored row has status/time/provider only; bounds and declaration are NULL.
+    const dbFile = srv.dbFile();
+    const raw = new DatabaseSync(dbFile);
+    const row = raw.prepare("SELECT age_check_status, age_check_at, age_check_provider, age_check_reason, age_check_lower, age_check_upper, age_check_declaration FROM users WHERE username=?").get("agestore1");
+    raw.close();
+    assert.equal(row.age_check_status, "over18");
+    assert.ok(row.age_check_at);
+    assert.equal(row.age_check_provider, "apple");
+    assert.equal(row.age_check_lower, null);
+    assert.equal(row.age_check_upper, null);
+    assert.equal(row.age_check_declaration, null);
+  });
+
+  test("an under-18 result is stored without its bounds, the sticky lock still works, and the admin clear is unchanged", async () => {
+    const { DatabaseSync } = require("node:sqlite");
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("agestore2"));
+    assert.equal(r.status, 200, r.data.error);
+    r = await call("POST", "/api/age-check", { status: "sharing", lowerBound: 13, upperBound: 17, declaration: "guardianDeclared" });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.code, "age_blocked");
+    const raw = new DatabaseSync(srv.dbFile());
+    const row = raw.prepare("SELECT age_check_status, age_check_minor_at, age_check_lower, age_check_upper, age_check_declaration FROM users WHERE username=?").get("agestore2");
+    raw.close();
+    assert.equal(row.age_check_status, "under18");
+    assert.ok(row.age_check_minor_at, "sticky lock stamped");
+    assert.equal(row.age_check_lower, null);
+    assert.equal(row.age_check_upper, null);
+    assert.equal(row.age_check_declaration, null);
+    // A later 18+ answer is ignored, and the note it leaves holds no bounds.
+    const lifted = await call("POST", "/api/age-check", { status: "sharing", lowerBound: 18 });
+    assert.equal(lifted.status, 403);
+    const raw2 = new DatabaseSync(srv.dbFile());
+    const row2 = raw2.prepare("SELECT age_check_status, age_check_reason, age_check_lower FROM users WHERE username=?").get("agestore2");
+    raw2.close();
+    assert.equal(row2.age_check_status, "under18");
+    assert.doesNotMatch(row2.age_check_reason, /lower=/);
+    assert.equal(row2.age_check_lower, null);
+  });
+
+  test("a declined result is not asked for again for 12 months, but a brand-new account is", async () => {
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("agecap1"));
+    assert.equal(r.status, 200, r.data.error);
+    assert.equal(r.data.user.ageCheck.needsCheck, true);
+    r = await call("POST", "/api/age-check", { status: "declined" });
+    assert.equal(r.status, 200, r.data.error);
+    assert.equal(r.data.ageCheck.status, "declined");
+    assert.equal(r.data.ageCheck.needsCheck, false);
+    const me = await call("GET", "/api/me");
+    assert.equal(me.data.user.ageCheck.needsCheck, false);
+    const fresh = client(srv.base);
+    const created = await fresh("POST", "/api/signup", signupBody("agecap2"));
+    assert.equal(created.status, 200, created.data.error);
+    assert.equal(created.data.user.ageCheck.needsCheck, true);
+  });
+
+  test("an unavailable result for a passing reason waits 30 days; a device/build reason is left to the app's per-version note", async () => {
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("agecap3"));
+    assert.equal(r.status, 200, r.data.error);
+    r = await call("POST", "/api/age-check", { status: "unavailable", reason: "plugin_timeout" });
+    assert.equal(r.data.ageCheck.needsCheck, false);
+    r = await call("POST", "/api/age-check", { status: "unavailable", reason: "ios_version" });
+    assert.equal(r.data.ageCheck.needsCheck, true);
   });
 
   test("declined and unavailable keep the account usable", async () => {

@@ -26,9 +26,41 @@ public class DeclaredAgeRangePlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "DeclaredAgeRange"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "requestAgeRange", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "isEligible", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getRegulatoryFeatures", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestSignificantChange", returnType: CAPPluginReturnPromise)
     ]
+
+    // iOS 26.2+: AgeRangeService.shared.isEligibleForAgeFeatures. Informational only: the app never
+    // skips the age request because of it (Apple says an 18+ app must still check where required).
+    @objc func isEligible(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            Task { @MainActor in
+                call.resolve(["eligible": await self.eligibleValue() as Any])
+            }
+        }
+    }
+
+    // true / false, or nil (NSNull) when it can't be read: older iOS, older SDK, or an error.
+    @MainActor
+    private func eligibleValue() async -> Bool? {
+        #if canImport(DeclaredAgeRange)
+        if #available(iOS 26.2, *) {
+            return try? await AgeRangeService.shared.isEligibleForAgeFeatures
+        }
+        #endif
+        return nil
+    }
+
+    // Only these four words ever leave the plugin. Apple's deprecated names (paymentChecked,
+    // governmentIDChecked, checkedByOtherMethod and the guardian variants) map to confirmed / other.
+    private func normalizedDeclaration(_ raw: String) -> String {
+        let s = raw.lowercased()
+        if s.contains("guardian") { return "guardianDeclared" }
+        if s.contains("selfdeclared") { return "selfDeclared" }
+        if s.contains("confirmed") || s.contains("paymentchecked") || s.contains("governmentidchecked") { return "confirmed" }
+        return "other"
+    }
 
     @objc func getRegulatoryFeatures(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -156,10 +188,14 @@ public class DeclaredAgeRangePlugin: CAPPlugin, CAPBridgedPlugin {
                     if let upper = range.upperBound {
                         payload["upperBound"] = upper
                     }
-                    payload["declaration"] = String(describing: range.ageRangeDeclaration)
+                    // String(describing:) works whether Apple types this as optional or not; "nil" maps to "other".
+                    payload["declaration"] = self.normalizedDeclaration(String(describing: range.ageRangeDeclaration))
+                    if let eligible = await self.eligibleValue() { payload["eligible"] = eligible }
                     call.resolve(payload)
                 case .declinedSharing:
-                    call.resolve(["status": "declined"])
+                    var payload: [String: Any] = ["status": "declined"]
+                    if let eligible = await self.eligibleValue() { payload["eligible"] = eligible }
+                    call.resolve(payload)
                 @unknown default:
                     call.resolve([
                         "status": "unavailable",
@@ -187,6 +223,12 @@ public class DeclaredAgeRangePlugin: CAPPlugin, CAPBridgedPlugin {
                     return ["status": "unavailable", "reason": "not_available"]
                 case .invalidRequest:
                     return ["status": "unavailable", "reason": "invalid_request"]
+                case .declinedOnboarding:
+                    return ["status": "unavailable", "reason": "declined_onboarding"]
+                case .invalidAccount:
+                    return ["status": "unavailable", "reason": "invalid_account"]
+                case .network:
+                    return ["status": "unavailable", "reason": "network"]
                 @unknown default:
                     return ["status": "unavailable", "reason": "error"]
                 }

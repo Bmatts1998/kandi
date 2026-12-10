@@ -176,7 +176,8 @@ describe("Google Play Age Signals: API and gating", () => {
     const db = await openDb(srv.dir + "/k.sqlite");
     const row = await db.prepare("SELECT * FROM users WHERE id=?").get(u.id);
     assert.equal(row.age_check_provider, "google_play");
-    assert.equal(row.age_check_lower, 18);
+    // The range bounds are used to decide 18+ and are not kept (Dec 10 2026).
+    assert.equal(row.age_check_lower, null);
     assert.equal(row.age_check_upper, null);
     assert.equal(row.date_of_birth, before.date_of_birth, "the signal never touches the birthdate");
     assert.equal(row.age, before.age);
@@ -216,17 +217,19 @@ describe("Google Play Age Signals: API and gating", () => {
 
   test("no signal, declined, verification still needed and API errors fall back to birthdate + selfie review (usable, unverified)", async () => {
     const cases = [
-      ["gp_decl", { status: "declined" }, "declined"],
-      ["gp_verreq", { status: "unavailable", reason: "verification_required" }, "unavailable"],
-      ["gp_neterr", { status: "unavailable", reason: "network_error" }, "unavailable"],
-      ["gp_noplugin", { status: "unavailable", reason: "plugin_missing" }, "unavailable"],
+      // Re-ask cap (Dec 10 2026): declined waits 12 months; a passing reason waits 30 days; a device/build
+      // reason (plugin_missing) is limited to once per app version by the app, so the server still says yes.
+      ["gp_decl", { status: "declined" }, "declined", false],
+      ["gp_verreq", { status: "unavailable", reason: "verification_required" }, "unavailable", false],
+      ["gp_neterr", { status: "unavailable", reason: "network_error" }, "unavailable", false],
+      ["gp_noplugin", { status: "unavailable", reason: "plugin_missing" }, "unavailable", true],
     ];
-    for (const [name, body, status] of cases) {
+    for (const [name, body, status, again] of cases) {
       const u = await member(name);
       const r = await u("POST", "/api/age-check", Object.assign({ provider: "google_play" }, body));
       assert.equal(r.status, 200, name + " " + JSON.stringify(r.data));
       assert.equal(r.data.ageCheck.status, status);
-      assert.equal(r.data.ageCheck.needsCheck, true, "asked again next launch");
+      assert.equal(r.data.ageCheck.needsCheck, again, "re-ask cap");
       assert.equal(r.data.ageCheck.provider, "google_play");
       const me = (await u("GET", "/api/me")).data.user;
       assert.equal(me.selfie.blocked, false);

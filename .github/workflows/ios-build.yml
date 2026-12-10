@@ -452,6 +452,15 @@ jobs:
             MARKETING_VERSION="${APP_MARKETING_VERSION}" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}"
 
+      - name: Check Declared Age Range entitlement in the built app (warn only)
+        working-directory: .
+        continue-on-error: true
+        run: |
+          set +e
+          xcodebuild -version || true
+          bash mobile/scripts/verify-age-range-entitlement.sh "${ARCHIVE_PATH}/Products/Applications/App.app" || true
+          exit 0
+
       - name: Export IPA and upload to App Store Connect
         working-directory: .
         run: |

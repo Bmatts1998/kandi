@@ -21,8 +21,16 @@ Call:
 
 ```js
 const result = await Capacitor.Plugins.DeclaredAgeRange.requestAgeRange({ ageGate: 18 });
-// { status: "sharing"|"declined"|"unavailable", lowerBound?, upperBound?, declaration?, reason? }
+// { status: "sharing"|"declined"|"unavailable", lowerBound?, upperBound?, declaration?, reason?, eligible? }
+// declaration is one of selfDeclared | guardianDeclared | confirmed | other.
+// eligible (iOS 26.2+) is Apple's isEligibleForAgeFeatures; informational only, never used to skip the request.
+// reason for unavailable: ios_version, sdk, no_view_controller, not_available, invalid_request,
+// declined_onboarding, invalid_account, network, unknown_response, error.
+const { eligible } = await Capacitor.Plugins.DeclaredAgeRange.isEligible(); // true | false | null
 ```
+
+The server keeps only the status, time, provider and reason; the range bounds and declaration are used to
+decide over 18 / under 18 and are not stored.
 
 ## Significant Change API (Texas SB 2420 guidance, June 2026)
 
