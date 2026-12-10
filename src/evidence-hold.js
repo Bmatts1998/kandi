@@ -497,6 +497,8 @@ function createEvidence({ getDb, isAdminUser, notifyPush, publicBase, uploadDir,
     const u = await db().prepare(`SELECT * FROM users WHERE id=?`).get(userId);
     if (!u) return null;
     const account = { id: Number(u.id), username: u.username, email: u.email || null, phone: u.phone || u.phone_number || null, name: u.name || null, createdAt: u.created_at || null, dateOfBirth: u.date_of_birth || u.dob || null, bio: u.bio || "", photos: parseList(u.photos).map((p) => (p && (p.url || p.poster)) || null).filter(Boolean), snapshotAt: nowIso() };
+    // The member's Terms acceptance log (user id, version, server UTC time) travels with the account record.
+    try { account.termsAcceptances = (await db().prepare(`SELECT terms_version, accepted_at FROM terms_acceptances WHERE user_id=? ORDER BY id`).all(userId) || []).map((t) => ({ version: t.terms_version, at: t.accepted_at })); } catch (_) { account.termsAcceptances = []; }
     await putJson(caseId, "account", account, userId);
     // IP and device records with timestamps.
     const devices = await db().prepare(`SELECT * FROM user_devices WHERE user_id=?`).all(userId).catch(() => []);
@@ -693,6 +695,8 @@ function createEvidence({ getDb, isAdminUser, notifyPush, publicBase, uploadDir,
         if (l.table_name === "users") {
           const csam = await db().prepare(`SELECT l.case_id FROM evidence_links l JOIN evidence_cases c ON c.id=l.case_id WHERE l.table_name='users' AND l.row_id=? AND l.case_id<>? AND c.status='active' AND COALESCE(c.hold_type,'csam')='csam' AND l.released_at IS NULL ORDER BY l.case_id DESC LIMIT 1`).get(l.row_id, caseId);
           await db().prepare(`UPDATE users SET evidence_case_id=CASE WHEN evidence_case_id=? THEN ? ELSE evidence_case_id END WHERE id=?`).run(caseId, csam ? csam.case_id : null, Number(l.row_id));
+        } else if (l.table_name === "terms_acceptances") {
+          // Append-only log: never flagged, so there is nothing to clear.
         } else if (l.table_name === "user_devices") {
           const [uid, ...rest] = String(l.row_id).split("|");
           await db().prepare(`UPDATE user_devices SET evidence_case_id=?, held=? WHERE user_id=? AND device_id=?`).run(nextId, nextCsam ? 1 : Number(l.prev_held) || 0, Number(uid), rest.join("|"));
@@ -885,6 +889,11 @@ function createEvidence({ getDb, isAdminUser, notifyPush, publicBase, uploadDir,
       try { rows = await db().prepare(sql).all(...args); } catch (_) { rows = []; }
       for (const r of rows || []) n += await flagRow(caseId, table, r.id);
     }
+    // Terms acceptance log: append-only and never deleted, so it needs no held flag. It is linked so the
+    // hold lists it as covered, and a release has nothing to un-flag.
+    let accepts = [];
+    try { accepts = await db().prepare(`SELECT id FROM terms_acceptances WHERE user_id=?`).all(userId); } catch (_) { accepts = []; }
+    for (const a of accepts || []) if (await link(caseId, "terms_acceptances", a.id, "covered", null)) n++;
     let devices = [];
     try { devices = await db().prepare(`SELECT * FROM user_devices WHERE user_id=?`).all(userId); } catch (_) { devices = []; }
     for (const d of devices || []) {

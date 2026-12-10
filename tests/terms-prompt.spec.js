@@ -57,9 +57,10 @@ test.describe("terms re-accept prompt", () => {
     const card = page.getByTestId("terms-accept");
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card.getByRole("heading", { name: "We updated our Terms" })).toBeVisible();
-    await expect(card).toContainText("We added sections on member safety, liability, and how disputes are handled, including arbitration with a 30-day opt-out.");
+    await expect(card).toContainText("We added a child-safety policy to our Terms of Service. Please read the updates and agree to keep using Raveheart.");
     await expect(card.locator('a[href="/terms"]')).toHaveText("Terms of Service");
     await expect(card.locator('a[href="/privacy"]')).toHaveText("Privacy Policy");
+    await expect(card.locator('a[href="/acceptable-use"]')).toHaveText("Acceptable Use Policy");
     await expect(page.locator(".tabbar")).toHaveCount(0);
     await page.screenshot({ path: SCREENSHOT, fullPage: true });
     await card.getByRole("button", { name: "I agree" }).click();

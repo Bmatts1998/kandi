@@ -72,7 +72,7 @@ function openDb(dbPath) {
 describe("terms acceptance", () => {
   let srv;
   before(async () => {
-    srv = startServer({ NODE_ENV: "production", EMAIL_VERIFICATION: "off", EMAIL_PROVIDER: "none" });
+    srv = startServer({ NODE_ENV: "production", EMAIL_VERIFICATION: "off", EMAIL_PROVIDER: "none", TERMS_REACCEPT_GATE: "1" });
     await srv.ready;
   });
   after(() => { if (srv) srv.stop(); });

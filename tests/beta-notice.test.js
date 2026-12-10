@@ -82,8 +82,10 @@ describe("Terms: Feedback and Beta testers sections", () => {
     assert.equal(betaNotice.TEXT, BETA);
     assert.ok(read("public/app.js").includes('const BETA_NOTICE_TEXT = "' + BETA + '"'));
   });
-  test("no forced re-acceptance: the accepted-terms version is unchanged", () => {
-    assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-05");
+  test("no forced re-acceptance: the re-accept gate is off unless TERMS_REACCEPT_GATE is set", () => {
+    const t = require("../src/terms");
+    assert.equal(t.TERMS_VERSION, "2026-12-09");
+    assert.equal(t.gateEnabled({}), false);
   });
   test("service worker version is at least kandi-v93 (never the held kandi-v89)", () => {
     const m = read("public/sw.js").match(/const CACHE = "kandi-v(\d+)";/);

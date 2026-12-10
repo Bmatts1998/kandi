@@ -3561,8 +3561,8 @@
     return `<div class="screen splash top-pad" data-testid="terms-accept"><div class="inner auth-card">
       <h1 class="wordmark grad">Raveheart</h1>
       <h2 class="h2" style="margin-top:18px">We updated our Terms</h2>
-      <p class="sub">We added sections on member safety, liability, and how disputes are handled, including arbitration with a 30-day opt-out.</p>
-      <p class="sub" style="margin-top:14px"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
+      <p class="sub">We added a child-safety policy to our Terms of Service. Please read the updates and agree to keep using Raveheart.</p>
+      <p class="sub" style="margin-top:14px"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/acceptable-use">Acceptable Use Policy</a></p>
       ${state.err ? `<div class="err" style="margin-top:12px">${esc(state.err)}</div>` : ""}
       <button type="button" class="btn primary" data-act="accept-terms" style="margin-top:20px">I agree</button>
     </div></div>`;
@@ -5162,8 +5162,8 @@
   function termsSendBoxHtml() {
     return `<div class="sheet-bg over-chat" data-testid="terms-send-box"><div class="sheet" data-stop="1" role="alertdialog" aria-label="Agree to our updated Terms to send this message"><div class="grab"></div>
       <h2 class="h2" style="font-size:22px">Agree to our updated Terms to send this message</h2>
-      <p class="sub">We added sections on member safety, liability, and how disputes are handled, including arbitration with a 30-day opt-out.</p>
-      <p class="sub" style="margin-top:14px"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
+      <p class="sub">We added a child-safety policy to our Terms of Service. Please read the updates and agree to keep using Raveheart.</p>
+      <p class="sub" style="margin-top:14px"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/acceptable-use">Acceptable Use Policy</a></p>
       <button type="button" class="btn primary" data-act="accept-terms" style="margin-top:20px;width:100%">I agree</button>
       <p class="tiny" style="margin-top:10px;text-align:center">Your message is saved and will send when you agree.</p></div></div>`;
   }

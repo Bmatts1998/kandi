@@ -123,9 +123,10 @@ test("A send that needs the updated Terms shows a box over the chat and sends af
   const box = page.getByTestId("terms-send-box");
   await expect(box).toBeVisible();
   await expect(box.getByRole("heading", { name: "Agree to our updated Terms to send this message" })).toBeVisible();
-  await expect(box).toContainText("We added sections on member safety, liability, and how disputes are handled, including arbitration with a 30-day opt-out.");
+  await expect(box).toContainText("We added a child-safety policy to our Terms of Service. Please read the updates and agree to keep using Raveheart.");
   await expect(box.locator('a[href="/terms"]')).toHaveText("Terms of Service");
   await expect(box.locator('a[href="/privacy"]')).toHaveText("Privacy Policy");
+  await expect(box.locator('a[href="/acceptable-use"]')).toHaveText("Acceptable Use Policy");
   await expect(box).toContainText("Your message is saved and will send when you agree.");
   await expect(box.getByRole("button", { name: "I agree" })).toBeVisible();
   // No red line, no full-page takeover, chat is still there.
@@ -144,7 +145,7 @@ test("A send that needs the updated Terms shows a box over the chat and sends af
   await expect(page.locator(".chat-overlay")).toBeVisible();
   await expect(page.locator(".chat-log")).toContainText(msg, { timeout: 15_000 });
   expect(sql("SELECT id FROM messages WHERE text=?", msg).length).toBe(1);
-  expect(sql("SELECT terms_version FROM users WHERE id=?", sally.id)[0].terms_version).toBe("2026-12-05");
+  expect(sql("SELECT terms_version FROM users WHERE id=?", sally.id)[0].terms_version).toBe("2026-12-09");
   await expect(page.locator('[data-field="chat"]')).toHaveValue("");
   await shot(page, "05-sent-after-terms.png");
 });

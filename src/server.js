@@ -34,7 +34,7 @@ const { parseTunes, MAX_TUNES } = require("./tunes");
 const { installStories } = require("./stories");
 const { contentRejected, rejectedFromAll } = require("./content-filter");
 const abuseFilter = require("./abuse-filter");
-const { acceptedTerms, stampAcceptance, publicTerms, needsTerms, allowedWhileTermsPending, TERMS_REQUIRED_ERROR } = require("./terms");
+const { acceptedTerms, stampAcceptance, publicTerms, needsTerms, allowedWhileTermsPending, recordAcceptance, TERMS_REQUIRED_ERROR } = require("./terms");
 
 const { sendBuffer, MAX_VIDEO_BYTES } = require("./media");
 const videoTools = require("./video");
@@ -801,14 +801,17 @@ app.post("/api/signup", async (req, res) => {
     return res.status(403).json(inviteOnly.refusal({ message: inviteOnly.SIGNUP_MESSAGE, field: "inviteCode" }));
   }
   let info;
+  const signupTerms = stampAcceptance();
   try {
-    const terms = stampAcceptance();
+    const terms = signupTerms;
     info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,interested_in,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, email, mustVerify, meetIntent, gender, interestedIn, selfieGate, terms.at, terms.version);
   } catch (err) {
     if (inviteRow) await inviteOnly.releaseInvite(db, inviteRow);
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });
     throw err;
   }
+  // New signups accept the current Terms version at signup (stamped above) and it is logged, append-only.
+  try { await recordAcceptance(db, Number(info.lastInsertRowid), signupTerms); } catch (err) { console.error("terms acceptance log on signup failed:", err && err.message); }
   // The invite (or the gate being off) approves the new account; it is not blocked later if the gate is turned back on.
   await inviteOnly.approveUser(db, Number(info.lastInsertRowid), inviteRow ? inviteRow.id : null);
   const token = crypto.randomBytes(24).toString("hex");
@@ -1024,6 +1027,8 @@ app.delete("/api/account", auth, async (req, res) => {
 
 app.post("/api/terms/accept", auth, async (req, res) => {
   const terms = stampAcceptance();
+  // Log first (append-only): if the log write fails nothing is stamped and the member stays gated.
+  await recordAcceptance(db, req.user.id, terms);
   await db.prepare(`UPDATE users SET terms_accepted_at=?, terms_version=? WHERE id=?`).run(terms.at, terms.version, req.user.id);
   const fresh = await db.prepare(`SELECT * FROM users WHERE id=?`).get(req.user.id);
   res.json({ ok: true, user: publicUser(fresh, selfBillingExtra(fresh, req)) });
@@ -2263,6 +2268,7 @@ app.post("/api/claim", async (req, res) => {
   }
   const hash = bcrypt.hashSync(password, 10);
   const terms = stampAcceptance();
+  await recordAcceptance(db, row.user_id, terms);
   await db.prepare(`UPDATE users SET password_hash=?, age=?, needs_profile=0, terms_accepted_at=?, terms_version=? WHERE id=?`).run(hash, age, terms.at, terms.version, row.user_id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(row.user_id);
   const session = crypto.randomBytes(24).toString("hex");
