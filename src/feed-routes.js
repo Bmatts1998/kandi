@@ -390,6 +390,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
     const post = await db().prepare(`SELECT * FROM posts WHERE id=?`).get(Number(req.params.id));
     if (!post) return res.status(404).json({ error: "Post not found." });
     if (Number(post.user_id) !== Number(req.user.id)) return res.status(403).json({ error: "You can only delete your own posts." });
+    if (require("./deletion-holds").isRowHeld(post)) return res.status(404).json({ error: "Post not found." });
     const media = postMediaIds(post);
     await db().prepare(`DELETE FROM post_likes WHERE post_id=?`).run(post.id);
     await db().prepare(`DELETE FROM comments WHERE post_id=?`).run(post.id);

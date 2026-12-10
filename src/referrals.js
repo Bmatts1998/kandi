@@ -1,5 +1,7 @@
 "use strict";
 
+const { notHeldSql } = require("./deletion-holds");
+
 const crypto = require("crypto");
 const founding = require("./founding");
 const { isAdminUser } = require("./verification");
@@ -184,6 +186,11 @@ async function ensureTables(db) {
     try { await db.exec(`CREATE INDEX IF NOT EXISTS user_devices_device ON user_devices (device_id)`); } catch (_) {}
     try { await db.exec(`CREATE INDEX IF NOT EXISTS user_devices_ip ON user_devices (ip)`); } catch (_) {}
   }
+  // Held flags for the CSAM evidence hold (src/deletion-holds.js): signup IP/device records.
+  for (const t of ["referrals", "user_devices"]) {
+    await add(`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS held INTEGER DEFAULT 0`, `ALTER TABLE ${t} ADD COLUMN held INTEGER DEFAULT 0`);
+    await add(`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS evidence_case_id INTEGER`, `ALTER TABLE ${t} ADD COLUMN evidence_case_id INTEGER`);
+  }
   db.__referralsReady = true;
 }
 
@@ -219,12 +226,13 @@ async function touchUser(db, req, res, user) {
     await db.prepare(`
       INSERT INTO user_devices (user_id, device_id, ip, last_seen) VALUES (?,?,?,?)
       ON CONFLICT (user_id, device_id) DO UPDATE SET ip=excluded.ip, last_seen=excluded.last_seen
+      WHERE user_devices.evidence_case_id IS NULL
     `).run(user.id, deviceId, ip || null, now);
   } catch (err) {
     // SQLite older: try update-then-insert
     try {
       const row = await db.prepare(`SELECT user_id FROM user_devices WHERE user_id=? AND device_id=?`).get(user.id, deviceId);
-      if (row) await db.prepare(`UPDATE user_devices SET ip=?, last_seen=? WHERE user_id=? AND device_id=?`).run(ip || null, now, user.id, deviceId);
+      if (row) await db.prepare(`UPDATE user_devices SET ip=?, last_seen=? WHERE user_id=? AND device_id=? AND evidence_case_id IS NULL`).run(ip || null, now, user.id, deviceId);
       else await db.prepare(`INSERT INTO user_devices (user_id, device_id, ip, last_seen) VALUES (?,?,?,?)`).run(user.id, deviceId, ip || null, now);
     } catch (_) { /* non-fatal */ }
   }
@@ -433,16 +441,16 @@ async function voidInvitee(db, userId) {
     await ensureTables(db);
     const row = await db.prepare(`SELECT * FROM referrals WHERE invitee_id=?`).get(userId);
     if (!row) {
-      try { await db.prepare(`DELETE FROM user_devices WHERE user_id=?`).run(userId); } catch (_) {}
+      try { await db.prepare(`DELETE FROM user_devices WHERE user_id=? AND ${notHeldSql()}`).run(userId); } catch (_) {}
       return;
     }
     if (row.status === "pending" || row.status === "qualified") {
       const inviter = await db.prepare(`SELECT * FROM users WHERE id=?`).get(row.inviter_id);
       // If the inviter has not been granted yet, dropping this signup should un-count it.
       // If they already received the one-time reward, keep the grant and just mark voided.
-      await db.prepare(`UPDATE referrals SET status='voided', reason='deleted' WHERE id=?`).run(row.id);
+      await db.prepare(`UPDATE referrals SET status='voided', reason='deleted' WHERE id=? AND ${notHeldSql()}`).run(row.id);
     }
-    try { await db.prepare(`DELETE FROM user_devices WHERE user_id=?`).run(userId); } catch (_) {}
+    try { await db.prepare(`DELETE FROM user_devices WHERE user_id=? AND ${notHeldSql()}`).run(userId); } catch (_) {}
   } catch (err) {
     console.error("Referral void on delete failed:", err && err.message);
   }

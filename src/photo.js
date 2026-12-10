@@ -583,8 +583,16 @@ function startPhotoBackfill(db) {
 }
 
 
-async function removePhotoFile(db, id) {
+async function removePhotoFile(db, id, opts = {}) {
   if (!id) return;
+  // Evidence or legal hold: a held file is never deleted. Only takedown removal (opts.takedown) may
+  // remove a file under a legal hold; nothing removes one under a CSAM evidence hold.
+  try {
+    const held = await photoQuery(db, `SELECT evidence_case_id FROM photo_files WHERE id=?`, id);
+    if (held && held.evidence_case_id != null) {
+      if (!opts.takedown || await require("./deletion-holds").csamHeld(db, "photo_files", id)) return;
+    }
+  } catch (_) { /* column added at boot */ }
   try {
     const row = await photoQuery(db, `SELECT object_key, thumb_key FROM photo_files WHERE id=?`, id);
     if (row) await objectStore.deleteKeys([row.object_key, row.thumb_key]);

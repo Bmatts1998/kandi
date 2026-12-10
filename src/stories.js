@@ -1,5 +1,7 @@
 "use strict";
 
+const { notHeldSql, isRowHeld } = require("./deletion-holds");
+
 const { contentRejected } = require("./content-filter");
 const mediaScan = require("./media-scan");
 const abuseFilter = require("./abuse-filter");
@@ -81,7 +83,7 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
   async function cleanupExpired() {
     const cutoff = storyCutoffIso();
     const rows = await db().prepare(
-      `SELECT id, media_id, poster_id, user_id FROM stories WHERE created_at < ?`
+      `SELECT id, media_id, poster_id, user_id FROM stories WHERE created_at < ? AND ${notHeldSql()}`
     ).all(cutoff);
     for (const row of rows) {
       await db().prepare(`DELETE FROM story_views WHERE story_id=?`).run(row.id);
@@ -389,6 +391,7 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     const row = await db().prepare(`SELECT * FROM stories WHERE id=?`).get(id);
     if (!row) return res.status(404).json({ error: "Story not found." });
     if (Number(row.user_id) !== Number(req.user.id)) return res.status(403).json({ error: "You can only delete your own stories." });
+    if (isRowHeld(row)) return res.status(404).json({ error: "Story not found." });
     await db().prepare(`DELETE FROM story_views WHERE story_id=?`).run(id);
     await db().prepare(`DELETE FROM stories WHERE id=?`).run(id);
     await deleteMediaIfOrphan(row.media_id, req.user.id);

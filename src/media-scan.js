@@ -574,9 +574,11 @@ function visibleMedia(list, { includeHeld } = {}) {
 async function isFileHeld(db, fileId) {
   if (!fileId || !db) return false;
   try {
-    const row = await db.prepare(`SELECT held, scan_status FROM photo_files WHERE id=?`).get(fileId);
+    const row = await db.prepare(`SELECT * FROM photo_files WHERE id=?`).get(fileId);
     if (!row) return false;
-    return Number(row.held) === 1 || row.scan_status === "flagged" || row.scan_status === "pending";
+    // A takedown or CSAM quarantine (both stamp takedown_at) keeps the file hidden even if a scan or
+    // report hold is cleared. A legal/preservation hold alone (evidence_case_id) never hides anything.
+    return Number(row.held) === 1 || row.scan_status === "flagged" || row.scan_status === "pending" || Boolean(row.takedown_at);
   } catch (_) {
     return false;
   }

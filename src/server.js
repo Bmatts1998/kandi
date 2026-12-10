@@ -55,9 +55,10 @@ const ticketRefresh = require("./ticket-refresh");
 const complianceJobs = require("./compliance-jobs");
 const selfieRetention = require("./selfie-retention");
 const takedownLib = require("./takedown");
+const evidenceLib = require("./evidence-hold");
 const fraudCasesLib = require("./fraud-cases");
 const banBlocklist = require("./ban-blocklist");
-const { notHeldSql } = require("./deletion-holds");
+const { notHeldSql, clearChat, accountDeletionHeld } = require("./deletion-holds");
 const { handOverCrewsForUser } = require("./crew-handover");
 const banMessage = require("./ban-message");
 const emailPrefs = require("./email-prefs");
@@ -391,7 +392,10 @@ async function auth(req, res, next) {
   try {
     const user = await getUserFromReq(req);
     if (!user) return res.status(401).json({ error: "Sign in required" });
+    // CSAM evidence hold: the account looks signed out, never "banned" or "reported".
+    if (evidenceLib.isEvidenceSuspended(user)) return res.status(401).json({ error: "Sign in required" });
     if (moderationLib.isBanned(user) && !allowedWhileBanned(req)) {
+      if (await evidenceLib.memberNoticeSuppressed(db, user.id)) return res.status(401).json({ error: "Sign in required" });
       return res.status(403).json({ error: bannedError(user), code: "banned" });
     }
     if (ageCheck.isUnder18(user) && !allowedWhileAgeBlocked(req)) {
@@ -655,9 +659,19 @@ const takedown = takedownLib.createTakedown({
   isAdminUser,
   notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
   publicBase: () => mailer.publicBase(null),
-  removePhotoFile: (d, id) => removePhotoFile(d, id),
+  removePhotoFile: (d, id) => removePhotoFile(d, id, { takedown: true }),
   uploadDir,
 });
+// CSAM evidence hold (NCMEC) and general legal holds: one hold store, held flags, audit log,
+// scheduled destruction/expiry, police_hold mirroring and 365-day record retention.
+const evidence = evidenceLib.createEvidence({
+  getDb: () => db,
+  isAdminUser,
+  notifyPush: (userId, payload) => { try { return push.notify(userId, payload, {}).catch(() => ({ error: true })); } catch (_) { return Promise.resolve({ skipped: "not-ready" }); } },
+  publicBase: () => mailer.publicBase(null),
+  uploadDir,
+});
+evidenceLib.setPoliceHoldSync(() => evidence.syncPoliceHolds());
 // Sightengine free-limit alerts (80% and cap, once each per month): admin email + push.
 mediaScan.setAlertHook(async (info) => {
   const to = String(process.env.REPORT_ALERT_EMAIL || mediaScan.DEFAULT_ALERT_EMAIL).trim();
@@ -833,6 +847,11 @@ app.post("/api/login", async (req, res) => {
   if (!bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: "Wrong username or password." });
   }
+  // CSAM evidence hold: a generic sign-in failure with nothing about a report or a ban.
+  // A nondisclosure legal hold suppresses member notice: a banned account under one gets the same neutral failure.
+  if (evidenceLib.isEvidenceSuspended(user) || (moderationLib.isBanned(user) && await evidenceLib.memberNoticeSuppressed(db, user.id))) {
+    return res.status(401).json({ error: evidenceLib.NEUTRAL_SIGNIN_ERROR });
+  }
   if (moderationLib.isBanned(user)) {
     return res.status(403).json({ error: bannedError(user), code: "banned" });
   }
@@ -891,6 +910,13 @@ async function cancelBillingBeforeDelete(user) {
 
 async function deleteAccountData(user, opts = {}) {
   const id = Number(user.id);
+  // CSAM evidence hold: nothing is deleted while the account or its chats hold evidence (every path).
+  if (await accountDeletionHeld(db, id)) {
+    const err = new Error("This account is under an evidence hold and can't be deleted until the hold ends or is released.");
+    err.status = 409;
+    err.code = "evidence_hold";
+    throw err;
+  }
   if (!opts.billingCanceled) await cancelBillingBeforeDelete(user);
   // Spec A.4 item 6 / G9: an open fraud case on this account freezes evidence and recipients first.
   try { await fraudCases.onAccountDeleting(user); } catch (err) { console.error("fraud case freeze on account delete:", err && err.message); }
@@ -904,9 +930,9 @@ async function deleteAccountData(user, opts = {}) {
     } catch (err) { console.error("object-store delete chat files on account close:", err && err.message); }
   }
   for (const mid of matchIds) {
-    await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(mid);
+    await db.prepare(`DELETE FROM messages WHERE match_id=? AND ${notHeldSql()}`).run(mid);
   }
-  await db.prepare(`DELETE FROM messages WHERE from_id=?`).run(id);
+  await db.prepare(`DELETE FROM messages WHERE from_id=? AND ${notHeldSql()}`).run(id);
   await db.prepare(`DELETE FROM matches WHERE a_id=? OR b_id=?`).run(id, id);
   await db.prepare(`DELETE FROM likes WHERE from_id=? OR to_id=?`).run(id, id);
   await db.prepare(`DELETE FROM passes WHERE from_id=? OR to_id=?`).run(id, id);
@@ -922,7 +948,7 @@ async function deleteAccountData(user, opts = {}) {
   await db.prepare(`DELETE FROM location_shares WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM comments WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM post_likes WHERE user_id=?`).run(id);
-  await db.prepare(`DELETE FROM posts WHERE user_id=?`).run(id);
+  await db.prepare(`DELETE FROM posts WHERE user_id=? AND ${notHeldSql()}`).run(id);
   await db.prepare(`DELETE FROM follows WHERE follower_id=? OR following_id=?`).run(id, id);
   for (const sql of [`DELETE FROM chat_reads WHERE user_id=?`, `DELETE FROM notif_seen WHERE user_id=?`, `DELETE FROM we_met WHERE user_id=? OR other_id=?`]) {
     try { await db.prepare(sql).run(...(sql.includes("other_id") ? [id, id] : [id])); } catch (_) { /* table not created yet */ }
@@ -952,8 +978,8 @@ async function deleteAccountData(user, opts = {}) {
     `DELETE FROM screening_notice_acks WHERE user_id=?`,
     `DELETE FROM unmatched_pairs WHERE a_id=? OR b_id=?`,
     `DELETE FROM trade_offers WHERE host_id=? OR guest_id=?`,
-    `DELETE FROM referrals WHERE inviter_id=? OR (invitee_id=? AND inviter_rewarded_at IS NULL)`,
-    `UPDATE referrals SET signup_ip=NULL, device_id=NULL WHERE invitee_id=?`,
+    `DELETE FROM referrals WHERE (inviter_id=? OR (invitee_id=? AND inviter_rewarded_at IS NULL)) AND ${notHeldSql()}`,
+    `UPDATE referrals SET signup_ip=NULL, device_id=NULL WHERE invitee_id=? AND ${notHeldSql()}`,
   ]) {
     try { await db.prepare(sql).run(...Array(sql.split("?").length - 1).fill(id)); } catch (err) { console.error("account delete cleanup:", err && err.message); }
   }
@@ -978,7 +1004,7 @@ app.delete("/api/account", auth, async (req, res) => {
     return res.status(403).json({ error: "Demo profiles can't be deleted." });
   }
   // Banned or held accounts can't delete themselves (that would shed the ban); an admin can still delete them.
-  if (deletionBlocked(req.user)) {
+  if (deletionBlocked(req.user) || await accountDeletionHeld(db, req.user.id)) {
     return res.status(403).json({ error: DELETION_BLOCKED_MESSAGE, code: "deletion_blocked" });
   }
   const username = String(req.body.username || "").trim().toLowerCase();
@@ -2017,8 +2043,8 @@ app.post("/api/block", auth, async (req, res) => {
   const [a, b] = pairIds(req.user.id, id);
   const match = await db.prepare(`SELECT id FROM matches WHERE a_id=? AND b_id=?`).get(a, b);
   if (match) await moderationLib.rememberChatContact(db, match.id);
-  if (match) await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(match.id);
-  await db.prepare(`DELETE FROM matches WHERE a_id=? AND b_id=?`).run(a, b);
+  // Held (evidence) messages stay, and so does their match row (deleting it would cascade).
+  if (match) await clearChat(db, match.id);
   await db.prepare(`DELETE FROM likes WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(req.user.id, id, id, req.user.id);
   res.json({ ok: true });
 });
@@ -2048,8 +2074,7 @@ app.post("/api/report", auth, async (req, res) => {
   const [ra, rb] = pairIds(req.user.id, id);
   const reportedMatch = await db.prepare(`SELECT id FROM matches WHERE a_id=? AND b_id=?`).get(ra, rb);
   if (reportedMatch) await moderationLib.rememberChatContact(db, reportedMatch.id);
-  if (reportedMatch) await db.prepare(`DELETE FROM messages WHERE match_id=?`).run(reportedMatch.id);
-  await db.prepare(`DELETE FROM matches WHERE a_id=? AND b_id=?`).run(ra, rb);
+  if (reportedMatch) await clearChat(db, reportedMatch.id);
   await db.prepare(`DELETE FROM likes WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(req.user.id, id, id, req.user.id);
   res.json({ ok: true, blocked: true, reportId: Number(report.id) });
 });
@@ -2633,6 +2658,8 @@ fraudCasesLib.installFraudCases({
   moderation,
 });
 
+evidenceLib.installEvidence({ app, auth, isAdminUser, evidence });
+
 takedownLib.installTakedown({
   app,
   auth,
@@ -2880,6 +2907,7 @@ async function boot() {
   }
   try { ticketRefresh.start({ getDb: () => db }); } catch (err) { console.error("ticket refresh failed to start:", err && err.message); }
   try { takedown.start(); } catch (err) { console.error("takedown jobs failed to start:", err && err.message); }
+  try { evidence.start(); } catch (err) { console.error("evidence hold jobs failed to start:", err && err.message); }
   try { complianceJobs.start({ getDb: () => db, moderation, fraudCases }); } catch (err) { console.error("compliance jobs failed to start:", err && err.message); }
   try { selfieRetention.start({ getDb: () => db }); } catch (err) { console.error("selfie retention failed to start:", err && err.message); }
   try { await mediaScan.migrateMediaScan(db); } catch (err) { console.error("media-scan migrate failed:", err && err.message); }

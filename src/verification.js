@@ -430,6 +430,10 @@ function installVerification({ app, getDb, auth, upload, deleteAccount, cancelBi
     if (Number(user.id) === Number(req.user.id)) return res.status(400).json({ error: "Use Settings to delete your own account." });
     if (Number(user.is_demo)) return res.status(400).json({ error: "Sample profiles can't be deleted here." });
     if (isAdminUser(user)) return res.status(400).json({ error: "Admin accounts can't be deleted here." });
+    // CSAM evidence hold: refused before anything (billing, ban record) changes.
+    if (await require("./deletion-holds").accountDeletionHeld(db(), user.id)) {
+      return res.status(409).json({ error: "This account is under an evidence hold and can't be deleted until the hold ends or is released.", code: "evidence_hold" });
+    }
     const confirm = String((req.body && req.body.confirm) || "").trim().toLowerCase();
     if (confirm !== String(user.username || "").toLowerCase()) {
       return res.status(400).json({ error: "Type their username to confirm." });

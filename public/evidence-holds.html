@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="robots" content="noindex" />
+  <title>Evidence holds · Raveheart</title>
+  <style>
+    html, body { height: auto; min-height: 100%; overflow: auto; }
+    body { background:#000; color:#fff7f0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; margin:0; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 16px 80px; }
+    h1 { font-size: 26px; margin: 8px 0 4px; }
+    h2 { font-size: 17px; margin: 22px 0 8px; color: #ff8a1a; }
+    p, li, td { color: #c8b8aa; }
+    a { color: #ff8a1a; }
+    .wordmark { font-weight: 800; letter-spacing: -0.03em; background: linear-gradient(90deg,#ff8a1a,#ff5c00); -webkit-background-clip:text; background-clip:text; color:transparent; }
+    .card { border: 1px solid #3a1d08; background: #0d0704; border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+    .muted { color: #8a7a6e; font-size: 13px; }
+    .chip { display:inline-block; border:1px solid #ff5c00; color:#ff8a1a; border-radius: 999px; padding: 1px 9px; font-size: 12px; margin-right: 4px; }
+    .hi { background:#5a1020; color:#ffd0d0; border-color:#5a1020; }
+    button { background:#ff5c00; color:#000; border:0; border-radius: 10px; padding: 8px 12px; font-weight: 700; margin: 4px 6px 4px 0; cursor: pointer; }
+    button.ghost { background: transparent; color:#ff8a1a; border:1px solid #ff5c00; }
+    button.danger { background:#b3261e; color:#fff; }
+    textarea, input { width: 100%; box-sizing: border-box; background:#140a05; color:#fff7f0; border:1px solid #3a1d08; border-radius: 10px; padding: 8px; font: inherit; margin: 4px 0; }
+    table { width:100%; border-collapse: collapse; font-size: 13px; }
+    td, th { border-bottom: 1px solid #2a1406; padding: 4px; text-align: left; vertical-align: top; }
+    th { color:#ff8a1a; font-weight:600; }
+    .msg { font-size: 13px; margin: 2px 0; }
+    #err { color: #ff6b6b; }
+    .tiles { display:flex; flex-wrap:wrap; gap:10px; }
+    .tile { width:150px; border:1px solid #3a1d08; border-radius:10px; padding:8px; background:#140a05; font-size:12px; color:#c8b8aa; word-break:break-all; }
+    .tile .ph { width:132px; height:132px; border-radius:8px; background:#2a1406; display:flex; align-items:center; justify-content:center; overflow:hidden; cursor:pointer; color:#ff8a1a; text-align:center; }
+    .tile .ph img { width:100%; height:100%; object-fit:cover; filter: blur(14px); }
+    .tile .ph.revealed img { filter:none; object-fit:contain; }
+    pre { white-space:pre-wrap; font-size:12px; color:#c8b8aa; max-height:320px; overflow:auto; background:#140a05; padding:8px; border-radius:8px; }
+    .warn { color:#ffd0d0; background:#5a1020; border-radius:8px; padding:6px 10px; }
+    select { background:#140a05; color:#fff7f0; border:1px solid #3a1d08; border-radius:10px; padding:8px; font:inherit; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="wordmark">Raveheart</div>
+  <h1>Evidence holds</h1>
+  <p class="muted">Admins only. CSAM quarantine hides the content from everyone, quietly suspends the account (no notice, email or push) and seals the evidence. Media stays blurred until you tap it, and every view, reveal, export and change is logged. File the CyberTipline report on NCMEC's site, then enter the report ID here.</p>
+  <p id="err"></p>
+  <div id="app"><p class="muted">Loading…</p></div>
+</main>
+<script src="/evidence-holds.js"></script>
+</body>
+</html>

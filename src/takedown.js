@@ -26,6 +26,7 @@ const mailer = require("./email");
 const contact = require("./contact");
 const objectStore = require("./object-store");
 const banBlocklist = require("./ban-blocklist");
+const { notHeldSql, csamHeld } = require("./deletion-holds");
 
 let sharp = null;
 try { sharp = require("sharp"); } catch (_) { sharp = null; }
@@ -458,7 +459,17 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
     }
   }
 
+  // CSAM evidence hold wins over a takedown: a held row is never restored, altered or removed here.
+  async function evidenceHeldTarget(t) {
+    try {
+      if ((t.source === "photo" || t.source === "chat") && t.file_id) return await csamHeld(db(), t.source === "photo" ? "photo_files" : "chat_files", t.file_id);
+      if (t.source === "message" && t.message_id) return await csamHeld(db(), "messages", t.message_id);
+    } catch (_) { /* column added at boot */ }
+    return false;
+  }
+
   async function restoreTarget(t) {
+    if (await evidenceHeldTarget(t)) return;
     if (t.source === "photo" && t.file_id) {
       const still = await db().prepare(`SELECT COUNT(*) AS c FROM takedown_targets tt JOIN takedown_requests r ON r.id=tt.request_id WHERE tt.file_id=? AND tt.source='photo' AND r.status='open' AND tt.request_id<>?`).get(t.file_id, t.request_id);
       if (Number(still && still.c)) return;
@@ -492,6 +503,7 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
   }
 
   async function removeTarget(t) {
+    if (await evidenceHeldTarget(t)) return;
     if (t.source === "photo" && t.file_id) {
       const id = t.file_id;
       // Profiles: drop the entry.
@@ -507,25 +519,25 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
         const ids = parseList(p.photo_ids).filter((x) => (typeof x === "string" ? x : (x && x.id)) !== id);
         const photoId = p.photo_id === id ? (ids[0] ? (typeof ids[0] === "string" ? ids[0] : ids[0].id) : null) : p.photo_id;
         if (p.video_id === id || p.poster_id === id || (!photoId && !ids.length && !p.video_id)) {
-          await db().prepare(`DELETE FROM posts WHERE id=?`).run(p.id);
+          await db().prepare(`DELETE FROM posts WHERE id=? AND ${notHeldSql()}`).run(p.id);
         } else {
           await db().prepare(`UPDATE posts SET photo_id=?, photo_ids=? WHERE id=?`).run(photoId, JSON.stringify(ids), p.id);
         }
       }
-      try { await db().prepare(`DELETE FROM stories WHERE media_id=? OR poster_id=?`).run(id, id); } catch (_) {}
+      try { await db().prepare(`DELETE FROM stories WHERE (media_id=? OR poster_id=?) AND ${notHeldSql()}`).run(id, id); } catch (_) {}
       if (removePhotoFile) await removePhotoFile(db(), id);
       else await db().prepare(`DELETE FROM photo_files WHERE id=?`).run(id);
       // The local disk copy would otherwise still be served by the /uploads static fallback.
       if (uploadDir && /^[A-Za-z0-9._-]{1,180}$/.test(id)) { try { require("fs").unlinkSync(require("path").join(uploadDir, id)); } catch (_) { /* not on disk */ } }
     } else if (t.source === "chat" && t.file_id) {
-      await db().prepare(`DELETE FROM messages WHERE media_id=? OR poster_id=?`).run(t.file_id, t.file_id);
+      await db().prepare(`DELETE FROM messages WHERE (media_id=? OR poster_id=?) AND ${notHeldSql()}`).run(t.file_id, t.file_id);
       try {
         const row = await db().prepare(`SELECT object_key, thumb_key FROM chat_files WHERE id=?`).get(t.file_id);
         if (row) await objectStore.deleteKeys([row.object_key, row.thumb_key]);
       } catch (err) { console.error("[takedown] chat object delete", err && err.message); }
       await db().prepare(`DELETE FROM chat_files WHERE id=?`).run(t.file_id);
     } else if (t.source === "message" && t.message_id) {
-      await db().prepare(`DELETE FROM messages WHERE id=?`).run(t.message_id);
+      await db().prepare(`DELETE FROM messages WHERE id=? AND ${notHeldSql()}`).run(t.message_id);
     }
   }
 
@@ -647,6 +659,8 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
       if (!on && Number(row.police_hold) !== 1) return { ok: true, unchanged: true };
       await db().prepare(`UPDATE takedown_requests SET police_hold=?, police_hold_at=?, police_hold_by=? WHERE id=?`).run(on ? 1 : 0, at, adminUser.id, id);
       await logEvent(id, on ? "police_hold_set" : "police_hold_cleared", "by admin " + adminUser.id);
+      // Mirrored into the shared hold store, so a police hold counts as held everywhere.
+      await require("./evidence-hold").policeHoldChanged();
       return { ok: true };
     }
     if (action === "lift") {

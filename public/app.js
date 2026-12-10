@@ -5612,6 +5612,13 @@
           <button type="button" class="btn sm ghost" data-act="admin-open-fraud-case" data-id="${t.id}" data-report="${r.id}">Open fraud case</button>` : ""}
         </div>` : `<p class="tiny" style="margin-top:8px">${esc(r.resolution || "")} ${esc(when(r.resolvedAt))}${r.resolutionNote ? " · " + esc(r.resolutionNote) : ""}</p>
         <button type="button" class="btn sm ghost" data-act="admin-report-action" data-id="${r.id}" data-action="reopen">Reopen</button>`;
+      // CSAM quarantine (evidence hold): one click per item; hides it, quietly suspends the account, seals evidence.
+      const csam = t.id && !t.deletedAt ? `<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+          <button type="button" class="btn sm danger" data-act="admin-csam" data-kind="member" data-id="${t.id}">CSAM quarantine: account</button>
+          ${r.messageId ? `<button type="button" class="btn sm danger" data-act="admin-csam" data-kind="message" data-id="${r.messageId}">CSAM quarantine: message</button>` : ""}
+          ${r.photoUrl ? `<button type="button" class="btn sm danger" data-act="admin-csam" data-kind="photo" data-id="${esc(r.photoUrl)}">CSAM quarantine: photo</button>` : ""}
+          ${ev.post && ev.post.id ? `<button type="button" class="btn sm danger" data-act="admin-csam" data-kind="post" data-id="${ev.post.id}">CSAM quarantine: post</button>` : ""}
+        </div>` : "";
       return `<div class="admin-verify-card">
         <div class="row" style="justify-content:space-between;align-items:center"><div class="nm">#${r.id} · ${esc(r.reason)}</div>${status}</div>
         <p class="tiny" style="margin-top:4px">${esc(r.kind)} report · ${esc(when(r.createdAt))} · by @${esc(r.reporter.username || String(r.reporter.id))}${r.reporter.deletedAt ? " (deleted)" : ""}${r.alertSentAt ? " · emailed" : ""}</p>
@@ -5619,11 +5626,11 @@
         ${prof.bio ? `<p class="tiny" style="margin-top:4px">${esc(prof.bio)}</p>` : ""}
         ${photos.length ? `<div style="margin-top:6px">${photos.map((ph) => `<img src="${esc(mediaUrl(ph.url, 200))}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;margin-right:4px">`).join("")}</div>` : ""}
         ${r.details ? `<p class="sub" style="margin-top:8px">“${esc(r.details)}”</p>` : ""}
-        ${flagged}${flaggedPhoto}${post}${msgHtml}${actions}
+        ${flagged}${flaggedPhoto}${post}${msgHtml}${actions}${csam}
       </div>`;
     }).join("");
     return `<div class="screen top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="admin-verify-close" aria-label="Back">‹</button><span style="font-weight:600">Reports queue</span></div></div>
-      <div class="scroll pad">${sectionBar}${tabBar}${takedownQueueHtml(when)}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it, or matched with it. Every ban asks whether it is a fraud ban. <a href="/fraud-cases.html" target="_blank" rel="noopener">Fraud cases</a></p>${list}</div></div>`;
+      <div class="scroll pad">${sectionBar}${tabBar}${takedownQueueHtml(when)}<p class="tiny" style="margin:0 0 12px">We promise members a review within 24 hours. Ban for fraud also sends the fraud-ban notice (in the app, by email, and by push) to every member who messaged this account or got a message from it, or matched with it. Every ban asks whether it is a fraud ban. <a href="/fraud-cases.html" target="_blank" rel="noopener">Fraud cases</a> · <a href="/evidence-holds.html" target="_blank" rel="noopener">Evidence holds</a></p>${list}</div></div>`;
   }
 
   function viewAdminAccess(sectionBar) {
@@ -9776,6 +9783,16 @@
           const r = await api("/api/admin/reports/" + id, { method: "POST", body });
           toast(action === "dismiss" ? "Report dismissed." : (action === "warn" ? "Warning sent." : (action === "ban" ? "Account banned" + (fraud ? " · fraud notices sent: " + (r.fraudNotices || 0) : "") + "." : "Report reopened.")));
         } catch (err) { toast((err && err.message) || "Couldn't update that report.", "err"); return; }
+        await loadAdminReports();
+        return;
+      }
+      if (act === "admin-csam") {
+        const kind = el.getAttribute("data-kind");
+        if (!window.confirm("CSAM quarantine this " + (kind === "member" ? "account" : kind) + "?\n\nIt is hidden from everyone at once, the account is quietly suspended (no notice, email or push), and the evidence is sealed for the NCMEC report.")) return;
+        try {
+          const r = await api("/api/admin/evidence/quarantine", { method: "POST", body: { kind, id } });
+          toast((r.existing ? "Already quarantined" : "Quarantined") + ": evidence case #" + r.case.id + ". Open Evidence holds to file the report.");
+        } catch (err) { toast((err && err.message) || "Couldn't quarantine that.", "err"); return; }
         await loadAdminReports();
         return;
       }

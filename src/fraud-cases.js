@@ -903,6 +903,8 @@ function createFraudCases({ getDb, isAdminUser, isFraudResponder, notifyPush, pu
     if (!c) return { status: 404, error: "Case not found." };
     await db().prepare(`UPDATE fraud_cases SET police_hold=? WHERE id=?`).run(on ? 1 : 0, c.id);
     await logEvent(c.id, on ? "police_hold_set" : "police_hold_cleared", { actorId, role: "admin" });
+    // Mirrored into the shared hold store, so a police hold counts as held everywhere.
+    await require("./evidence-hold").policeHoldChanged();
     return { ok: true };
   }
 

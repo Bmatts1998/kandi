@@ -861,6 +861,8 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
     } else {
       if (!target) return res.status(409).json({ error: "That account no longer exists. Dismiss the report or keep it for the record." });
       if (isAdminUser(target)) return res.status(400).json({ error: "Admin accounts can't be warned or banned here." });
+      // CSAM evidence hold: the account is already quietly suspended; a warning or ban notice would tip them off.
+      if (target.evidence_suspended_at) return res.status(409).json({ error: "This account is under an evidence hold (quietly suspended). Manage it from Evidence holds.", code: "evidence_hold" });
       // Spec A.8 item 4 / S-U6: a ban must answer the fraud question explicitly (no default).
       if (action === "ban" && body.fraudRisk !== true && body.fraudRisk !== false) {
         return res.status(400).json({ error: "Answer the fraud question: is this a ban because of a significant risk the member will try to get money from another member by fraud?", code: "fraud_risk_required" });
@@ -887,14 +889,16 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
   app.post("/api/admin/users/:id/unban", auth, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const id = Number(req.params.id);
-    const user = await db().prepare(`SELECT id, email, username, ban_fraud FROM users WHERE id=?`).get(id);
+    const user = await db().prepare(`SELECT id, email, username, ban_fraud, evidence_case_id, evidence_suspended_at FROM users WHERE id=?`).get(id);
     if (!user) return res.status(404).json({ error: "Account not found." });
+    // CSAM evidence hold: can't be unbanned while the hold is active.
+    if (user.evidence_case_id) return res.status(409).json({ error: "This account is under an evidence hold. Release the hold first.", code: "evidence_hold" });
     // Spec A.8 (G7): unbanning a fraud-banned account is admin-only and needs a note; it is
     // logged; fraud_ban_initiated_at and notices already sent are left alone.
     const note = clip((req.body || {}).note, 500);
     if (Number(user.ban_fraud) === 1 && note.length < 5) return res.status(400).json({ error: "Add a note saying why this fraud ban is being reversed." });
     if (fraudCases) await fraudCases.recordUnban(id, { note, actorId: req.user.id });
-    await db().prepare(`UPDATE users SET banned_at=NULL, ban_reason=NULL, ban_fraud=0 WHERE id=?`).run(id);
+    await db().prepare(`UPDATE users SET banned_at=NULL, ban_reason=NULL, ban_fraud=0, evidence_suspended_at=NULL WHERE id=?`).run(id);
     // Unbanning removes the member's email and username from the signup blocklist (Boston, Dec 9 2026).
     try { await banBlocklist.removeBan(db(), user); } catch (err) { console.error("[ban-blocklist] remove on unban failed:", err && err.message); }
     res.json({ ok: true });

@@ -86,10 +86,14 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
     const m = await matchBetween(req.user.id, other);
     if (m) {
       await require("./moderation").rememberChatContact(db(), m.id);
-      await db().prepare(`DELETE FROM messages WHERE match_id=?`).run(m.id);
-      try { await db().prepare(`DELETE FROM chat_reads WHERE match_id=?`).run(m.id); } catch (_) {}
-      try { await db().prepare(`DELETE FROM chat_files WHERE match_id=?`).run(m.id); } catch (_) {}
-      await db().prepare(`DELETE FROM matches WHERE id=?`).run(m.id);
+      // Held (evidence) messages and files stay, and so does the match row while any are held.
+      const { notHeldSql, clearChat } = require("./deletion-holds");
+      try { await db().prepare(`DELETE FROM chat_files WHERE match_id=? AND ${notHeldSql()}`).run(m.id); } catch (_) {}
+      const kept = await clearChat(db(), m.id, { deleteMatch: false });
+      if (!kept.keptMatch) {
+        try { await db().prepare(`DELETE FROM chat_reads WHERE match_id=?`).run(m.id); } catch (_) {}
+        await db().prepare(`DELETE FROM matches WHERE id=?`).run(m.id);
+      }
     }
     await db().prepare(`DELETE FROM likes WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`).run(req.user.id, other, other, req.user.id);
     try { await db().prepare(`INSERT OR IGNORE INTO passes (from_id, to_id) VALUES (?,?)`).run(req.user.id, other); } catch (_) {}

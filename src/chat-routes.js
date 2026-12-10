@@ -1,5 +1,7 @@
 "use strict";
 
+const { isRowHeld } = require("./deletion-holds");
+
 const fs = require("fs");
 const screeningNotice = require("./screening-notice");
 const path = require("path");
@@ -129,8 +131,8 @@ async function deleteChatFiles(db, ids) {
     const still = await db.prepare(`SELECT id FROM messages WHERE media_id=? OR poster_id=? LIMIT 1`).get(id, id);
     if (still) continue;
     try {
-      const row = await db.prepare(`SELECT object_key, thumb_key, held FROM chat_files WHERE id=?`).get(id);
-      if (row && Number(row.held)) continue; // kept as report evidence
+      const row = await db.prepare(`SELECT * FROM chat_files WHERE id=?`).get(id);
+      if (isRowHeld(row)) continue; // kept as report or evidence-hold evidence
       if (row) await objectStore.deleteKeys([row.object_key, row.thumb_key]);
     } catch (err) { console.error("object-store chat delete", id, err.message || err); }
     await db.prepare(`DELETE FROM chat_files WHERE id=?`).run(id);
@@ -139,7 +141,9 @@ async function deleteChatFiles(db, ids) {
 }
 
 async function deleteMessages(db, rows, broadcastToUser) {
-  if (!rows || !rows.length) return [];
+  // Held messages (report or CSAM evidence hold) are never deleted by cleanup.
+  rows = (rows || []).filter((r) => !isRowHeld(r));
+  if (!rows.length) return [];
   const ids = [];
   const byMatch = new Map();
   for (const row of rows) {

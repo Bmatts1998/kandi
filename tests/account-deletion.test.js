@@ -694,9 +694,9 @@ describe("unban removes the member from the ban blocklist (Boston, Dec 9 2026)",
 
 describe("held-exemption helper (one place for per-row held checks)", () => {
   const { notHeldSql } = require("../src/deletion-holds");
-  test("produces the same SQL condition the deletion code used before", () => {
-    assert.equal(notHeldSql(), "COALESCE(held,0)=0");
-    assert.equal(notHeldSql("f"), "COALESCE(f.held,0)=0");
+  test("covers report holds (held=1) and the CSAM evidence hold (evidence_case_id)", () => {
+    assert.equal(notHeldSql(), "(COALESCE(held,0)=0 AND evidence_case_id IS NULL)");
+    assert.equal(notHeldSql("f"), "(COALESCE(f.held,0)=0 AND f.evidence_case_id IS NULL)");
   });
   test("account-deletion held checks go through the helper, not inline SQL", () => {
     for (const f of ["src/server.js", "src/photo.js"]) {
