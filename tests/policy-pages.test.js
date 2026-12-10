@@ -117,7 +117,7 @@ describe("Stripe dating-services public policy pages", () => {
     assert.match(html, /valid legal process/i);
     // Law Enforcement Guide (Boston approved via Launch & Trust Desk, Dec 9 2026 8:21 PM MT).
     assert.match(html, /<h1>Law Enforcement Guide<\/h1>/);
-    assert.match(html, /Last updated December 9, 2026\./);
+    assert.match(html, /Last updated December 10, 2026\./);
     assert.match(html, /subject line "Law Enforcement Request"\. For an emergency, use "EMERGENCY: Law Enforcement Request"\./);
     assert.match(html, /Utah Code 77-23c-104/);
     assert.match(html, /Utah Code 77-22-2\.5/);
