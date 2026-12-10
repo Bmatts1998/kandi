@@ -442,8 +442,8 @@
     const v = d.venue;
     const meLoc = d.me && d.me.location;
     const pts = [];
-    d.members.forEach((m) => { if (m.location) pts.push({ kind: "m", loc: m.location, label: firstName(m.user), fresh: m.location.fresh }); });
-    d.pins.forEach((p) => { if (p.lat != null && p.lng != null) pts.push({ kind: "p", loc: { lat: p.lat, lng: p.lng }, label: p.label }); });
+    d.members.forEach((m) => { if (m.location && !m.location.area) pts.push({ kind: "m", loc: m.location, label: firstName(m.user), fresh: m.location.fresh }); });
+    d.pins.forEach((p) => { if (p.lat != null && p.lng != null && !p.area) pts.push({ kind: "p", loc: { lat: p.lat, lng: p.lng }, label: p.label }); });
     if (!v && !meLoc && !pts.length) return "";
     const center = v ? { lat: v.lat, lng: v.lng } : (meLoc || pts[0].loc);
     const all = pts.map((p) => p.loc).concat(meLoc ? [meLoc] : []);
@@ -751,8 +751,8 @@
     const meLoc = d.me && d.me.location;
     if (!meLoc) return "";
     const pts = [];
-    d.members.forEach((m) => { if (m.location) pts.push({ kind: "m", loc: m.location, label: firstName(m.user), u: m.user, fresh: m.location.fresh }); });
-    d.pins.forEach((p) => { if (p.lat != null && p.lng != null) pts.push({ kind: "p", loc: { lat: p.lat, lng: p.lng }, label: p.label }); });
+    d.members.forEach((m) => { if (m.location && !m.location.area) pts.push({ kind: "m", loc: m.location, label: firstName(m.user), u: m.user, fresh: m.location.fresh }); });
+    d.pins.forEach((p) => { if (p.lat != null && p.lng != null && !p.area) pts.push({ kind: "p", loc: { lat: p.lat, lng: p.lng }, label: p.label }); });
     if (!pts.length) return "";
     const far = Math.max(60, ...pts.map((p) => meters(meLoc, p.loc)));
     const scale = Math.min(far * 1.15, 3000);
@@ -773,6 +773,16 @@
 
   function memberRow(m, meLoc) {
     const loc = m.location;
+    // "Venue area" sharers come as venue-only entries: show the venue, never a distance or a link to a point.
+    if (loc && loc.area) {
+      return `<div class="sc-member">
+      ${avatar(m.user, "av sm")}
+      <div class="grow"><div class="sc-name">${esc(m.user && m.user.name)} ${isV2() ? relChip(m.relation) : ""}</div>
+        <div class="sc-note">${m.note ? "📍 " + esc(m.note) : `<span class="dim">No location note yet</span>`}</div>
+        <div class="tiny">At ${esc(loc.venueName || "the venue")} · venue area · ${esc(ago(loc.at))}${loc.fresh ? "" : " (old)"}</div>
+      </div>
+    </div>`;
+    }
     const where = loc ? away(meLoc, loc) : "";
     return `<div class="sc-member">
       ${avatar(m.user, "av sm")}
@@ -819,8 +829,8 @@
       const myPing = openPings.find((p) => p.mine);
       const alerts = openPings.filter((p) => !p.mine).map((p) => `<div class="sc-alert" role="alert">
           ${avatar(p.by, "av sm")}<div class="grow"><strong>${esc(firstName(p.by))} is lost</strong>
-          <div class="tiny">${p.note ? "Last at: " + esc(p.note) + " · " : ""}${esc(ago(p.at))}${p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : ""}</div></div>
-          ${p.lat != null ? `<a class="btn sm primary" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, firstName(p.by)))}" target="_blank" rel="noopener">Find</a>` : ""}</div>`).join("");
+          <div class="tiny">${p.note ? "Last at: " + esc(p.note) + " · " : ""}${esc(ago(p.at))}${p.area ? " · at " + esc(p.venueName || "the venue") : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
+          ${p.lat != null && !p.area ? `<a class="btn sm primary" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, firstName(p.by)))}" target="_blank" rel="noopener">Find</a>` : ""}</div>`).join("");
       body = `${alerts}
         ${isV2() ? shareCardV2(d, ev) : ""}
         ${spotPicker(d, ev, me)}
@@ -837,8 +847,8 @@
         ${d.members.length ? d.members.map((m) => memberRow(m, meLoc)).join("") : `<p class="tiny">None of your friends or matches going to this show are in the crew yet. Crews include mutual follows and matches who marked “going.”</p>`}
         <div class="row" style="margin-top:18px"><div class="label grow" style="margin:0">Meet-up pins</div></div>
         ${d.pins.length ? d.pins.map((p) => `<div class="sc-pin"><span class="sc-pin-ic">◆</span><div class="grow"><div class="sc-name">${esc(p.label)}</div>
-            <div class="tiny">${p.mine ? "Your pin" : esc(firstName(p.by))} · ${esc(ago(p.at))}${p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : ""}</div></div>
-            ${p.lat != null ? `<a class="btn sm ghost" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, p.label))}" target="_blank" rel="noopener">Map</a>` : ""}
+            <div class="tiny">${p.mine ? "Your pin" : esc(firstName(p.by))} · ${esc(ago(p.at))}${p.area ? " · at the venue" : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
+            ${p.lat != null && !p.area ? `<a class="btn sm ghost" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, p.label))}" target="_blank" rel="noopener">Map</a>` : ""}
             ${p.mine ? `<button class="icon-btn" data-act="screw-pin-del" data-id="${esc(ev.id)}" data-pin="${esc(p.id)}" aria-label="Remove pin">✕</button>` : ""}</div>`).join("") : `<p class="tiny">No meet-up spot yet. Drop one so everyone knows where to regroup.</p>`}
         <div class="sc-card" style="margin-top:8px">
           <div class="row" style="gap:8px"><input data-field="crewPin" maxlength="40" aria-label="Meet-up spot name" placeholder="Name a meet-up spot" value="${esc(drafts.crewPin || "")}" />

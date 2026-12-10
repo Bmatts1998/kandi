@@ -250,6 +250,21 @@ describe("leave, block, expiry", () => {
     assert.equal(await crew.isCrewPair(db, U.fay, U.ava, "tonight"), false);
     assert.deepEqual((await crew.crewMemberIds(db, U.ava, "tonight")).sort(), [U.ben, U.cam].sort());
   });
+  test("v2 off: venue-area rules are not applied (old 4-decimal point, old pins, no area fields)", async () => {
+    const snap = (await as("ben")("GET", "/api/show-crew/tonight")).data;
+    const ava = snap.members.find((m) => m.user.username === "ava");
+    assert.equal(ava.location.lat, 39.6655);
+    assert.equal(ava.location.lng, -105.2053);
+    assert.ok(!("area" in ava.location) && !("venueName" in ava.location));
+    await as("ava")("POST", "/api/show-crew/tonight/pins", { label: "Flag off pin", lat: 39.665512, lng: -105.205312 });
+    const pin = (await as("ben")("GET", "/api/show-crew/tonight")).data.pins.find((p) => p.label === "Flag off pin");
+    assert.equal(pin.lat, 39.6655);
+    assert.equal(pin.lng, -105.2053);
+    assert.ok(!pin.area);
+    const st = (await as("ben")("GET", "/api/show-crew/tonight/members/" + U.ava)).data;
+    assert.equal(st.location.lat, 39.6655);
+    assert.ok(!("area" in st.location));
+  });
   test("ended shows return nothing and the sweeper deletes location data", async () => {
     const r = await as("ava")("GET", "/api/show-crew/past");
     assert.equal(r.data.status, "ended");

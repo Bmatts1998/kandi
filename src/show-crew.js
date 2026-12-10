@@ -348,6 +348,27 @@ function shapeLocation(row, now) {
   };
 }
 
+// Venue-area privacy (FIND_MY_CREW_V2). Someone who shares "Venue area" is only ever shown as being at the
+// venue, never as a point (not even a rounded one), on every route and websocket message other people see.
+//   exact sharer          -> the point as stored
+//   venue-area, venue known -> { area: true, lat: null, lng: null, venueId, venueName, at, fresh }  (the venue, no point)
+//   venue-area, no venue    -> null (not shown as located at all)
+// `loc` is the shapeLocation() result. The owner always sees their own point, so callers skip this for themselves.
+function areaLocation(loc, precision, venue) {
+  if (!loc) return null;
+  if (precision !== "venue") return loc;
+  if (!venue) return null;
+  return { lat: null, lng: null, accuracy: null, at: loc.at, fresh: loc.fresh, area: true, venueId: venue.id, venueName: venue.name };
+}
+// Coordinates a venue-area person's pin may carry: the venue center when the venue is known (area: true),
+// else the point at 3 decimals (~110 m). Exact sharers keep the 4-decimal point.
+function pinCoords(lat, lng, precision, venue) {
+  if (lat == null || lng == null) return { lat: null, lng: null, area: false };
+  if (precision !== "venue") return { lat: Number(lat), lng: Number(lng), area: false };
+  if (venue) return { lat: venue.lat, lng: venue.lng, area: true };
+  return { lat: Math.round(Number(lat) * 1e3) / 1e3, lng: Math.round(Number(lng) * 1e3) / 1e3, area: false };
+}
+
 function miniUser(u, publicUser) {
   if (!u) return null;
   if (publicUser) {
@@ -395,11 +416,16 @@ async function getCrewSnapshot(db, viewerId, eventIdOrKey, opts) {
   for (const { u, s } of memberRows) {
     seesOwner.set(Number(u.id), await audienceAllows(db, r.ev.id, s, u.id, viewerId, rels.get(Number(u.id))));
   }
+  const v2 = Boolean(opts && opts.v2);
+  const showVenue = v2 ? venueFor(r.ev) : null;
+  const precisionOfUser = new Map(memberRows.map(({ u, s }) => [Number(u.id), precisionOf(s)]));
   out.members = memberRows.map(({ u, s }) => ({
     user: miniUser(u, publicUser),
     note: s && spotVisible(s, seesOwner.get(Number(u.id)), now) ? String(s.note || "") : "",
     noteAt: s && spotVisible(s, seesOwner.get(Number(u.id)), now) ? s.note_at || null : null,
-    location: r.status === "active" && seesOwner.get(Number(u.id)) ? shapeLocation(s, now) : null,
+    location: r.status === "active" && seesOwner.get(Number(u.id))
+      ? (v2 ? areaLocation(shapeLocation(s, now), precisionOf(s), showVenue) : shapeLocation(s, now))
+      : null,
     lastSeenAt: s ? s.updated_at || null : null,
     relation: rels.get(Number(u.id)) || "",
     ...(opts && opts.v2 ? { precision: precisionOf(s) } : {}),
@@ -425,28 +451,39 @@ async function getCrewSnapshot(db, viewerId, eventIdOrKey, opts) {
   const meRow = await db.prepare(`SELECT * FROM users WHERE id=?`).get(Number(viewerId));
   if (meRow) users.set(Number(meRow.id), meRow);
   const pins = await db.prepare(`SELECT * FROM crew_show_pins WHERE event_id=? AND expires_at > ? AND user_id IN (${marks}) ORDER BY created_at DESC`).all(r.ev.id, nowIso, ...visible);
-  out.pins = pins.map((p) => ({
+  const pinPrecision = (p) => (v2 && Number(p.user_id) !== Number(viewerId) ? precisionOfUser.get(Number(p.user_id)) || "venue" : "precise");
+  out.pins = pins.map((p) => {
+    const c = pinCoords(num(p.lat), num(p.lng), pinPrecision(p), showVenue);
+    return {
     id: p.id,
     label: p.label,
-    lat: num(p.lat),
-    lng: num(p.lng),
+    lat: c.lat,
+    lng: c.lng,
+    area: c.area,
     at: p.created_at,
     mine: Number(p.user_id) === Number(viewerId),
     by: miniUser(users.get(Number(p.user_id)), publicUser),
-  }));
+    };
+  });
   const pings = await db.prepare(`SELECT * FROM crew_show_pings WHERE event_id=? AND expires_at > ? AND user_id IN (${marks}) ORDER BY created_at DESC LIMIT 20`).all(r.ev.id, nowIso, ...visible);
   const pingCoords = (p) => Number(p.user_id) === Number(viewerId) || seesOwner.get(Number(p.user_id)) !== false;
-  out.pings = pings.map((p) => ({
-    id: p.id,
-    kind: p.kind || "lost",
-    note: p.note || "",
-    lat: pingCoords(p) ? num(p.lat) : null,
-    lng: pingCoords(p) ? num(p.lng) : null,
-    at: p.created_at,
-    resolvedAt: p.resolved_at || null,
-    mine: Number(p.user_id) === Number(viewerId),
-    by: miniUser(users.get(Number(p.user_id)), publicUser),
-  }));
+  out.pings = pings.map((p) => {
+    // A venue-area sharer's ping never carries a point: just "at this venue" (or nothing when the venue is unknown).
+    const masked = v2 && Number(p.user_id) !== Number(viewerId) && (precisionOfUser.get(Number(p.user_id)) || "venue") === "venue";
+    const coords = pingCoords(p) && !masked;
+    return {
+      id: p.id,
+      kind: p.kind || "lost",
+      note: p.note || "",
+      lat: coords ? num(p.lat) : null,
+      lng: coords ? num(p.lng) : null,
+      ...(masked && pingCoords(p) && p.lat != null && showVenue ? { area: true, venueName: showVenue.name } : {}),
+      at: p.created_at,
+      resolvedAt: p.resolved_at || null,
+      mine: Number(p.user_id) === Number(viewerId),
+      by: miniUser(users.get(Number(p.user_id)), publicUser),
+    };
+  });
   if (opts && opts.v2) out.here = await publicSpots(db, r, meRow, now, publicUser);
   return out;
 }
@@ -496,6 +533,14 @@ async function getLastLocation(db, userId, eventIdOrKey, opts) {
   return loc ? { ...loc, note: String(row.note || "") } : null;
 }
 
+// Someone else's location through the venue-area rules (v2 only); my own point and non-v2 stay as stored.
+async function memberLocationView(db, ev, row, self, opts, now, targetId) {
+  const loc = await getLastLocation(db, targetId, ev, { now });
+  if (!loc || self || !(opts && opts.v2)) return loc;
+  const view = areaLocation(loc, precisionOf(row), venueFor(ev));
+  return view ? (view.area ? { ...view, note: loc.note } : loc) : null;
+}
+
 async function getCrewMemberStatus(db, viewerId, targetId, eventIdOrKey, opts) {
   const now = (opts && opts.now) || Date.now();
   const publicUser = opts && opts.publicUser;
@@ -514,7 +559,7 @@ async function getCrewMemberStatus(db, viewerId, targetId, eventIdOrKey, opts) {
     user: miniUser(u, publicUser),
     event: shapeEvent(ev),
     note: row && !row.left_at ? String(row.note || "") : "",
-    location: allowed ? await getLastLocation(db, targetId, ev, { now }) : null,
+    location: allowed ? await memberLocationView(db, ev, row, self, opts, now, targetId) : null,
     expiresAt: win ? iso(win.expiresAt) : null,
   };
 }
@@ -742,9 +787,11 @@ function installShowCrew(ctx) {
     const rel = await relationMap(db(), userId);
     let n = 0;
     const u = await db().prepare(`SELECT id, name FROM users WHERE id=?`).get(Number(userId));
+    // Venue-area sharers go out as "at the venue" only (or nothing without a known venue), never as a point.
+    const shown = areaLocation(location, precisionOf(row), venueFor(ev));
     for (const id of ids) {
-      const ok = location && (await audienceAllows(db(), ev.id, row, userId, id, rel.get(Number(id))));
-      ctx.broadcastToUser(id, { type: "show-crew", eventId: ev.id, kind: "location", from: from(u || { id: userId }), location: ok ? location : null });
+      const ok = shown && (await audienceAllows(db(), ev.id, row, userId, id, rel.get(Number(id))));
+      ctx.broadcastToUser(id, { type: "show-crew", eventId: ev.id, kind: "location", from: from(u || { id: userId }), location: ok ? shown : null });
       if (ok) n += 1;
     }
     return n;
@@ -827,8 +874,8 @@ function installShowCrew(ctx) {
 
   // Map tab (v2 only): everyone the viewer may see across today's crews, for one map.
   // Same crew, block and audience rules as each show's snapshot. A friend who shares
-  // "venue area only" is placed on the venue itself (or the ~110 m rounded point when
-  // the venue has no preset), never at a more exact spot.
+  // "venue area only" is placed on the venue itself, and left off the map when the venue
+  // is unknown. Never at a point.
   app.get("/api/show-crew/map", auth, v2Only, async (req, res) => {
     const now = Date.now();
     const rows = await db().prepare(`SELECT DISTINCT e.* FROM event_going g JOIN events e ON (e.id = g.event_id OR (e.event_key IS NOT NULL AND e.event_key <> '' AND e.event_key = g.event_key)) WHERE g.user_id=?`).all(req.user.id);
@@ -854,8 +901,10 @@ function installShowCrew(ctx) {
       }
       for (const m of snap.members) {
         if (!m.location || !m.user) continue;
-        const area = m.precision !== "precise";
-        const pt = area && venue ? { lat: venue.lat, lng: venue.lng } : { lat: m.location.lat, lng: m.location.lng };
+        // The snapshot already applied the venue-area rules: an area entry is placed on the venue itself.
+        const area = Boolean(m.location.area);
+        if (area && !venue) continue;
+        const pt = area ? { lat: venue.lat, lng: venue.lng } : { lat: m.location.lat, lng: m.location.lng };
         const item = {
           user: m.user, relation: m.relation || "", eventId: snap.event.id, eventName: snap.event.name,
           venueName: (venue && venue.name) || snap.event.venue || "", lat: pt.lat, lng: pt.lng,
@@ -1087,8 +1136,13 @@ function installShowCrew(ctx) {
     for (const old of mine.slice(0, Math.max(0, mine.length - (MAX_PINS_EACH - 1)))) {
       await db().prepare(`DELETE FROM crew_show_pins WHERE id=?`).run(old.id);
     }
+    // A "Venue area" sharer's pin is snapped to the venue (3 decimals when the venue is unknown), so it can't show where they stand.
+    const pinRow = isV2() ? await statusRow(db(), ev.id, req.user.id) : null;
+    const pc = hasCoords
+      ? (isV2() ? pinCoords(roundCoord(b.lat), roundCoord(b.lng), precisionOf(pinRow), venueFor(ev)) : { lat: roundCoord(b.lat), lng: roundCoord(b.lng) })
+      : { lat: null, lng: null };
     await db().prepare(`INSERT INTO crew_show_pins (id, event_id, user_id, label, lat, lng, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)`)
-      .run(newId(), ev.id, req.user.id, label, hasCoords ? roundCoord(b.lat) : null, hasCoords ? roundCoord(b.lng) : null, nowIso, iso(win.expiresAt));
+      .run(newId(), ev.id, req.user.id, label, pc.lat, pc.lng, nowIso, iso(win.expiresAt));
     await notifyCrew(ctx, req.user.id, ev, { kind: "pin", from: from(req.user), label });
     res.json(await snapshot(req, ev));
   });
@@ -1111,7 +1165,9 @@ function installShowCrew(ctx) {
     const b = req.body || {};
     const note = clip(b.note, MAX_NOTE);
     const row = await statusRow(db(), ev.id, req.user.id);
-    const loc = shapeLocation(row, Date.now());
+    // A venue-area sharer's ping is stored at the venue center (never their point), or without coordinates when the venue is unknown.
+    let loc = shapeLocation(row, Date.now());
+    if (loc && isV2() && precisionOf(row) === "venue") { const pv = venueFor(ev); loc = pv ? { lat: pv.lat, lng: pv.lng } : null; }
     const win = crewWindow(ev);
     const nowIso = iso(Date.now());
     // One open ping per person: a new ping replaces the previous open one.

@@ -411,7 +411,7 @@
           <div class="tiny${stale(p) ? " cm-old" : ""}">${p.spot ? (p.everyone ? "Shared with everyone at this show" : "Shared their spot") + " · " : ""}Last updated ${esc(agoText(p.at))}${p.note ? " · “" + esc(p.note) + "”" : ""}</div></div></div>
         <div class="cm-actions">
           <button type="button" class="btn sm primary" data-act="screw-open" data-id="${esc(p.eventId)}">Open crew</button>
-          ${p.lat != null ? `<a class="btn sm ghost" href="${esc(mapsHref(p.lat, p.lng, p.venueName || firstName(p.user)))}" target="_blank" rel="noopener">Directions</a>` : ""}
+          ${p.lat != null && !p.area ? `<a class="btn sm ghost" href="${esc(mapsHref(p.lat, p.lng, p.venueName || firstName(p.user)))}" target="_blank" rel="noopener">Directions</a>` : ""}
           <button type="button" class="btn sm ghost" data-act="open-profile" data-id="${esc(p.user.id)}">Profile</button>
         </div></div>`;
     }

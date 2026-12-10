@@ -335,7 +335,7 @@ describe("copy and client", () => {
     const html = read("public/privacy.html");
     assert.ok(html.includes("We delete it 30 days after your verification is approved, or 30 days after our last review if it isn't approved, and right away if you delete your account."));
     assert.ok(!html.includes("We delete it when you delete your account."));
-    assert.ok(html.includes("Last updated December 8, 2026."));
+    assert.ok(html.includes("Last updated December 9, 2026."));
   });
   test("admin queue card shows 'Selfie deleted after 30 days' when the file is gone", () => {
     assert.ok(read("public/app.js").includes("Selfie deleted after 30 days"));

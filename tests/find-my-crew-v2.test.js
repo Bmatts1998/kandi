@@ -391,7 +391,7 @@ describe("map tab", () => {
     assert.strictEqual(by("jon"), undefined, "audience = matches hides the point from a friend");
     assert.strictEqual(by("kim"), undefined, "blocked people are never on the map");
     const lee = by("lee");
-    assert.ok(lee && lee.area === true && lee.lat === 41.22 && lee.lng === -111.969, "no preset: the ~110 m rounded point only");
+    assert.strictEqual(lee, undefined, "no preset: a venue-area sharer is not on the map at all (no point, no marker)");
     assert.strictEqual(r.data.me, null, "viewer isn't sharing");
     assert.ok(r.data.places.length >= 36 && r.data.places.some((v) => v.id === "dixie-center"), "known Utah venues for the statewide view");
     assert.ok(r.data.shows.every((x) => typeof x.myNote === "string"), "own note per show (zone prototype)");
@@ -654,5 +654,180 @@ describe("tap your spot: who can see it", () => {
     const today = (await as("sam")("GET", `/api/show-crew/today`)).data.crews.find((c) => c.event.id === EV);
     assert.strictEqual(today.spot, "Rail");
     assert.strictEqual(today.audience, "show");
+  });
+});
+
+// ---- Venue area never leaks a point (Boston approved Dec 9, 2026) ----
+describe("venue area: no point on any route, websocket or pin", () => {
+  const VA = "fest-area", VB = "fest-nopreset";
+  const WES = { lat: 40.74311, lng: -112.19277 };   // venue-area sharer at a known venue (Saltair)
+  const XEN = { lat: 41.31377, lng: -111.88234 };   // venue-area sharer at a venue with no preset
+  const YAN = { lat: 40.74366, lng: -112.19133 };   // exact-spot sharer at Saltair
+  let wsToVic = [];
+  // Every number in the payload that equals the raw point or its 4/3/2-decimal roundings (so a point can't hide in a rounded value).
+  const leaks = (obj, pt) => {
+    const bad = new Set();
+    for (const v of [pt.lat, pt.lng]) for (const d of [6, 5, 4, 3, 2]) bad.add(Math.round(v * 10 ** d) / 10 ** d);
+    const hits = [];
+    (function walk(x) {
+      if (typeof x === "number" && bad.has(x)) hits.push(x);
+      else if (x && typeof x === "object") Object.values(x).forEach(walk);
+    })(obj);
+    return hits;
+  };
+  before(async () => {
+    for (const n of ["qvic", "qwes", "qxen", "qyan"]) await addUser(n);
+    const now = Date.now();
+    await db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run(VA, "Area Night", "Magna", "Tonight", "Saltair", "12408 W Saltair Dr, Magna, UT 84044", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + VA);
+    await db.prepare(`INSERT INTO events (id, name, city, date_label, venue, address, starts_at, ends_at, event_key) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run(VB, "Barn Night", "Logan", "Tonight", "Backyard Barn", "1 Test Rd, Logan, UT", new Date(now - HOUR).toISOString(), new Date(now + 4 * HOUR).toISOString(), "key-" + VB);
+    for (const n of ["qvic", "qwes", "qyan"]) await going(n, VA);
+    for (const n of ["qvic", "qxen"]) await going(n, VB);
+    await friends("qvic", "qwes"); await friends("qvic", "qyan"); await friends("qvic", "qxen");
+    clearSent();
+    await as("qwes")("POST", `/api/show-crew/${VA}/share`, { precision: "venue" });
+    await as("qwes")("POST", `/api/show-crew/${VA}/location`, { ...WES, accuracy: 5 });
+    await as("qyan")("POST", `/api/show-crew/${VA}/share`, { precision: "precise" });
+    await as("qyan")("POST", `/api/show-crew/${VA}/location`, { ...YAN, accuracy: 5 });
+    await as("qxen")("POST", `/api/show-crew/${VB}/share`, { precision: "venue" });
+    await as("qxen")("POST", `/api/show-crew/${VB}/location`, { ...XEN, accuracy: 5 });
+    wsToVic = sent.filter((p) => p.id === U.qvic && p.kind === "location");
+  });
+
+  test("GET /api/show-crew/:eventId: a venue-area sharer is the venue only", async () => {
+    const r = await as("qvic")("GET", `/api/show-crew/${VA}`);
+    assert.strictEqual(r.status, 200);
+    const wes = member(r.data, "qwes");
+    assert.strictEqual(wes.precision, "venue");
+    assert.deepStrictEqual(Object.keys(wes.location).sort(), ["accuracy", "area", "at", "fresh", "lat", "lng", "venueId", "venueName"]);
+    assert.strictEqual(wes.location.area, true);
+    assert.strictEqual(wes.location.lat, null); assert.strictEqual(wes.location.lng, null);
+    assert.strictEqual(wes.location.venueName, "The Great Saltair");
+    assert.deepStrictEqual(leaks(r.data, WES), [], "no raw or rounded point anywhere in the response");
+    // Exact spot is unchanged (4 decimals).
+    const yan = member(r.data, "qyan");
+    assert.strictEqual(yan.location.lat, 40.7437); assert.strictEqual(yan.location.lng, -112.1913);
+    assert.ok(!yan.location.area);
+  });
+
+  test("the sharer still sees their own point", async () => {
+    const r = await as("qwes")("GET", `/api/show-crew/${VA}`);
+    assert.strictEqual(r.data.me.location.lat, 40.743); assert.strictEqual(r.data.me.location.lng, -112.193);
+  });
+
+  test("no venue location known: venue-area sharers are not located at all", async () => {
+    const r = await as("qvic")("GET", `/api/show-crew/${VB}`);
+    const xen = member(r.data, "qxen");
+    assert.ok(xen, "still in the crew");
+    assert.strictEqual(xen.location, null);
+    assert.deepStrictEqual(leaks(r.data, XEN), []);
+  });
+
+  test("GET /api/show-crew/:eventId/members/:userId", async () => {
+    const a = await as("qvic")("GET", `/api/show-crew/${VA}/members/${U.qwes}`);
+    assert.strictEqual(a.status, 200);
+    assert.strictEqual(a.data.location.area, true);
+    assert.strictEqual(a.data.location.lat, null);
+    assert.deepStrictEqual(leaks(a.data, WES), []);
+    const b = await as("qvic")("GET", `/api/show-crew/${VB}/members/${U.qxen}`);
+    assert.strictEqual(b.data.location, null);
+    assert.deepStrictEqual(leaks(b.data, XEN), []);
+    const c = await as("qvic")("GET", `/api/show-crew/${VA}/members/${U.qyan}`);
+    assert.strictEqual(c.data.location.lat, 40.7437);
+    const self = await as("qwes")("GET", `/api/show-crew/${VA}/members/${U.qwes}`);
+    assert.strictEqual(self.data.location.lat, 40.743, "your own point is yours");
+  });
+
+  test("websocket location message", async () => {
+    const toVic = wsToVic; // captured when wes and xen posted their first point (later posts are rate limited)
+    const w = toVic.filter((p) => p.eventId === VA && p.from.id === U.qwes).pop();
+    const x = toVic.filter((p) => p.eventId === VB && p.from.id === U.qxen).pop();
+    assert.ok(w && x, "both location messages were sent");
+    assert.strictEqual(w.location.area, true); assert.strictEqual(w.location.lat, null); assert.strictEqual(w.location.lng, null);
+    assert.strictEqual(w.location.venueName, "The Great Saltair");
+    assert.strictEqual(x.location, null, "no venue location known: nothing is sent");
+    assert.deepStrictEqual(leaks(toVic, WES), []);
+    assert.deepStrictEqual(leaks(toVic, XEN), []);
+    const y = toVic.filter((p) => p.eventId === VA && p.from.id === U.qyan && p.location).pop();
+    assert.strictEqual(y.location.lat, 40.7437, "exact spot is sent as before");
+  });
+
+  test("I'm lost ping: venue-area sharers carry the venue, never a point", async () => {
+    await as("qwes")("POST", `/api/show-crew/${VA}/location`, { ...WES, accuracy: 5 });
+    const ping = await as("qwes")("POST", `/api/show-crew/${VA}/lost`, { note: "by the bar" });
+    assert.strictEqual(ping.status, 200);
+    const row = await db.prepare(`SELECT lat, lng FROM crew_show_pings WHERE event_id=? AND user_id=?`).get(VA, U.qwes);
+    assert.strictEqual(row.lat, 40.7472, "stored at the venue center, not their point");
+    const snap = (await as("qvic")("GET", `/api/show-crew/${VA}`)).data;
+    const p = snap.pings.find((x) => x.by.id === U.qwes);
+    assert.strictEqual(p.lat, null); assert.strictEqual(p.lng, null);
+    assert.strictEqual(p.area, true); assert.strictEqual(p.venueName, "The Great Saltair");
+    assert.deepStrictEqual(leaks(snap, WES), []);
+    // No venue known: no coordinates stored or sent.
+    await as("qxen")("POST", `/api/show-crew/${VB}/location`, { ...XEN, accuracy: 5 });
+    await as("qxen")("POST", `/api/show-crew/${VB}/lost`, { note: "lost" });
+    const row2 = await db.prepare(`SELECT lat, lng FROM crew_show_pings WHERE event_id=? AND user_id=?`).get(VB, U.qxen);
+    assert.strictEqual(row2.lat, null); assert.strictEqual(row2.lng, null);
+    const snap2 = (await as("qvic")("GET", `/api/show-crew/${VB}`)).data;
+    const p2 = snap2.pings.find((x) => x.by.id === U.qxen);
+    assert.strictEqual(p2.lat, null); assert.ok(!p2.area);
+    // Old rows with an exact point are masked on read too.
+    await db.prepare(`UPDATE crew_show_pings SET lat=?, lng=? WHERE event_id=? AND user_id=?`).run(WES.lat, WES.lng, VA, U.qwes);
+    assert.deepStrictEqual(leaks((await as("qvic")("GET", `/api/show-crew/${VA}`)).data, WES), []);
+    // An exact sharer's ping keeps its point.
+    await as("qyan")("POST", `/api/show-crew/${VA}/lost`, { note: "here" });
+    const py = (await as("qvic")("GET", `/api/show-crew/${VA}`)).data.pings.find((x) => x.by.id === U.qyan);
+    assert.strictEqual(py.lat, 40.7437);
+  });
+
+  test("pins: venue-area pins snap to the venue (3 decimals if unknown); exact pins unchanged", async () => {
+    const a = await as("qwes")("POST", `/api/show-crew/${VA}/pins`, { label: "Bar", ...WES });
+    assert.strictEqual(a.status, 200);
+    const rowA = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=?`).get(VA, U.qwes);
+    assert.strictEqual(rowA.lat, 40.7472); assert.strictEqual(rowA.lng, -112.1881);
+    const b = await as("qxen")("POST", `/api/show-crew/${VB}/pins`, { label: "Gate", ...XEN });
+    assert.strictEqual(b.status, 200);
+    const rowB = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=?`).get(VB, U.qxen);
+    assert.strictEqual(rowB.lat, 41.314); assert.strictEqual(rowB.lng, -111.882);
+    await as("qyan")("POST", `/api/show-crew/${VA}/pins`, { label: "Stage", ...YAN });
+    const rowY = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=?`).get(VA, U.qyan);
+    assert.strictEqual(rowY.lat, 40.7437); assert.strictEqual(rowY.lng, -112.1913);
+    const snap = (await as("qvic")("GET", `/api/show-crew/${VA}`)).data;
+    const pw = snap.pins.find((x) => x.label === "Bar"), py = snap.pins.find((x) => x.label === "Stage");
+    assert.strictEqual(pw.area, true); assert.strictEqual(pw.lat, 40.7472);
+    assert.strictEqual(py.lat, 40.7437); assert.ok(!py.area);
+    assert.deepStrictEqual(leaks(snap, WES), []);
+    // A pin saved while sharing exactly is masked once the owner is venue-area.
+    await db.prepare(`UPDATE crew_show_pins SET lat=?, lng=? WHERE event_id=? AND user_id=?`).run(WES.lat, WES.lng, VA, U.qwes);
+    assert.deepStrictEqual(leaks((await as("qvic")("GET", `/api/show-crew/${VA}`)).data, WES), []);
+  });
+
+  test("the map shows venue-area people on the venue only, and not at all without a known venue", async () => {
+    const r = await as("qvic")("GET", `/api/show-crew/map`);
+    const by = (n) => r.data.people.find((p) => p.user.id === U[n]);
+    assert.ok(by("qwes") && by("qwes").area === true && by("qwes").lat === 40.7472 && by("qwes").lng === -112.1881);
+    assert.strictEqual(by("qxen"), undefined);
+    assert.ok(by("qyan") && by("qyan").area === false && by("qyan").lat === 40.7437);
+    assert.deepStrictEqual(leaks(r.data.people, WES), []);
+    assert.deepStrictEqual(leaks(r.data.people, XEN), []);
+  });
+
+  test("Safety Buddy's own read of the crew point is untouched", async () => {
+    await as("qwes")("POST", `/api/show-crew/${VA}/location`, { ...WES, accuracy: 5 }).catch(() => {});
+    const loc = await crew.getLastLocation(db, U.qwes, VA);
+    assert.ok(loc && typeof loc.lat === "number", "getLastLocation still returns the stored point for Safety Buddy");
+    const st = await crew.getCrewMemberStatus(db, U.qwes, U.qwes, VA);
+    assert.ok(st.location && typeof st.location.lat === "number");
+  });
+
+  test("flag off: nothing changes (old routes keep their old shape)", async () => {
+    v2on = false;
+    try {
+      const r = await as("qvic")("GET", `/api/show-crew/${VA}`);
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.data.v2, undefined);
+      for (const m of r.data.members) if (m.location) assert.ok(!("area" in m.location));
+    } finally { v2on = true; }
   });
 });
