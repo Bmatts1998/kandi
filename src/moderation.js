@@ -24,6 +24,7 @@ const mailer = require("./email");
 const contact = require("./contact");
 const objectStore = require("./object-store");
 const screeningNotice = require("./screening-notice");
+const banBlocklist = require("./ban-blocklist");
 
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
 const FRAUD_HELP_URL = "https://consumer.ftc.gov/articles/what-know-about-romance-scams";
@@ -886,7 +887,7 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
   app.post("/api/admin/users/:id/unban", auth, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const id = Number(req.params.id);
-    const user = await db().prepare(`SELECT id, ban_fraud FROM users WHERE id=?`).get(id);
+    const user = await db().prepare(`SELECT id, email, username, ban_fraud FROM users WHERE id=?`).get(id);
     if (!user) return res.status(404).json({ error: "Account not found." });
     // Spec A.8 (G7): unbanning a fraud-banned account is admin-only and needs a note; it is
     // logged; fraud_ban_initiated_at and notices already sent are left alone.
@@ -894,6 +895,8 @@ function installModeration({ app, auth, getDb, isAdminUser, moderation, ageCheck
     if (Number(user.ban_fraud) === 1 && note.length < 5) return res.status(400).json({ error: "Add a note saying why this fraud ban is being reversed." });
     if (fraudCases) await fraudCases.recordUnban(id, { note, actorId: req.user.id });
     await db().prepare(`UPDATE users SET banned_at=NULL, ban_reason=NULL, ban_fraud=0 WHERE id=?`).run(id);
+    // Unbanning removes the member's email and username from the signup blocklist (Boston, Dec 9 2026).
+    try { await banBlocklist.removeBan(db(), user); } catch (err) { console.error("[ban-blocklist] remove on unban failed:", err && err.message); }
     res.json({ ok: true });
   });
 

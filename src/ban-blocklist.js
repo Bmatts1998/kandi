@@ -6,6 +6,7 @@
 //   The table can't be turned back into addresses or names, and it is useless without the secret.
 // - Written on every ban (fraud-cases recordBan covers the report queue, the case decision and admin
 //   delete) and backfilled for current bans on boot. Entries stay when the banned account is deleted.
+// - Removed on every unban (admin unban, which also covers fraud-case unbans): removeBan.
 // - Checked at signup and when an email changes.
 // - Fail safe: with no secret set, nothing is stored and nothing is blocked (one warning in the log);
 //   the secret is never logged. Takedown suspensions are temporary and are not blocklisted.
@@ -72,6 +73,20 @@ async function backfill(db, env = process.env) {
   return { users: (rows || []).length };
 }
 
+// Remove the hashes for one member row ({ email, username }): called on every unban.
+// Safe to call twice, and a no-op without the secret.
+async function removeBan(db, user, env = process.env) {
+  if (!user) return { removed: 0 };
+  if (!enabled(env)) return { removed: 0, disabled: true };
+  await ensureTable(db);
+  for (const [kind, value] of [["email", user.email], ["username", user.username]]) {
+    const h = hashOf(kind, value, env);
+    if (!h) continue;
+    await db.prepare(`DELETE FROM ban_blocklist WHERE kind=? AND hash=?`).run(kind, h);
+  }
+  return { removed: 1 };
+}
+
 // { blocked: true } when this email or username belongs to a banned account.
 async function isBlocked(db, { email, username } = {}, env = process.env) {
   if (!enabled(env)) return { blocked: false };
@@ -85,4 +100,4 @@ async function isBlocked(db, { email, username } = {}, env = process.env) {
   return { blocked: false };
 }
 
-module.exports = { BLOCKED_MESSAGE, BLOCKED_CODE, enabled, hashOf, norm, ensureTable, recordBan, backfill, isBlocked, resetForTests };
+module.exports = { BLOCKED_MESSAGE, BLOCKED_CODE, enabled, hashOf, norm, ensureTable, recordBan, removeBan, backfill, isBlocked, resetForTests };

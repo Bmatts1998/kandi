@@ -25,6 +25,7 @@ const crypto = require("crypto");
 const mailer = require("./email");
 const contact = require("./contact");
 const objectStore = require("./object-store");
+const banBlocklist = require("./ban-blocklist");
 
 let sharp = null;
 try { sharp = require("sharp"); } catch (_) { sharp = null; }
@@ -539,11 +540,13 @@ function createTakedown({ getDb, isAdminUser, notifyPush, publicBase, removePhot
 
   async function liftSuspension(requestId, uploaderId) {
     if (!uploaderId) return false;
-    const u = await db().prepare(`SELECT id, takedown_suspended_id FROM users WHERE id=?`).get(uploaderId);
+    const u = await db().prepare(`SELECT id, email, username, takedown_suspended_id FROM users WHERE id=?`).get(uploaderId);
     if (!u || Number(u.takedown_suspended_id) !== Number(requestId)) return false;
     const other = await db().prepare(`SELECT id FROM takedown_requests WHERE uploader_id=? AND status='open' AND id<>? ORDER BY id LIMIT 1`).get(uploaderId, requestId);
     if (other) { await db().prepare(`UPDATE users SET takedown_suspended_id=? WHERE id=?`).run(other.id, uploaderId); return false; }
     await db().prepare(`UPDATE users SET banned_at=NULL, ban_reason=NULL, ban_fraud=0, takedown_suspended_id=NULL WHERE id=?`).run(uploaderId);
+    // Lifting the suspension clears banned_at, so drop any blocklist entry too (Boston, Dec 9 2026: unbanning removes it).
+    try { await banBlocklist.removeBan(db(), u); } catch (err) { console.error("[ban-blocklist] remove on suspension lift failed:", err && err.message); }
     return true;
   }
 

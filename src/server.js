@@ -56,6 +56,7 @@ const selfieRetention = require("./selfie-retention");
 const takedownLib = require("./takedown");
 const fraudCasesLib = require("./fraud-cases");
 const banBlocklist = require("./ban-blocklist");
+const { notHeldSql } = require("./deletion-holds");
 const { handOverCrewsForUser } = require("./crew-handover");
 const banMessage = require("./ban-message");
 const emailPrefs = require("./email-prefs");
@@ -867,9 +868,9 @@ async function deleteAccountData(user, opts = {}) {
   // Chat files the other person uploaded in these chats go too (rows and bucket objects), except report evidence (held=1).
   for (const mid of matchIds) {
     try {
-      const files = await db.prepare(`SELECT id, object_key, thumb_key FROM chat_files WHERE match_id=? AND COALESCE(held,0)=0`).all(mid);
+      const files = await db.prepare(`SELECT id, object_key, thumb_key FROM chat_files WHERE match_id=? AND ${notHeldSql()}`).all(mid);
       await objectStore.deleteKeys((files || []).flatMap((r) => [r.object_key, r.thumb_key]));
-      await db.prepare(`DELETE FROM chat_files WHERE match_id=? AND COALESCE(held,0)=0`).run(mid);
+      await db.prepare(`DELETE FROM chat_files WHERE match_id=? AND ${notHeldSql()}`).run(mid);
     } catch (err) { console.error("object-store delete chat files on account close:", err && err.message); }
   }
   for (const mid of matchIds) {
@@ -905,11 +906,11 @@ async function deleteAccountData(user, opts = {}) {
   try { await deleteTradesForUser(db, id); } catch (_) { /* tables may not exist yet */ }
   await removePhotoFilesForUser(db, id);
   try {
-    const chats = await db.prepare(`SELECT object_key, thumb_key FROM chat_files WHERE user_id=? AND COALESCE(held,0)=0`).all(id);
+    const chats = await db.prepare(`SELECT object_key, thumb_key FROM chat_files WHERE user_id=? AND ${notHeldSql()}`).all(id);
     await objectStore.deleteKeys((chats || []).flatMap((r) => [r.object_key, r.thumb_key]));
   } catch (err) { console.error("object-store delete chat on account close:", err && err.message); }
   // held=1 files are evidence attached to a report; keep them for the reviewer.
-  await db.prepare(`DELETE FROM chat_files WHERE user_id=? AND COALESCE(held,0)=0`).run(id);
+  await db.prepare(`DELETE FROM chat_files WHERE user_id=? AND ${notHeldSql()}`).run(id);
   await db.prepare(`DELETE FROM setup_tokens WHERE user_id=?`).run(id);
   try { await db.prepare(`DELETE FROM device_tokens WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }
   try { await db.prepare(`DELETE FROM web_push_subs WHERE user_id=?`).run(id); } catch (_) { /* table may not exist yet */ }

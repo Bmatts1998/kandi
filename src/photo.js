@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const sharp = require("sharp");
 const heicConvert = require("heic-convert");
 const objectStore = require("./object-store");
+const { notHeldSql } = require("./deletion-holds");
 
 const MAX_EDGE = 1080;
 const FULL_EDGE = 1080;
@@ -589,13 +590,13 @@ async function removePhotoFilesForUser(db, userId) {
   if (!userId) return;
   try {
     // held=1: kept as evidence for a safety report (see src/moderation.js).
-    const rows = await photoAll(db, `SELECT object_key, thumb_key FROM photo_files WHERE user_id=? AND COALESCE(held,0)=0`, userId);
+    const rows = await photoAll(db, `SELECT object_key, thumb_key FROM photo_files WHERE user_id=? AND ${notHeldSql()}`, userId);
     await objectStore.deleteKeys((rows || []).flatMap((r) => [r.object_key, r.thumb_key]));
   } catch (err) {
     console.error("object-store delete user photos", err.message || err);
   }
   try {
-    await photoRun(db, `DELETE FROM photo_files WHERE user_id=? AND COALESCE(held,0)=0`, userId);
+    await photoRun(db, `DELETE FROM photo_files WHERE user_id=? AND ${notHeldSql()}`, userId);
   } catch (_) {
     await photoRun(db, `DELETE FROM photo_files WHERE user_id=?`, userId);
   }

@@ -35,6 +35,24 @@ const IOS = { "X-Kandi-Client": "ios" };
 const IOS_COOKIE = { Cookie: "rh_native=ios" };
 const PAY_WORDS = /stripe|checkout|manage membership|\$\d+\.\d\d|website plans?|web prices|raveheart\.app\/pricing|href="\/pricing"/i;
 
+// Boston (Dec 9 2026, 8:08 PM MT): the Stripe and website-subscription sentences in Privacy
+// "Retention and deletion" (Fixes 4 and 7) now show in the store apps too. Only these exact sentences
+// are exempt; every other outside-payment mention on the store-app pages is still a failure.
+const APPROVED_IN_APPS = {
+  privacy: [
+    "Billing records held by Stripe stay with Stripe under its own policy.",
+    "If you have a website subscription, we cancel it when your account is deleted.",
+  ],
+};
+function withoutApproved(name, html) {
+  let out = html;
+  for (const t of APPROVED_IN_APPS[name] || []) {
+    assert.ok(out.includes(t), "/" + name + " should carry the approved sentence: " + t);
+    out = out.split(t).join("");
+  }
+  return out;
+}
+
 describe("policy pages in the store apps", () => {
   for (const [label, headers] of [["X-Kandi-Client: ios", IOS], ["rh_native cookie", IOS_COOKIE]]) {
     for (const name of PAGES.filter((n) => n !== "pricing")) {
@@ -42,7 +60,7 @@ describe("policy pages in the store apps", () => {
         const res = await fetch(base + "/" + name, { headers });
         assert.strictEqual(res.status, 200);
         const html = await res.text();
-        assert.doesNotMatch(html, PAY_WORDS);
+        assert.doesNotMatch(withoutApproved(name, html), PAY_WORDS);
         assert.doesNotMatch(html, /<!--\/?(web|native)-->/);
         assert.match(String(res.headers.get("vary")), /Cookie/i);
       });

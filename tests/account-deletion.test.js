@@ -101,12 +101,13 @@ describe("/delete-account page", () => {
     assert.match(html, /Deleting your account doesn’t cancel an App Store subscription\. Cancel it in Settings, Apple ID, Subscriptions\./);
   });
 
-  test("store apps never see Stripe or website billing; the website does", () => {
+  test("store apps see the same Stripe and website billing wording as the website (Boston, Dec 9 2026)", () => {
     const web = policyPages.render("delete-account.html", false);
     const native = policyPages.render("delete-account.html", true);
-    assert.match(web, /Stripe/);
-    assert.match(web, /we cancel it when you delete your account/);
-    assert.doesNotMatch(native, /Stripe|website/i);
+    for (const h of [web, native]) {
+      assert.match(h, /Billing records held by Stripe stay with Stripe under its own policy\./);
+      assert.match(h, /If you have a subscription you bought on the website \(through Stripe\), we cancel it when you delete your account/);
+    }
     assert.match(native, /Deleting your account doesn’t cancel an App Store subscription\. Cancel it in Settings, Apple ID, Subscriptions\./);
     assert.doesNotMatch(native, /<!--/);
   });
@@ -134,7 +135,7 @@ describe("/delete-account page", () => {
       "open the You tab, tap Settings, then tap Delete account, then type your username and DELETE to confirm. You can also sign in at raveheart.app and delete your account there, or email raveheart.app@gmail.com (see raveheart.app/delete-account).",
       "Safety reports and their evidence are kept as long as needed for the review and for safety or legal reasons.",
       "Fraud-case records and intimate-image takedown records, including evidence, are kept for up to 365 days after the case or request is closed, or longer if law enforcement asks us to hold them.",
-      "We keep records of your subscription consent and payment notices for legal and tax purposes. Billing records held by Stripe stay with Stripe under its own policy.",
+      "We keep records of your subscription consent for legal and tax purposes. Billing records held by Stripe stay with Stripe under its own policy.",
       "A safety report can include the email address on the reported account.",
       "Copies of photos may remain for a short time in device or browser caches after deletion.",
       "If you have a website subscription, we cancel it when your account is deleted. Deleting your account doesn't cancel an App Store subscription.",
@@ -144,10 +145,13 @@ describe("/delete-account page", () => {
     assert.match(h, /Last updated December 9, 2026\./);
   });
 
-  test("store apps get the privacy deletion text without Stripe or website-subscription wording", () => {
+  test("store apps get the same privacy deletion text, including the Stripe and website-subscription sentences", () => {
     const native = policyPages.render("privacy.html", true);
     const sec = native.slice(native.indexOf("<h2>Retention and deletion</h2>"), native.indexOf("<h2>Cookies</h2>"));
-    assert.doesNotMatch(sec, /Stripe|website subscription/);
+    assert.match(sec, /We keep records of your subscription consent for legal and tax purposes\. Billing records held by Stripe stay with Stripe under its own policy\./);
+    assert.match(sec, /If you have a website subscription, we cancel it when your account is deleted\. Deleting your account doesn't cancel an App Store subscription\./);
+    assert.doesNotMatch(sec, /<!--/);
+    assert.doesNotMatch(sec, /payment notices/);
     assert.match(sec, /Deleting your account doesn't cancel an App Store subscription\./);
     assert.match(sec, /so it can't rejoin/);
   });
@@ -264,12 +268,14 @@ describe("/delete-account over HTTP (invite gate ON)", () => {
     }
   });
 
-  test("the store apps get the page without Stripe wording", async () => {
+  test("the store apps get the page with the Stripe wording", async () => {
     const r = await fetch(srv.base + "/delete-account", { headers: { "X-Kandi-Client": "ios" } });
     const body = await r.text();
     assert.equal(r.status, 200);
-    assert.doesNotMatch(body, /Stripe/);
+    assert.match(body, /Billing records held by Stripe stay with Stripe under its own policy\./);
+    assert.match(body, /website \(through Stripe\)/);
     assert.match(body, /App Store subscription/);
+    assert.doesNotMatch(body, /<!--/);
   });
 });
 
@@ -599,5 +605,104 @@ describe("ban bypass, group handover and leftovers over HTTP", () => {
       assert.equal(count(`SELECT COUNT(*) c FROM chat_files WHERE id='lo-file-held'`), 1, "held evidence stays");
       assert.equal(count(`SELECT COUNT(*) c FROM subscription_consents WHERE user_id=?`, me.id), 1, "consents kept");
     });
+  });
+});
+
+describe("unban removes the member from the ban blocklist (Boston, Dec 9 2026)", () => {
+  let srv, admin;
+  const env = { BAN_BLOCKLIST_SECRET: SECRET };
+  before(async () => {
+    srv = startServer({ extraEnv: env });
+    await srv.ready;
+    admin = await signup(srv.base, "ub_admin");
+    rawDb(srv, (raw) => raw.prepare(`UPDATE users SET is_admin=1 WHERE id=?`).run(admin.id));
+  });
+  after(() => srv && srv.stop());
+
+  const listed = (u) => rawDb(srv, (raw) => {
+    const e = raw.prepare(`SELECT 1 x FROM ban_blocklist WHERE kind='email' AND hash=?`).get(banBlocklist.hashOf("email", u.username + "@example.com", env));
+    const n = raw.prepare(`SELECT 1 x FROM ban_blocklist WHERE kind='username' AND hash=?`).get(banBlocklist.hashOf("username", u.username, env));
+    return Boolean(e) && Boolean(n);
+  });
+  const signupBody = (username, email) => ({ username, email, password: "test-pass-123", name: "Un " + username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both" });
+
+  test("removeBan (unit): drops both hashes, leaves others, safe twice and without a secret", async () => {
+    banBlocklist.resetForTests();
+    const raw = new DatabaseSync(":memory:");
+    const db = sqliteAdapter(raw);
+    await banBlocklist.recordBan(db, { email: "a@example.com", username: "aaa" }, env);
+    await banBlocklist.recordBan(db, { email: "b@example.com", username: "bbb" }, env);
+    await banBlocklist.removeBan(db, { email: "A@example.com ", username: "AAA" }, env);
+    await banBlocklist.removeBan(db, { email: "a@example.com", username: "aaa" }, env);
+    assert.equal((await banBlocklist.isBlocked(db, { email: "a@example.com" }, env)).blocked, false);
+    assert.equal((await banBlocklist.isBlocked(db, { username: "aaa" }, env)).blocked, false);
+    assert.equal((await banBlocklist.isBlocked(db, { email: "b@example.com" }, env)).blocked, true);
+    assert.equal((await banBlocklist.removeBan(db, { email: "b@example.com" }, {})).disabled, true);
+    assert.equal((await banBlocklist.isBlocked(db, { email: "b@example.com" }, env)).blocked, true);
+  });
+
+  test("admin unban after a report-queue ban clears the blocklist, and the details can sign up again", async () => {
+    const t = await signup(srv.base, "ub_target");
+    const reporter = await signup(srv.base, "ub_reporter");
+    const rep = await reporter.c("POST", "/api/report/misconduct", { username: t.username, reason: "Harassment or threats", details: "test report details" });
+    assert.equal(rep.status, 200, JSON.stringify(rep.data));
+    const reportId = rep.data.reportId;
+    const ban = await admin.c("POST", "/api/admin/reports/" + reportId, { action: "ban", fraudRisk: false, note: "test ban" });
+    assert.equal(ban.status, 200, JSON.stringify(ban.data));
+    assert.equal(listed(t), true, "ban wrote the blocklist");
+
+    const un = await admin.c("POST", "/api/admin/users/" + t.id + "/unban", { note: "mistake" });
+    assert.equal(un.status, 200, JSON.stringify(un.data));
+    assert.equal(listed(t), false, "unban removed the blocklist entries");
+
+    // the unbanned member deletes their own account; that is not a ban, so nothing is re-blocklisted
+    const login = await t.c("POST", "/api/login", { username: t.username, password: "test-pass-123" });
+    assert.equal(login.status, 200, JSON.stringify(login.data));
+    const del = await t.c("DELETE", "/api/account", { username: t.username, confirm: "DELETE" });
+    assert.equal(del.status, 200, JSON.stringify(del.data));
+    assert.equal(listed(t), false);
+    const again = await client(srv.base)("POST", "/api/signup", signupBody("ub_target", "ub_target@example.com"));
+    assert.equal(again.status, 200, JSON.stringify(again.data));
+  });
+
+  test("every path that clears banned_at also removes the blocklist entry (admin unban and takedown suspension lift)", () => {
+    const mod = fs.readFileSync(path.join(root, "src/moderation.js"), "utf8");
+    const td = fs.readFileSync(path.join(root, "src/takedown.js"), "utf8");
+    const unban = mod.slice(mod.indexOf('app.post("/api/admin/users/:id/unban"'), mod.indexOf('// Lift a sticky under-18 block'));
+    assert.match(unban, /banned_at=NULL/);
+    assert.match(unban, /banBlocklist\.removeBan\(/);
+    const lift = td.slice(td.indexOf("async function liftSuspension("), td.indexOf("// ---- intake ----"));
+    assert.match(lift, /banned_at=NULL/);
+    assert.match(lift, /banBlocklist\.removeBan\(/);
+  });
+
+  test("admin unban of a fraud ban (with note) also clears the blocklist", async () => {
+    const t = await signup(srv.base, "ub_fraud");
+    const reporter = await signup(srv.base, "ub_freporter");
+    const rep = await reporter.c("POST", "/api/report/misconduct", { username: t.username, reason: "Scam or asking for money", details: "test report details" });
+    const reportId = rep.data.reportId;
+    const ban = await admin.c("POST", "/api/admin/reports/" + reportId, { action: "ban", fraudRisk: true, note: "fraud ban test" });
+    assert.equal(ban.status, 200, JSON.stringify(ban.data));
+    assert.equal(listed(t), true);
+    assert.equal((await admin.c("POST", "/api/admin/users/" + t.id + "/unban", {})).status, 400, "fraud unban needs a note");
+    assert.equal(listed(t), true, "a refused unban leaves the blocklist alone");
+    const un = await admin.c("POST", "/api/admin/users/" + t.id + "/unban", { note: "cleared after review" });
+    assert.equal(un.status, 200, JSON.stringify(un.data));
+    assert.equal(listed(t), false);
+  });
+});
+
+describe("held-exemption helper (one place for per-row held checks)", () => {
+  const { notHeldSql } = require("../src/deletion-holds");
+  test("produces the same SQL condition the deletion code used before", () => {
+    assert.equal(notHeldSql(), "COALESCE(held,0)=0");
+    assert.equal(notHeldSql("f"), "COALESCE(f.held,0)=0");
+  });
+  test("account-deletion held checks go through the helper, not inline SQL", () => {
+    for (const f of ["src/server.js", "src/photo.js"]) {
+      const src = fs.readFileSync(path.join(root, f), "utf8");
+      assert.ok(!src.includes("COALESCE(held,0)=0"), f + " still has an inline held check");
+      assert.match(src, /notHeldSql\(\)/, f);
+    }
   });
 });
