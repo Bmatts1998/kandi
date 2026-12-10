@@ -333,7 +333,12 @@ async function addPlusMonths(db, userId, months) {
     const startMs = Number.isFinite(current) && current > now ? current : now;
     const until = founding.plusUntilFrom(new Date(startMs), months);
     const r = await db.prepare(`UPDATE users SET plus_until=? WHERE id=? AND COALESCE(plus_until,'')=?`).run(until, userId, u.plus_until || "");
-    if (r && r.changes) return until;
+    if (r && r.changes) {
+      // A member with a card on file (free trial) must not be charged during this new free time.
+      try { await require("./subscription-compliance").syncTrialToFreePlus(db, userId); }
+      catch (err) { console.error("trial extension after referral failed:", err && err.message); }
+      return until;
+    }
   }
   throw new Error("Could not extend Plus time.");
 }

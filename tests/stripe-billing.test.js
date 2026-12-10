@@ -648,7 +648,8 @@ describe("HTTP routes", () => {
 
       usersById[betaRow.id] = { ...betaRow, plus_until: null };
       await checkout({ plan: "founding", interval: "monthly" }, betaRow.id);
-      assert.equal(created[6].subscription_data.trial_end, undefined);
+      // No free-Plus end date on file: 90 days from the claim (beta_at / created_at), never charged today.
+      assert.ok(created[6].subscription_data.trial_end > Math.floor(Date.now() / 1000), "never charged immediately");
     } finally {
       await new Promise((resolve) => server.close(resolve));
       billing.setStripeFactory(null);

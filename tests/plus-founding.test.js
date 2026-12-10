@@ -280,7 +280,8 @@ describe("offer: 3,000 founders, 3 months free, beta testers 1 year", () => {
   test("Plus screen shows beta testers the locked founding rate after the free year", () => {
     const src = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
     assert.match(src, /me\.isFounder \|\| me\.isBeta/);
-    assert.match(src, /After that, your rate is /);
-    assert.match(src, /locked in for as long as you stay subscribed\. Thanks for helping test Raveheart/);
+    // Dec 9 2026 banner reword: free Plus ends on its own unless they add a card and agree (no "applied automatically").
+    assert.match(src, /Your rate is " \+ esc\(foundingOffer\.label\) \+ ", locked in for as long as you stay subscribed, and you keep it if you cancel and come back\. Thanks for helping test Raveheart/);
+    assert.match(src, /freeEndsLine \+ " Thanks for helping test Raveheart\."/);
   });
 });

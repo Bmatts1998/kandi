@@ -268,6 +268,18 @@ function foundingNoCardMessage({ plan, endsAt, base, env = process.env }) {
   return { subject: "Your free Raveheart+ ends " + d, ...emailLayout("Your free Raveheart+ is ending", paragraphs, { text: "Add a card", url: base.replace(/\/$/, "") + "/?open=upgrade" }, base) };
 }
 
+// Sent when we cancel a card-on-file trial ourselves (a required reminder was missed, or the trial
+// date couldn't be moved after more free time was added). Free Plus carries on to its date.
+function trialCanceledMessage({ endsAt, base, env = process.env }) {
+  const d = fmtDate(endsAt);
+  const paragraphs = [
+    "Your free Raveheart+ ends on " + d + ", and you won't be charged.",
+    "We couldn't send you every reminder we promised before your first charge, so we canceled the paid renewal that was set up with your card. Nothing will be charged. Your free Raveheart+ keeps running until " + d + ", then it just ends and you can keep using Raveheart for free.",
+    "You don't need to do anything. Questions? Email " + contact.contactEmail(env) + " or visit " + base + "/support.",
+  ];
+  return { subject: "Your free Raveheart+ ends " + d + ": you won't be charged", ...emailLayout("You won't be charged", paragraphs, null, base) };
+}
+
 // 7 days before a free trial (founding auto-roll with a card) ends.
 function trialFirstNoticeMessage({ plan, trialEnd, base, env = process.env }) {
   const d = fmtDate(trialEnd);
@@ -437,7 +449,8 @@ async function trialMissed(db, { user, plan, which, periodKey, now, stripe, env,
     out.canceled++;
     await alertAdmin(db, { user, kind: "alert_trial_" + which + "_missed", periodKey, env, mail,
       subject: "trial notice missed, subscription canceled",
-      text: "The " + which + " free-trial notice for member " + user.id + " (" + plan.key + ", trial ends " + when + ") was not sent on time. The trial subscription " + user.stripe_subscription_id + " was canceled so it will not convert or charge. Their free Plus ends on its own date." });
+      text: "The " + which + " free-trial notice for member " + user.id + " (" + plan.key + ", trial ends " + when + ") was not sent on time. The trial subscription " + user.stripe_subscription_id + " was canceled so it will not convert or charge. Their free Plus ends on its own date. The member was emailed that they won't be charged." });
+    await sendNotice(db, { user, kind: "trial_canceled", periodKey, msg: trialCanceledMessage({ endsAt: Date.parse(user.sub_trial_end), base: String(env.KANDI_PUBLIC_URL || "https://raveheart.app").replace(/\/$/, ""), env }), env, mail });
   } else {
     await alertAdmin(db, { user, kind: "alert_trial_" + which + "_cancel_failed", periodKey, env, mail,
       subject: "URGENT: cancel trial subscription by hand",
@@ -454,7 +467,14 @@ async function runNoticeSweep(db, { now = Date.now(), base = "https://raveheart.
     const cancelling = Number(u.sub_cancel_at_period_end) === 1;
     // Free trial (founding auto-roll): 7-day notice (9 to 7 days out) and a final notice (5 to 3 days out).
     // Missing either by its deadline = admin alert and the trial is canceled so it never converts.
-    const inTrial = u.sub_trial_end && Date.parse(u.sub_trial_end) > now && (u.subscription_status === "trialing" || u.subscription_status === "active");
+    let inTrial = u.sub_trial_end && Date.parse(u.sub_trial_end) > now && (u.subscription_status === "trialing" || u.subscription_status === "active");
+    if (inTrial && !cancelling && u.stripe_subscription_id) {
+      // More free time was added after the card (referral months): move the Stripe trial_end out first.
+      const sy = await syncTrialToFreePlus(db, u, { now, stripe, base, env, mail });
+      if (sy.canceled) { out.alerts++; out.canceled++; continue; }
+      if (sy.changed) { u.sub_trial_end = sy.trialEnd; }
+    }
+    inTrial = u.sub_trial_end && Date.parse(u.sub_trial_end) > now && (u.subscription_status === "trialing" || u.subscription_status === "active");
     if (inTrial && !cancelling && u.stripe_subscription_id) {
       const end = Date.parse(u.sub_trial_end);
       const left = (end - now) / DAY;
@@ -525,18 +545,82 @@ async function runNoticeSweep(db, { now = Date.now(), base = "https://raveheart.
   return out;
 }
 
-// Whether a founding/beta member may add a card to their free Plus right now (founding auto-roll).
-// Returns { ok, trialEnd } or { ok:false, code, error }.
+// Free-Plus end date for a founding/beta member who is adding a card (founding auto-roll).
+// 1. users.plus_until when it's a valid date (a past date means free Plus is over: no trial).
+// 2. No date on file: 90 days from the claim (beta_at, else the account's created_at).
+// 3. No claim date either, or that day is already past: 90 days from now.
+// The card is never charged immediately. Returns { end, fallback }, end = null when free Plus is over.
+const FALLBACK_FREE_DAYS = 90;
+function freePlusEnd(user, now = Date.now()) {
+  const until = Date.parse(user && user.plus_until);
+  if (Number.isFinite(until)) return { end: until > now ? until : null, fallback: false };
+  const claim = Date.parse((user && (user.beta_at || user.created_at)) || "");
+  let end = Number.isFinite(claim) ? claim + FALLBACK_FREE_DAYS * DAY : NaN;
+  if (!Number.isFinite(end) || end <= now) end = now + FALLBACK_FREE_DAYS * DAY;
+  return { end, fallback: true };
+}
+
+// Whether a founding/beta member may add a card to their free Plus right now.
+// Returns { ok, trialEnd, fallback } or { ok:false, code, error }.
 async function cardAddWindow(db, user, now = Date.now()) {
-  const end = Date.parse(user && user.plus_until);
-  if (!Number.isFinite(end) || end <= now) return { ok: true, trialEnd: null };
+  const fp = freePlusEnd(user, now);
+  const end = fp.end;
+  if (!end) return { ok: true, trialEnd: null };
   const left = (end - now) / DAY;
   if (left > CARD_ADD_MAX_DAYS) return { ok: false, code: "free_plus_too_long", error: "Your free Raveheart+ runs for more than 2 years. Add a card closer to the end date." };
   if (left < CARD_ADD_MIN_DAYS) return { ok: false, code: "free_plus_ending", error: "Your free Raveheart+ ends in less than " + CARD_ADD_MIN_DAYS + " days, which is too soon to add a card. After it ends you can subscribe at your founding rate." };
   if (left < TRIAL_NOTICE.first.deadline && db && !(await noticeSent(db, user.id, "founding_7day", endKey(end)))) {
     return { ok: false, code: "free_plus_ending", error: "Your free Raveheart+ ends in less than 7 days, which is too soon to add a card. After it ends you can subscribe at your founding rate." };
   }
-  return { ok: true, trialEnd: end };
+  return { ok: true, trialEnd: end, fallback: fp.fallback };
+}
+
+// More free Plus was added after a card went on file (referral months): push the Stripe trial_end
+// out to the new free-Plus end so nobody is charged during free time. The 7-day and 3-day notices
+// are keyed by end date, so the new date gets fresh ones; the old date's log rows are set aside
+// (renamed, not deleted). If Stripe can't be updated, the trial is canceled instead of risking an
+// early charge, the admin is alerted, and the member is emailed that they won't be charged.
+async function syncTrialToFreePlus(db, userOrId, { now = Date.now(), stripe, base, env = process.env, mail = mailer } = {}) {
+  const user = typeof userOrId === "object" ? userOrId : await db.prepare(`SELECT * FROM users WHERE id=?`).get(userOrId);
+  if (!user || user.subscription_status !== "trialing" || !user.stripe_subscription_id || !user.sub_trial_end || Number(user.sub_cancel_at_period_end) === 1) return { skipped: true };
+  const newEnd = Date.parse(user.plus_until);
+  const oldEnd = Date.parse(user.sub_trial_end);
+  if (!Number.isFinite(newEnd) || !Number.isFinite(oldEnd) || Math.floor(newEnd / 1000) <= Math.floor(oldEnd / 1000)) return { skipped: true };
+  if (stripe === undefined) {
+    try { const b = require("./stripe-billing"); const c = b.getConfig(env); stripe = c.secretKey ? b.getStripe(c) : null; } catch (_) { stripe = null; }
+  }
+  base = base || String(env.KANDI_PUBLIC_URL || "https://raveheart.app").replace(/\/$/, "");
+  const sec = Math.floor(newEnd / 1000);
+  const oldKey = endKey(oldEnd);
+  const newKey = endKey(newEnd);
+  let failure = null;
+  if ((newEnd - now) / DAY > CARD_ADD_MAX_DAYS) failure = "new date is more than 2 years away";
+  else if (!stripe || !stripe.subscriptions || !stripe.subscriptions.update) failure = "stripe_unavailable";
+  else {
+    try { await stripe.subscriptions.update(user.stripe_subscription_id, { trial_end: sec, proration_behavior: "none" }); }
+    catch (err) { failure = [err && err.type, err && err.code, err && err.statusCode].filter(Boolean).join(" ") || "error"; }
+  }
+  if (!failure) {
+    const iso = new Date(sec * 1000).toISOString();
+    await db.prepare(`UPDATE users SET sub_trial_end=? WHERE id=?`).run(iso, user.id);
+    for (const kind of ["trial_7day", "trial_3day", "founding_7day"]) {
+      try { await db.prepare(`UPDATE subscription_notices SET period_key=? WHERE user_id=? AND kind=? AND period_key=?`).run(oldKey + "|superseded", user.id, kind, oldKey); } catch (_) {}
+    }
+    return { changed: true, trialEnd: iso };
+  }
+  const plan = plusPlans.planByKey(user.sub_price_key) || plusPlans.planByKey("founding_monthly");
+  const c = await cancelTrialNoConvert(db, { user, stripe, now });
+  if (c.ok) {
+    await alertAdmin(db, { user, kind: "alert_trial_extend_failed", periodKey: newKey, env, mail,
+      subject: "trial couldn't be extended, subscription canceled",
+      text: "Member " + user.id + " got more free Plus (now ends " + fmtDate(newEnd) + ") but the Stripe trial couldn't be moved out (" + failure + "). Subscription " + user.stripe_subscription_id + " was canceled so they are not charged during free time. Their free Plus runs to its date. The member was emailed." });
+    await sendNotice(db, { user, kind: "trial_canceled", periodKey: newKey, msg: trialCanceledMessage({ endsAt: newEnd, base, env }), env, mail });
+    return { canceled: true };
+  }
+  await alertAdmin(db, { user, kind: "alert_trial_extend_cancel_failed", periodKey: newKey, env, mail,
+    subject: "URGENT: cancel trial subscription by hand",
+    text: "Member " + user.id + " got more free Plus (now ends " + fmtDate(newEnd) + ") but the Stripe trial couldn't be extended (" + failure + ") and the automatic cancel failed (" + c.error + "). Fix or cancel Stripe subscription " + user.stripe_subscription_id + " before " + fmtDate(oldEnd) + " so they are not charged early. Retried every hour." });
+  return { failed: true };
 }
 
 // ---- Fee changes (admin) ----
@@ -642,6 +726,9 @@ module.exports = {
   TRIAL_NOTICE,
   CARD_ADD_MIN_DAYS,
   cardAddWindow,
+  freePlusEnd,
+  syncTrialToFreePlus,
+  trialCanceledMessage,
   cancelTrialNoConvert,
   alertAdmin,
   endKey,

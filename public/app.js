@@ -4176,23 +4176,27 @@
     const left = founding.left != null ? Number(founding.left) : 3000;
     const cap = founding.cap || 3000;
     const spots = `<div class="founding-spots"><span class="num">${esc(String(left))}</span> of ${esc(String(cap))} founding spots left</div>`;
+    // Matches /pricing: free Plus ends on its own with no charge unless the member adds a card and agrees.
+    const freeEndsLine = canBuy
+      ? "It ends on its own, with no charge, unless you add a card and agree to the terms. With a card, your founding rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed, and nothing is charged until your free Plus ends."
+      : "It ends on its own, with no charge. Adding a card to keep Plus at your founding rate of " + esc(foundingOffer.label) + " isn't available yet.";
     let status = "";
     if (me.isFounder) {
       status = `<div class="notice ok" style="text-align:center;margin:12px 0">
         <div>${founderBadge(me)} ${esc(foundingStatusLine(me, cap))}</div>
         <p class="tiny" style="margin-top:6px">${me.complimentaryActive || (me.plusUntil && Date.parse(me.plusUntil) > Date.now())
-          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". After that, your founding rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed."
-          : "Your founding rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed."}</p>
+          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". " + freeEndsLine
+          : "Your founding rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed, and you keep it if you cancel and come back."}</p>
       </div>`;
     } else if (me.isBeta) {
       status = `<div class="notice ok" style="text-align:center;margin:12px 0">
         <div><span class="founder-badge">Beta tester</span></div>
         <p class="tiny" style="margin-top:6px">${me.complimentaryActive || (me.plusUntil && Date.parse(me.plusUntil) > Date.now())
-          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". After that, your rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed. Thanks for helping test Raveheart."
-          : "Your rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed. Thanks for helping test Raveheart."}</p>
+          ? "Plus is included free until " + esc(formatPlusUntil(me.plusUntil)) + ". " + freeEndsLine + " Thanks for helping test Raveheart."
+          : "Your rate is " + esc(foundingOffer.label) + ", locked in for as long as you stay subscribed, and you keep it if you cancel and come back. Thanks for helping test Raveheart."}</p>
       </div>`;
     } else if (founding.open !== false) {
-      status = `<div class="notice" style="text-align:center;margin:12px 0">The first ${esc(String(cap))} members get 3 months of Plus free, then ${esc(foundingOffer.label)} locked in for as long as they stay subscribed. It's applied automatically. ${spots}</div>`;
+      status = `<div class="notice" style="text-align:center;margin:12px 0">The first ${esc(String(cap))} members get 3 months of Plus free, with no card needed. ${canBuy ? "It ends on its own unless you add a card and agree to the terms." : "It ends on its own, with no charge."} Founding members keep ${esc(foundingOffer.label)} if they subscribe, even if they cancel and come back. ${spots}</div>`;
     } else {
       status = `<div class="notice" style="text-align:center;margin:12px 0">Founding spots are all claimed. You can still get Raveheart+ below.</div>`;
     }

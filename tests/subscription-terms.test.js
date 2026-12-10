@@ -72,6 +72,7 @@ function fakeStripe(opts = {}) {
         if (opts.cancelFails) { const e = new Error("mock down"); e.type = "StripeAPIError"; e.statusCode = 500; throw e; }
         return { id, status: "canceled" };
       },
+      update: async (id, p) => { calls.push(["update", id, p]); return { id }; },
       retrieve: async (id) => { calls.push(["retrieve", id]); return opts.sub || { id, status: "trialing", trial_end: opts.trialEnd, items: { data: [{ price: { id: PRICE.founding_monthly } }] } }; },
     },
     prices: { retrieve: async () => ({ unit_amount: 499, currency: "usd" }) },
@@ -373,12 +374,18 @@ describe("1. founding auto-roll: notices and the no-convert safeguard", () => {
     const row = await db.prepare(`SELECT * FROM users WHERE id=?`).get(c.id);
     assert.equal(row.subscription_status, "canceled");
     assert.equal(row.plus_until, until, "free Plus just ends on its date");
-    assert.equal(mail.sent.filter((m) => m.to === c.email).length, 0, "no late notice");
+    const memberMail = mail.sent.filter((m) => m.to === c.email);
+    assert.equal(memberMail.length, 1, "no late reminder, only the 'you won't be charged' email");
+    assert.match(memberMail[0].subject, /^Your free Raveheart\+ ends December 13, 2026: you won't be charged$/);
+    assert.match(memberMail[0].text, /you won't be charged\./);
+    assert.match(memberMail[0].text, /canceled the paid renewal that was set up with your card/);
+    assert.match(memberMail[0].text, /keeps running until December 13, 2026/);
     const alert = mail.sent.filter((m) => m.to === "alerts@example.com");
     assert.equal(alert.length, 1);
     assert.match(alert[0].subject, /trial notice missed, subscription canceled/);
     await sub.runNoticeSweep(db, { now: now + 3600e3, mail, env, stripe });
     assert.equal(stripe.calls.length, 1, "not canceled twice");
+    assert.equal(mail.sent.filter((m) => m.to === c.email).length, 1, "member emailed once");
   });
 
   test("7-day notice missed (card, 6 days left): canceled; a failing cancel sends an URGENT alert once and retries", async () => {
@@ -395,7 +402,9 @@ describe("1. founding auto-roll: notices and the no-convert safeguard", () => {
     await sub.runNoticeSweep(db, { now: now + 7200e3, mail, env, stripe: ok });
     assert.equal(ok.calls.length, 1);
     assert.equal((await db.prepare(`SELECT subscription_status FROM users WHERE id=?`).get(c.id)).subscription_status, "canceled");
-    assert.equal(mail.sent.filter((m) => m.to === c.email).length, 0);
+    const mm = mail.sent.filter((m) => m.to === c.email);
+    assert.equal(mm.length, 1, "member told once, only after the cancel worked");
+    assert.match(mm[0].subject, /you won't be charged$/);
   });
 
   test("no Stripe client at all: still alerts the admin to cancel by hand", async () => {
@@ -544,5 +553,205 @@ describe("5. paywall Privacy link, /terms and /pricing wording", () => {
     assert.doesNotMatch(openHtml, /isn’t available yet/);
     assert.doesNotMatch(openHtml, /checkout-(open|closed)/);
     assert.match(openHtml, /Last updated December 9, 2026/);
+  });
+
+  test("/pricing: founders keep $4.99 if they resubscribe, in both versions; no 'regular prices apply' line", () => {
+    const closed = policyPages.render("pricing.html", false, {});
+    const openHtml = policyPages.render("pricing.html", false, { STRIPE_SECRET_KEY: "sk_test_fixture", STRIPE_PRICE_IDS: JSON.stringify(PRICE) });
+    assert.match(closed, /Founding members keep the \$4\.99\/mo rate if they cancel and later resubscribe\./);
+    assert.match(openHtml, /founding members keep the \$4\.99\/mo rate if they cancel and later resubscribe\./);
+    for (const h of [closed, openHtml, fs.readFileSync(path.join(__dirname, "..", "public", "pricing.html"), "utf8"), fs.readFileSync(path.join(__dirname, "..", "public", "terms.html"), "utf8")]) {
+      assert.doesNotMatch(h, /regular prices above apply/);
+      assert.doesNotMatch(h, /unless we say otherwise/);
+    }
+    // the code still lets a founder back in at the founding price
+    assert.equal(plusPlans.foundingRateEligible({ is_founder: 1 }), true);
+  });
+
+  test("paywall banner: no 'applied automatically'; free Plus ends on its own unless they add a card and agree; card line only when checkout is open", () => {
+    const js = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+    assert.doesNotMatch(js, /applied automatically/);
+    assert.match(js, /It ends on its own, with no charge, unless you add a card and agree to the terms\./);
+    assert.match(js, /Adding a card to keep Plus at your founding rate of .* isn't available yet\./);
+    assert.match(js, /canBuy\s*\n?\s*\? "It ends on its own, with no charge, unless/);
+    assert.match(js, /keep it if you cancel and come back/);
+  });
+});
+
+describe("follow-ups: referral months, auto-cancel email, no-end-date fallback", () => {
+  const env = { REPORT_ALERT_EMAIL: "alerts@example.com", KANDI_PUBLIC_URL: "https://raveheart.app" };
+
+  async function cardMember(name, endMs, extra = {}) {
+    const iso = new Date(Math.floor(endMs / 1000) * 1000).toISOString();
+    return user(name, Object.assign({ is_founder: 1, plus_until: iso, stripe_subscription_id: "sub_" + name, subscription_status: "trialing", subscription: "plus", sub_price_key: "founding_monthly", sub_trial_end: iso }, extra));
+  }
+  const rowOf = (id) => db.prepare(`SELECT * FROM users WHERE id=?`).get(id);
+
+  test("4. referral months after a card: Stripe trial_end moves to the new free-Plus end; no proration; old date's notice log set aside; fresh 7-day and 3-day notices for the new date", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const oldEnd = now + 8 * DAY;
+    const u = await cardMember("refx", oldEnd);
+    const oldKey = sub.endKey(oldEnd);
+    await db.prepare(`INSERT INTO subscription_notices (user_id, kind, period_key, channel, status, sent_at) VALUES (?,?,?,?,?,?)`).run(u.id, "trial_7day", oldKey, "email", "sent", new Date(now).toISOString());
+    // referral reward adds a month
+    const newEnd = Math.floor(Date.parse("2027-01-10T12:00:00Z") / 1000) * 1000;
+    await db.prepare(`UPDATE users SET plus_until=? WHERE id=?`).run(new Date(newEnd).toISOString(), u.id);
+    const stripe = fakeStripe();
+    const r = await sub.syncTrialToFreePlus(db, u.id, { now, stripe, env, mail: fakeMail() });
+    assert.equal(r.changed, true);
+    const upd = stripe.calls.find((c) => c[0] === "update");
+    assert.deepEqual(upd.slice(1), ["sub_refx", { trial_end: newEnd / 1000, proration_behavior: "none" }]);
+    const row = await rowOf(u.id);
+    assert.equal(row.sub_trial_end, new Date(newEnd).toISOString());
+    const notices = await db.prepare(`SELECT kind, period_key FROM subscription_notices WHERE user_id=?`).all(u.id);
+    assert.deepEqual(notices.map((n) => n.period_key), [oldKey + "|superseded"], "old per-period log set aside, not reused");
+    // fresh notices for the new date
+    const mail = fakeMail();
+    await sub.runNoticeSweep(db, { now: newEnd - 8 * DAY, mail, env, stripe });
+    assert.equal(mail.sent.filter((m) => m.to === u.email && /January 10, 2027/.test(m.subject)).length, 1, "new 7-day notice");
+    await sub.runNoticeSweep(db, { now: newEnd - 4 * DAY, mail, env, stripe });
+    assert.equal(mail.sent.filter((m) => m.to === u.email && /Reminder: your first Raveheart\+ charge is on January 10, 2027/.test(m.subject)).length, 1, "new 3-day notice");
+    assert.equal(stripe.calls.filter((c) => c[0] === "cancel" && c[1] === "sub_refx").length, 0);
+  });
+
+  test("4. the Stripe update call is trial_end in seconds with no proration; addPlusMonths triggers it", async () => {
+    const calls = [];
+    const stripe = { subscriptions: { update: async (id, p) => { calls.push([id, p]); return { id }; }, cancel: async () => { throw new Error("no cancel expected"); } } };
+    const now = Date.now();
+    const u = await cardMember("refhook", now + 30 * DAY);
+    const referrals = require("../src/referrals");
+    const billingMod = require("../src/stripe-billing");
+    billingMod.setStripeFactory(() => stripe);
+    process.env.STRIPE_SECRET_KEY = "sk_test_fixture_not_real";
+    process.env.STRIPE_PRICE_IDS = JSON.stringify(PRICE);
+    try {
+      const until = await referrals.addPlusMonths(db, u.id, 1);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0][0], "sub_refhook");
+      assert.equal(calls[0][1].trial_end, Math.floor(Date.parse(until) / 1000));
+      assert.equal(calls[0][1].proration_behavior, "none");
+      assert.equal((await rowOf(u.id)).sub_trial_end, new Date(Math.floor(Date.parse(until) / 1000) * 1000).toISOString());
+    } finally { clearStripeEnv(); }
+  });
+
+  test("4. a member without a card or trial isn't touched by referral months", async () => {
+    const stripe = fakeStripe();
+    const u = await user("refnocard", { is_founder: 1, plus_until: new Date(Date.now() + 30 * DAY).toISOString() });
+    const r = await sub.syncTrialToFreePlus(db, u.id, { stripe, env, mail: fakeMail() });
+    assert.equal(r.skipped, true);
+    assert.equal(stripe.calls.length, 0);
+  });
+
+  test("4. extension fails: admin alerted, trial canceled (never charged early), member emailed; retried by the sweep if the cancel fails too", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const newEnd = now + 40 * DAY;
+    const u = await cardMember("reffail", now + 20 * DAY);
+    await db.prepare(`UPDATE users SET plus_until=? WHERE id=?`).run(new Date(newEnd).toISOString(), u.id);
+    const mail = fakeMail();
+    const failing = { calls: [], subscriptions: {
+      update: async () => { const e = new Error("x"); e.type = "StripeAPIError"; e.statusCode = 500; throw e; },
+      cancel: async (id) => { failing.calls.push(["cancel", id]); return { id }; } } };
+    const r = await sub.syncTrialToFreePlus(db, u.id, { now, stripe: failing, env, mail });
+    assert.equal(r.canceled, true);
+    assert.equal((await rowOf(u.id)).subscription_status, "canceled");
+    assert.ok(mail.sent.some((m) => m.to === "alerts@example.com" && /couldn't be extended, subscription canceled/.test(m.subject)));
+    const mm = mail.sent.filter((m) => m.to === u.email);
+    assert.equal(mm.length, 1);
+    assert.match(mm[0].text, /keeps running until/);
+    assert.match(mm[0].text, new RegExp(sub.endKey(newEnd) ? "January 19, 2027" : ""));
+
+    // cancel also failing: URGENT alert once, hourly retry, status not changed
+    const u2 = await cardMember("reffail2", now + 20 * DAY);
+    await db.prepare(`UPDATE users SET plus_until=? WHERE id=?`).run(new Date(newEnd).toISOString(), u2.id);
+    const mail2 = fakeMail();
+    const broken = { subscriptions: { update: async () => { throw new Error("x"); }, cancel: async () => { const e = new Error("y"); e.statusCode = 500; throw e; } } };
+    await sub.runNoticeSweep(db, { now, mail: mail2, env, stripe: broken });
+    await sub.runNoticeSweep(db, { now: now + 3600e3, mail: mail2, env, stripe: broken });
+    assert.equal(mail2.sent.filter((m) => m.to === "alerts@example.com" && /URGENT/.test(m.subject) && /sub_reffail2/.test(m.text)).length, 1);
+    assert.equal((await rowOf(u2.id)).subscription_status, "trialing");
+    assert.equal(mail2.sent.filter((m) => m.to === u2.email).length, 0, "no member email until the cancel worked");
+  });
+
+  test("4. the hourly sweep also catches a trial whose free Plus was extended some other way", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const u = await cardMember("refsweep", now + 30 * DAY);
+    const newEnd = Math.floor((now + 60 * DAY) / 1000) * 1000;
+    await db.prepare(`UPDATE users SET plus_until=? WHERE id=?`).run(new Date(newEnd).toISOString(), u.id);
+    const calls = [];
+    const stripe = { subscriptions: { update: async (id, p) => { if (id === "sub_refsweep") calls.push(p.trial_end); return {}; } } };
+    const r = await sub.runNoticeSweep(db, { now, mail: fakeMail(), env, stripe });
+    assert.deepEqual(calls, [newEnd / 1000]);
+    assert.equal((await rowOf(u.id)).sub_trial_end, new Date(newEnd).toISOString());
+    assert.equal(r.canceled, 0);
+  });
+
+  test("5. auto-cancel from a missed notice emails the member once (subject and body)", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const u = await cardMember("autocx", now + 2 * DAY);
+    const mail = fakeMail();
+    await sub.runNoticeSweep(db, { now, mail, env, stripe: fakeStripe() });
+    await sub.runNoticeSweep(db, { now: now + 3600e3, mail, env, stripe: fakeStripe() });
+    const mm = mail.sent.filter((m) => m.to === u.email);
+    assert.equal(mm.length, 1);
+    assert.equal(mm[0].subject, "Your free Raveheart+ ends December 12, 2026: you won't be charged");
+    assert.match(mm[0].text, /^Your free Raveheart\+ ends on December 12, 2026, and you won't be charged\./m);
+    assert.match(mm[0].text, /We couldn't send you every reminder we promised before your first charge, so we canceled the paid renewal that was set up with your card\. Nothing will be charged\./);
+  });
+
+  test("6. no free-Plus end date: 90 days from the claim; no claim date: 90 days from now; never charged immediately", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const claim = "2026-11-01T00:00:00.000Z";
+    const a = sub.freePlusEnd({ is_founder: 1, plus_until: null, created_at: claim }, now);
+    assert.equal(a.fallback, true);
+    assert.equal(a.end, Date.parse(claim) + 90 * DAY);
+    const b = sub.freePlusEnd({ is_beta: 1, plus_until: "", beta_at: "2026-12-01T00:00:00.000Z", created_at: "2026-01-01" }, now);
+    assert.equal(b.end, Date.parse("2026-12-01T00:00:00.000Z") + 90 * DAY, "beta claim = beta_at");
+    const c = sub.freePlusEnd({ is_founder: 1, plus_until: null, created_at: null }, now);
+    assert.equal(c.end, now + 90 * DAY);
+    const old = sub.freePlusEnd({ is_founder: 1, plus_until: null, created_at: "2026-01-01T00:00:00Z" }, now);
+    assert.equal(old.end, now + 90 * DAY, "claim + 90 already past: 90 days from now");
+    assert.equal(sub.freePlusEnd({ is_founder: 1, plus_until: "2026-11-01T00:00:00Z" }, now).end, null, "a real past end date still means free Plus is over");
+  });
+
+  test("6. fallback date reaches Stripe, the consent box and the logged consent; the 7-day and 3-day rules still apply", async () => {
+    setStripeEnv();
+    const stripe = fakeStripe();
+    billing.setStripeFactory(() => stripe);
+    const claim = new Date(Date.now() - 20 * DAY).toISOString();
+    const f = await user("fnodate", { is_founder: 1, plus_until: null, created_at: claim });
+    const expectEnd = Date.parse(claim) + 90 * DAY;
+    const tooClose = await user("fnodate2", { is_founder: 1, plus_until: null, created_at: new Date(Date.now() - 87 * DAY).toISOString() });
+    try {
+      await withServer({}, async (call) => {
+        const t = await call("GET", "/api/billing/terms?plan=founding&interval=founding", f.id);
+        assert.equal(t.json.blocked, undefined);
+        assert.equal(t.json.terms.trial.endsAt, new Date(expectEnd).toISOString());
+        const ok = await call("POST", "/api/billing/checkout", f.id, { plan: "founding", interval: "founding", consent: true });
+        assert.equal(ok.status, 200);
+        const [, p] = stripe.calls.find((c) => c[0] === "create");
+        assert.equal(p.subscription_data.trial_end, Math.floor(expectEnd / 1000));
+        const consent = await db.prepare(`SELECT * FROM subscription_consents WHERE user_id=?`).get(f.id);
+        const d = sub.termsFor("founding_monthly", { trialEnd: expectEnd });
+        assert.ok(consent.terms_text.includes(d.consent.match(/Starting ([A-Za-z]+ \d+, \d+)/)[1]), "the real date is in the logged consent");
+        // 3 days left on the fallback date: still refused (4-day floor), never charged now
+        const no = await call("POST", "/api/billing/checkout", tooClose.id, { plan: "founding", interval: "founding", consent: true });
+        assert.equal(no.status, 400);
+        assert.equal(no.json.code, "free_plus_ending");
+        assert.equal(stripe.calls.filter((c) => c[0] === "create").length, 1);
+      });
+    } finally { clearStripeEnv(); }
+  });
+
+  test("6. a member who added a card on the fallback date gets the 7-day and 3-day emails with that date", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const end = Math.floor((now + 8 * DAY) / 1000) * 1000;
+    const u = await user("fbmail", { is_founder: 1, plus_until: null, stripe_subscription_id: "sub_fb", subscription_status: "trialing", sub_price_key: "founding_monthly", sub_trial_end: new Date(end).toISOString() });
+    const mail = fakeMail();
+    await sub.runNoticeSweep(db, { now, mail, env, stripe: fakeStripe() });
+    await sub.runNoticeSweep(db, { now: now + 4 * DAY, mail, env, stripe: fakeStripe() });
+    const got = mail.sent.filter((m) => m.to === u.email);
+    assert.equal(got.length, 2);
+    assert.match(got[0].subject, /December 18, 2026/);
+    assert.match(got[1].subject, /charge is on December 18, 2026/);
   });
 });
