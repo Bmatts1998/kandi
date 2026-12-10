@@ -50,7 +50,23 @@ function forAudience(html, native) {
   return out;
 }
 
-function render(file, native) { return forAudience(load(file), Boolean(native)); }
+// Pricing: <!--checkout-open--> / <!--checkout-closed--> blocks follow the live website-checkout
+// switch (Stripe configured and STRIPE_CHECKOUT not "off"), so the page never offers adding a card
+// while checkout is closed.
+function forCheckout(html, open) {
+  const drop = open ? "checkout-closed" : "checkout-open";
+  const keep = open ? "checkout-open" : "checkout-closed";
+  let out = html.replace(new RegExp("[ \\t]*<!--" + drop + "-->[\\s\\S]*?<!--/" + drop + "-->\\n?", "g"), "");
+  out = out.replace(new RegExp("[ \\t]*<!--/?" + keep + "-->\\n?", "g"), "");
+  return out;
+}
+
+function websiteCheckoutOpen(env = process.env) {
+  const c = require("./stripe-billing").getConfig(env);
+  return Boolean(c.enabled && c.checkoutOpen);
+}
+
+function render(file, native, env = process.env) { return forCheckout(forAudience(load(file), Boolean(native)), websiteCheckoutOpen(env)); }
 
 function install(app, isNativeRequest) {
   // App Store and Play Store "data deletion" URLs people commonly look for all land on one page.
@@ -69,4 +85,4 @@ function install(app, isNativeRequest) {
   });
 }
 
-module.exports = { install, render, forAudience, PAGES };
+module.exports = { install, render, forAudience, forCheckout, websiteCheckoutOpen, PAGES };

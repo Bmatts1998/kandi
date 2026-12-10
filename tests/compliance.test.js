@@ -231,23 +231,23 @@ describe("subscription compliance (ROSCA, Cal. B&P 17602, Utah 13-70, Civ. 1694.
     assert.equal(sub.consentGiven({ consent: true }), true);
   });
 
-  test("trial notice 3-21 days out, renewal 30-45 days out for >45-day plans, annual reminder, once each", async () => {
+  test("trial notice 7-9 days out, renewal 60-30 days out for >45-day plans, annual reminder, once each", async () => {
     const mail = fakeMail();
     const now = Date.parse("2026-12-07T12:00:00Z");
     const day = 86400000;
-    const trial = await user("trial", { subscription_status: "trialing", sub_price_key: "founding_monthly", sub_trial_end: new Date(now + 10 * day).toISOString(), sub_started_at: new Date(now - 80 * day).toISOString() });
-    const trialFar = await user("trialfar", { subscription_status: "trialing", sub_price_key: "founding_monthly", sub_trial_end: new Date(now + 40 * day).toISOString() });
+    const trial = await user("trial", { stripe_subscription_id: "sub_t1", subscription_status: "trialing", sub_price_key: "founding_monthly", sub_trial_end: new Date(now + 8 * day).toISOString(), sub_started_at: new Date(now - 80 * day).toISOString() });
+    const trialFar = await user("trialfar", { stripe_subscription_id: "sub_t2", subscription_status: "trialing", sub_price_key: "founding_monthly", sub_trial_end: new Date(now + 40 * day).toISOString() });
     const yearly = await user("yearly", { subscription_status: "active", sub_price_key: "plus_yearly", sub_period_end: new Date(now + 38 * day).toISOString(), sub_started_at: new Date(now - 327 * day).toISOString() });
     const monthly = await user("monthly", { subscription_status: "active", sub_price_key: "plus_monthly", sub_period_end: new Date(now + 20 * day).toISOString(), sub_started_at: new Date(now - 370 * day).toISOString() });
-    const sixTooEarly = await user("six", { subscription_status: "active", sub_price_key: "plus_6mo", sub_period_end: new Date(now + 60 * day).toISOString() });
+    const sixTooEarly = await user("six", { subscription_status: "active", sub_price_key: "plus_6mo", sub_period_end: new Date(now + 61 * day).toISOString() });
     const canceled = await user("cxl", { subscription_status: "active", sub_price_key: "plus_yearly", sub_period_end: new Date(now + 35 * day).toISOString(), sub_cancel_at_period_end: 1 });
     const r = await sub.runNoticeSweep(db, { now, mail, env: {} });
     const to = (u) => mail.sent.filter((m) => m.to === u.email);
-    assert.equal(to(trial).length, 1); assert.match(to(trial)[0].text, /free Raveheart\+ trial ends on December 17, 2026/); assert.match(to(trial)[0].text, /\$4\.99 every month/); assert.match(to(trial)[0].text, /Cancel/);
-    assert.equal(to(trialFar).length, 0, "not more than 21 days ahead");
+    assert.equal(to(trial).length, 1); assert.match(to(trial)[0].text, /free Raveheart\+ ends on December 15, 2026/); assert.match(to(trial)[0].text, /\$4\.99\/mo/); assert.match(to(trial)[0].text, /Cancel/);
+    assert.equal(to(trialFar).length, 0, "not more than 9 days ahead");
     assert.equal(to(yearly).length, 1); assert.match(to(yearly)[0].text, /automatically renew on January 14, 2027/); assert.match(to(yearly)[0].text, /Annual reminder/);
     assert.equal(to(monthly).length, 1, "annual reminder for a monthly plan after a year"); assert.match(to(monthly)[0].subject, /yearly/);
-    assert.equal(to(sixTooEarly).length, 0, "renewal reminder not more than 45 days ahead");
+    assert.equal(to(sixTooEarly).length, 0, "renewal reminder not more than 60 days ahead");
     assert.equal(to(canceled).length, 0, "no renewal reminder once canceled");
     assert.ok(r.trial >= 1 && r.renewal >= 1 && r.annual >= 1);
     await sub.runNoticeSweep(db, { now: now + 3600e3, mail, env: {} });

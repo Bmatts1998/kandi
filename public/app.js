@@ -3397,6 +3397,12 @@
     } else if (state.view === "app" && qs.get("open") === "membership" && !hidePurchases()) {
       history.replaceState({}, "", "/");
       state.overlay = { type: "membership" };
+    } else if (state.view === "app" && qs.get("open") === "upgrade" && !hidePurchases()) {
+      // "Add a card" link in the founding free-Plus email.
+      history.replaceState({}, "", "/");
+      state.overlay = { type: "upgrade", reason: "upgrade" };
+      if (state.me && (state.me.isFounder || state.me.isBeta)) state.billing = "founding";
+      quiet(Promise.all([loadPlans(), loadFounding()]));
     } else if (state.view === "app" && (qs.get("post") || qs.get("u"))) {
       history.replaceState({}, "", "/");
       try {
@@ -4209,18 +4215,21 @@
       cta = `<p class="sub" style="text-align:center;margin-top:18px">Available soon in the App Store. When it launches, Raveheart+ will use Apple In-App Purchase — we will never ask you to pay outside the App Store.</p>
         <button type="button" class="btn primary" style="margin-top:14px" data-act="close">Back to Raveheart</button>`;
     } else if (canBuy) {
-      const label = pending === "founding" ? "Continue to checkout at the founding rate" : "Continue to checkout";
       const t = state.billingTerms && state.billingTerms.forPlan === pending ? state.billingTerms.terms : null;
+      const blocked = state.billingTerms && state.billingTerms.forPlan === pending ? state.billingTerms.blocked : null;
+      const label = pending === "founding" ? (t && t.trial ? "Add a card at the founding rate" : "Continue to checkout at the founding rate") : "Continue to checkout";
       if (!t) quiet(loadBillingTerms(pending));
-      const agreed = Boolean(state.billingConsent && state.billingConsent === pending && t);
+      const agreed = Boolean(state.billingConsent && state.billingConsent === pending && t && !blocked);
+      const policyLinks = `<a href="/terms#subscriptions" target="_blank" rel="noopener">Terms</a> · <a href="/refund-policy" target="_blank" rel="noopener">Refund policy</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a>`;
       cta = `<div class="card sub-terms" data-testid="sub-terms" style="margin-top:16px;text-align:left">
           <div class="label" style="margin:0 0 6px">Subscription terms</div>
           ${t ? `<ul style="margin:0;padding-left:18px">${t.lines.map((l) => `<li class="tiny" style="margin:4px 0;color:var(--text)">${esc(l)}</li>`).join("")}</ul>
-          <p class="tiny" style="margin-top:8px">Full details: <a href="/terms#subscriptions" target="_blank" rel="noopener">Terms</a> · <a href="/refund-policy" target="_blank" rel="noopener">Refund policy</a></p>` : `<p class="tiny">Loading the terms…</p>`}
+          <p class="tiny" style="margin-top:8px">Full details: ${policyLinks}</p>` : `<p class="tiny">Loading the terms…</p>`}
         </div>
+        ${blocked ? `<div class="notice" data-testid="sub-blocked" style="margin-top:12px;text-align:left">${esc(blocked.error || "")}</div>` : ""}
         <label class="sub-consent" style="display:flex;gap:10px;align-items:flex-start;margin-top:12px;text-align:left">
-          <input type="checkbox" data-act="sub-consent" data-id="${esc(pending)}" data-testid="sub-consent" ${agreed ? "checked" : ""} ${t ? "" : "disabled"} style="margin-top:3px;width:20px;height:20px;accent-color:var(--orange)" />
-          <span class="tiny" style="color:var(--text)">I agree to these terms, including automatic renewal${t && t.trial ? " after the free trial" : ""} at ${t ? esc(t.price) + " " + esc(t.period) : "the price shown"} until I cancel.</span>
+          <input type="checkbox" data-act="sub-consent" data-id="${esc(pending)}" data-testid="sub-consent" ${agreed ? "checked" : ""} ${t && !blocked ? "" : "disabled"} style="margin-top:3px;width:20px;height:20px;accent-color:var(--orange)" />
+          <span class="tiny" style="color:var(--text)">${t && t.consent ? esc(t.consent) : `I agree to these terms, including automatic renewal${t && t.trial ? " after the free trial" : ""} at ${t ? esc(t.price) + " " + esc(t.period) : "the price shown"} until I cancel.`}${t && t.trial ? ` <span data-testid="sub-consent-links">${policyLinks}</span>` : ""}</span>
         </label>
         <button type="button" class="btn primary" style="margin-top:14px" data-act="buy" data-testid="buy" ${agreed ? "" : "disabled aria-disabled=\"true\""}>${label}</button>
         ${me.billing && me.billing.managed ? `<button type="button" class="btn ghost" style="margin-top:8px" data-act="manage-billing">Manage membership</button>` : ""}
@@ -4247,7 +4256,7 @@
     try {
       const q = key === "founding" ? "plan=founding&interval=founding" : "plan=plus&interval=" + encodeURIComponent(key);
       const data = await api("/api/billing/terms?" + q);
-      if (data && data.terms) { state.billingTerms = { forPlan: key, terms: data.terms }; render(); }
+      if (data && data.terms) { state.billingTerms = { forPlan: key, terms: data.terms, blocked: data.blocked || null }; render(); }
     } catch (_) { /* the buy button stays disabled */ }
     finally { state.billingTermsLoading = null; }
   }

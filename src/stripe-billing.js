@@ -52,6 +52,13 @@ function checkoutOpen(env = process.env) {
   return String(env.STRIPE_CHECKOUT || "").trim().toLowerCase() !== "off";
 }
 
+// Stripe Tax switch (Boston, Dec 9 2026). OFF by default and not set on Render: Raveheart LLC
+// isn't registered for Utah sales tax yet. When STRIPE_TAX=on, Checkout turns on automatic_tax and
+// collects the customer's billing address for tax. Price lines keep "plus any sales tax" either way.
+function taxEnabled(env = process.env) {
+  return ["on", "true", "1", "yes"].includes(String(env.STRIPE_TAX || "").trim().toLowerCase());
+}
+
 function getConfig(env = process.env) {
   const secretKey = String(env.STRIPE_SECRET_KEY || "").trim();
   const webhookSecret = String(env.STRIPE_WEBHOOK_SECRET || "").trim();
@@ -65,6 +72,7 @@ function getConfig(env = process.env) {
     publicUrl,
     enabled: Boolean(secretKey && hasPrices),
     checkoutOpen: checkoutOpen(env),
+    tax: taxEnabled(env),
   };
 }
 
@@ -533,10 +541,33 @@ async function afterStripeEvent(db, event, result, config, { env = process.env, 
   if (type === "checkout.session.completed") {
     const stripe = getStripe(config);
     const subId = typeof obj.subscription === "string" ? obj.subscription : obj.subscription && obj.subscription.id;
+    let sub = null;
     if (stripe && subId && stripe.subscriptions && stripe.subscriptions.retrieve) {
-      try { await subCompliance.syncFromStripe(db, result.userId, await stripe.subscriptions.retrieve(subId), config.prices); } catch (err) { console.error("Stripe subscription sync failed:", err && err.message); }
+      try {
+        sub = await stripe.subscriptions.retrieve(subId);
+        await subCompliance.syncFromStripe(db, result.userId, sub, config.prices);
+        // checkout.session.completed alone records "active"; keep Stripe's real status (e.g. trialing)
+        // so the free-trial notices and the no-convert safeguard see the trial.
+        if (sub && sub.status) {
+          const current = await db.prepare(`SELECT * FROM users WHERE id=?`).get(result.userId);
+          await writeBilling(db, result.userId, applySubscriptionFields(current, sub, config, {}));
+        }
+      } catch (err) { console.error("Stripe subscription sync failed:", err && err.message); }
     }
-    const user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(result.userId);
+    let user = await db.prepare(`SELECT * FROM users WHERE id=?`).get(result.userId);
+    // Founding auto-roll: never let a card-on-file trial convert without the logged consent for
+    // this exact checkout session. If it's missing, cancel the trial and alert the admin.
+    const isTrial = (sub && sub.status === "trialing") || (user && user.subscription_status === "trialing");
+    if (user && isTrial && user.stripe_subscription_id && obj.id) {
+      const logged = await db.prepare(`SELECT id FROM subscription_consents WHERE user_id=? AND checkout_session_id=?`).get(result.userId, String(obj.id));
+      if (!logged) {
+        const r = await subCompliance.cancelTrialNoConvert(db, { user, stripe, now: Date.now() });
+        await subCompliance.alertAdmin(db, { user, kind: "alert_trial_no_consent", periodKey: String(obj.id), env, mail,
+          subject: r.ok ? "trial canceled: no logged consent" : "URGENT: cancel trial subscription by hand",
+          text: "Checkout " + obj.id + " for member " + user.id + " started a free trial with a card, but no subscription consent is logged for it. " + (r.ok ? "The trial subscription was canceled so it will not charge." : "The automatic cancel failed (" + r.error + "). Cancel Stripe subscription " + user.stripe_subscription_id + " by hand.") });
+        return;
+      }
+    }
     const consent = await db.prepare(`SELECT * FROM subscription_consents WHERE user_id=? ORDER BY id DESC LIMIT 1`).get(result.userId);
     const key = (obj.metadata && obj.metadata.priceKey) || (user && user.sub_price_key) || "plus_monthly";
     const fallback = subCompliance.termsFor(key, { trialDays: 0, env });
@@ -632,10 +663,21 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
     if (!priceId) {
       return res.status(400).json({ error: "That plan is not available yet.", code: "price_unavailable" });
     }
+    // Founding auto-roll (Boston, Dec 9 2026): a founding/beta member can add a card before their
+    // free Plus ends. The Stripe trial ends exactly when free Plus ends (users.plus_until), at the
+    // existing founding price. Free Plus that has already ended has no trial (charged today).
+    let trialEnd = null;
+    if (key === "founding_monthly") {
+      if (req.user.stripe_subscription_id && ["active", "trialing", "past_due"].includes(String(req.user.subscription_status || ""))) {
+        return res.status(409).json({ error: "You already have a Raveheart+ membership. Manage it in Settings > Membership.", code: "already_subscribed" });
+      }
+      const win = await subCompliance.cardAddWindow(getDb(), req.user);
+      if (!win.ok) return res.status(400).json({ error: win.error, code: win.code });
+      trialEnd = win.trialEnd;
+    }
     // ROSCA / Cal. B&P 17602: the terms were shown next to the button and the member
     // ticked the (unchecked by default) consent box. No consent, no checkout.
-    const trialForTerms = key === "founding_monthly" && plusPlans.foundingRateEligible(req.user) ? (foundingTrialDays(req.user) || 0) : 0;
-    const terms = subCompliance.termsFor(key, { trialDays: trialForTerms });
+    const terms = subCompliance.termsFor(key, { trialEnd });
     if (!subCompliance.consentGiven(req.body)) {
       return res.status(400).json({ error: "Please read the subscription terms and tick the box to agree before checkout.", code: "consent_required", terms });
     }
@@ -655,20 +697,33 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
       allow_promotion_codes: true,
     };
     if (req.user.stripe_customer_id) sessionParams.customer = req.user.stripe_customer_id;
-    // Founding members get 3 months free (counted from signup), then $4.99/mo.
-    // The trial covers whatever is left of that window so the free time never
-    // stacks. Beta testers already had a free year, so they get no extra 90-day
-    // trial — only leftover complimentary time if they subscribe early.
-    if (key === "founding_monthly" && plusPlans.foundingRateEligible(req.user)) {
-      const trialDays = foundingTrialDays(req.user);
-      if (trialDays) sessionParams.subscription_data.trial_period_days = trialDays;
+    // Founding/beta free Plus: the trial ends exactly when free Plus ends, so the free time never
+    // stacks and nothing is charged before that date. No free Plus left = no trial.
+    if (trialEnd) {
+      sessionParams.subscription_data.trial_end = Math.floor(trialEnd / 1000);
+      sessionParams.subscription_data.metadata.autoRoll = "founding";
+      sessionParams.payment_method_collection = "always"; // the card is collected now (Stripe's default, made explicit)
+    }
+    // Stripe Tax, only when STRIPE_TAX=on (off by default).
+    if (config.tax) {
+      sessionParams.automatic_tax = { enabled: true };
+      sessionParams.billing_address_collection = "required";
+      if (sessionParams.customer) sessionParams.customer_update = { address: "auto" };
     }
     try {
       const session = await stripe.checkout.sessions.create(sessionParams);
       if (!session || !session.url) {
         return res.status(502).json({ error: "Checkout could not be started. Try again in a moment." });
       }
-      try { await subCompliance.recordConsent(getDb(), { user: req.user, terms, req, store: "stripe", sessionId: session.id }); } catch (err) { console.error("consent record failed:", err && err.message); }
+      // No logged consent, no checkout: if the consent can't be stored, the session is expired
+      // and the member never gets the link.
+      try {
+        await subCompliance.recordConsent(getDb(), { user: req.user, terms, req, store: "stripe", sessionId: session.id });
+      } catch (err) {
+        console.error("consent record failed:", err && err.message);
+        try { if (stripe.checkout.sessions.expire) await stripe.checkout.sessions.expire(session.id); } catch (err2) { console.error("Stripe session expire failed:", stripeErrInfo(err2)); }
+        return res.status(500).json({ error: "Checkout could not be started. Try again in a moment." });
+      }
       return res.json({ url: session.url, id: session.id });
     } catch (err) {
       console.error("Stripe checkout session failed:", err && err.message);
@@ -681,10 +736,15 @@ function installStripeBilling({ app, getDb, auth, isNativeIosClient, hidePurchas
     if (shouldHidePurchases(req)) return res.status(403).json({ error: blockedMessage(req), code: "plus_coming_soon" });
     const plan = req.query.plan === "founding" || req.query.interval === "founding" ? "founding" : "plus";
     const key = planKey(plan, req.query.interval || "monthly");
-    const trialDays = key === "founding_monthly" && plusPlans.foundingRateEligible(req.user) ? (foundingTrialDays(req.user) || 0) : 0;
-    const terms = subCompliance.termsFor(key, { trialDays });
+    let trialEnd = null;
+    let blocked = null;
+    if (key === "founding_monthly" && plusPlans.foundingRateEligible(req.user)) {
+      const win = await subCompliance.cardAddWindow(getDb(), req.user);
+      if (win.ok) trialEnd = win.trialEnd; else blocked = { code: win.code, error: win.error };
+    }
+    const terms = subCompliance.termsFor(key, { trialEnd });
     if (!terms) return res.status(400).json({ error: "Unknown plan." });
-    res.json({ terms });
+    res.json(blocked ? { terms, blocked } : { terms });
   });
 
   // Online cancellation: one tap, no retention step, confirmation on screen and by email.
@@ -776,6 +836,7 @@ module.exports = {
   parsePriceIds,
   getConfig,
   checkoutOpen,
+  taxEnabled,
   planKey,
   planFromPriceId,
   entitlementForStatus,

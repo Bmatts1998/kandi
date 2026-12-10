@@ -3,9 +3,11 @@
 // Timers for compliance notices. Each run is cheap and idempotent.
 //   - fraud-ban notices: every 10 minutes (24-hour deadline, see src/moderation.js)
 //   - fraud cases (Spec A ladder + notice alerts): every 5 minutes (src/fraud-cases.js)
-//   - subscription notices (trial ending, renewal, annual reminder): every hour
+//   - subscription notices (trial 7-day/3-day, founding free-Plus 7-day, renewal 60-30 days,
+//     annual reminder, missed-notice admin alerts): every hour
 
 const subCompliance = require("./subscription-compliance");
+const billing = require("./stripe-billing");
 
 let timers = [];
 
@@ -21,8 +23,13 @@ function start({ getDb, moderation, fraudCases, env = process.env }) {
   };
   const subs = async () => {
     try {
-      const r = await subCompliance.runNoticeSweep(getDb(), { base: base(), env });
-      if (r && (r.trial || r.renewal || r.annual)) console.log("[compliance] subscription notices", JSON.stringify(r));
+      // The no-card founding notice offers adding a card, so it only goes out while website
+      // checkout is open (STRIPE_CHECKOUT). Trial notices and the no-convert cancel always run.
+      const config = billing.getConfig(env);
+      let stripe = null;
+      try { stripe = config.secretKey ? billing.getStripe(config) : null; } catch (_) { stripe = null; }
+      const r = await subCompliance.runNoticeSweep(getDb(), { base: base(), env, stripe, checkoutOpen: Boolean(config.enabled && config.checkoutOpen) });
+      if (r && (r.trial || r.renewal || r.annual || r.founding || r.alerts || r.canceled)) console.log("[compliance] subscription notices", JSON.stringify(r));
     } catch (err) { console.error("[compliance] subscription sweep failed:", err && err.message); }
   };
   // Spec A.3.2: fraud-case ladder and notice alerts, every 5 minutes.
