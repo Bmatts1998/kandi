@@ -129,6 +129,11 @@ describe("Stripe dating-services public policy pages", () => {
     assert.doesNotMatch(html, /phone number \| /i);
     assert.doesNotMatch(html, /\[[^\]]*Decision[^\]]*\]/);
     assert.match(html, /call 911/);
+    // Retention rows match the code (evidence hold + 365-day retention, Boston approved Dec 9 2026 8:31 PM MT).
+    assert.match(html, /Deleted 365 days after the case or request closes, unless a law enforcement or legal hold is active\./);
+    assert.doesNotMatch(html, /doesn't automatically delete these records/);
+    assert.match(html, /<td>CSAM evidence holds<\/td>/);
+    assert.match(html, /Kept 1 year after the report, longer while a law enforcement hold is active, then destroyed\./);
   });
 });
 
