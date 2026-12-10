@@ -39,7 +39,6 @@
     { id: "date", label: "Dates" },
     { id: "friends", label: "Friends" },
     { id: "crew", label: "Rave crew" },
-    { id: "hookup", label: "Casual" }, // stored id stays "hookup" so existing selections and filters still match
     { id: "dance", label: "Dance partner" },
   ];
   const MEET_INTENTS = [
@@ -115,9 +114,14 @@
     return (g && (g.short || g.name)) || String(v || "");
   }
 
+  // The retired "Casual" option (stored id "hookup") is never displayed. Stored values are kept
+  // untouched so members who picked it can still save their profile.
   function lookingLabel(id) {
-    if (id === "hookup" || id === "hookups") return "Casual";
+    if (id === "hookup" || id === "hookups") return "";
     return LOOKING_LABEL[id] || id;
+  }
+  function lookingLabels(list) {
+    return (Array.isArray(list) ? list : []).map(lookingLabel).filter(Boolean);
   }
   function meetIntentLabel(id) {
     if (id === "friends") return "Friends";
@@ -1499,7 +1503,7 @@
   }
   // TAKE IT DOWN Act entry point: opens the public request form with this item filled in.
   function ncImageLink(ref) {
-    return `<a class="nc-image-link" data-testid="nc-image-link" href="/report-image?ref=${encodeURIComponent(ref || "")}">Report an intimate image shared without consent <span aria-hidden="true">›</span></a>`;
+    return `<a class="nc-image-link" data-testid="nc-image-link" href="/report-image?ref=${encodeURIComponent(ref || "")}">Report an image shared without consent <span aria-hidden="true">›</span></a>`;
   }
   function photoViewerHtml() {
     const pv = state.photoViewer;
@@ -1571,7 +1575,7 @@
     const height = formatHeight(p.heightIn);
     if (height) chips.push(`<span class="chip soft">${esc(height)}</span>`);
     (p.hobbies || []).forEach((h) => chips.push(`<span class="chip soft">${esc(h)}</span>`));
-    const looking = (p.looking || []).map(lookingLabel).join(", ");
+    const looking = lookingLabels(p.looking).join(", ");
     const interested = (p.interestedIn || []).map((id) => INTERESTED_LABEL[id] || id).join(", ");
     const trades = p.kandiTrades ? (KANDI_TRADES_LABEL[p.kandiTrades] || p.kandiTrades) : "";
     let html = "";
@@ -1682,7 +1686,7 @@
     const height = formatHeight(p.heightIn);
     if (height) chips.push(`<span class="chip soft">${esc(height)}</span>`);
     (p.hobbies || []).forEach((h) => chips.push(`<span class="chip soft">${esc(h)}</span>`));
-    const looking = (p.looking || []).map(lookingLabel).join(", ");
+    const looking = lookingLabels(p.looking).join(", ");
     const interested = (p.interestedIn || []).map((id) => INTERESTED_LABEL[id] || id).join(", ");
     const trades = p.kandiTrades ? (KANDI_TRADES_LABEL[p.kandiTrades] || p.kandiTrades) : "";
     const years = p.yearsRaving ? (String(p.yearsRaving).match(/year/i) ? p.yearsRaving : p.yearsRaving + " years") : "";
@@ -6117,7 +6121,7 @@
         <div style="display:flex;justify-content:center;margin:16px 0 8px">${profileAvatarEditor(me)}</div>
         ${photoEditor(mediaOf(me))}`;
     } else {
-      body = `<div class="notice warn"><strong>PLUR, always.</strong> Ask before you touch, wait for a yes, and look out for each other. Dates and hookups are fine — pressure is not.</div>
+      body = `<div class="notice warn"><strong>PLUR, always.</strong> Ask before you touch, wait for a yes, and look out for each other. Dates are fine — pressure is not.</div>
         <p class="sub">You can share a meetup note with a friend at a show, and you can report or block anyone at any time.</p>`;
     }
     const can = (s === 0 && Boolean(me.homeLocation)) || (s === 1 && me.vibes.length) || (s === 2 && me.looking.length && (me.meetIntent || state.drafts.meetIntent) && normGenderId(me.gender) && (me.interestedIn || []).length) || s === 3 || (s === 4 && me.prompts.length >= 1) || s === 5 || s === 6;
@@ -6188,8 +6192,8 @@
     if (p.age) discoChips.push(`<span class="chip soft">${esc(p.age)}</span>`);
     if (p.homeLocation) discoChips.push(`<span class="chip soft city-chip">${esc(p.homeLocation)}</span>`);
     if (meetIntentChip(p)) discoChips.push(meetIntentChip(p));
-    if ((p.looking || []).length) {
-      discoChips.push(`<span class="chip soft">Looking for ${(p.looking || []).map((lid) => lookingLabel(lid)).join(", ")}</span>`);
+    if (lookingLabels(p.looking).length) {
+      discoChips.push(`<span class="chip soft">Looking for ${lookingLabels(p.looking).join(", ")}</span>`);
     }
     if (p.gender) discoChips.push(`<span class="chip soft">${esc(genderLabel(p.gender))}</span>`);
     const discoHeight = formatHeight(p.heightIn);
@@ -7045,7 +7049,7 @@
       <div class="label">Safety &amp; privacy</div><div class="set-group">
         ${row("open-misconduct", "Report misconduct", "Report violence, a scam, or anyone who broke the rules")}
         ${row("open-safety-tips", "Safety tips", "Online dating safety, hotlines, and how we handle reports")}
-        <a class="set-row" href="/report-image" data-testid="nc-image-settings"><div class="grow"><div>Report an intimate image</div><div class="tiny set-hint">Shared without consent? We remove it within 48 hours.</div></div><span aria-hidden="true">›</span></a>
+        <a class="set-row" href="/report-image" data-testid="nc-image-settings"><div class="grow"><div>Report an image shared without consent</div><div class="tiny set-hint">Shared without consent? We remove it within 48 hours.</div></div><span aria-hidden="true">›</span></a>
         ${row("open-safety", state.safetyCheck ? "Safety Buddy is on" : "Safety Buddy", state.safetyCheck ? "Tap I'm good, or tell them you made it home" : "Pick someone to look out for you at a show")}
         ${row("open-get-verified", p.verified ? "You're verified" : "Get verified", p.verified ? "Selfie-verified badge is on your profile" : (p.verificationStatus === "pending" ? "Selfie submitted — we're reviewing it" : (p.verificationStatus === "stale" ? "Your main photo changed — verify again" : "Take a live selfie so people know you're real")))}
         ${p.isAdmin ? row("open-admin-reports", "Reports queue", "Review reports: dismiss, warn, or ban") : ""}
@@ -7060,7 +7064,7 @@
         ${(state.blocked || []).length ? state.blocked.map((b) => `<div class="set-row static"><div class="grow">Blocked: ${esc(b.name)}</div><button type="button" class="btn sm ghost" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join("") : `<div class="set-row static"><div class="grow"><div>Blocked people</div><div class="tiny">No one blocked</div></div></div>`}
         ${navV2() ? `<details class="set-legal"><summary class="set-row"><div class="grow">Legal &amp; support</div><span aria-hidden="true">›</span></summary>${LEGAL_LINKS}</details>` : LEGAL_LINKS}
       </div>
-      <div class="notice warn" style="margin-bottom:18px"><strong>Consent first.</strong> Ask, wait for a yes, and look out for each other. You never owe anyone a dance, a meetup, or a hookup.</div>`;
+      <div class="notice warn" style="margin-bottom:18px"><strong>Consent first.</strong> Ask, wait for a yes, and look out for each other. You never owe anyone a dance or a meetup.</div>`;
     html += iosTip();
     html += `<div class="set-group" style="margin-top:18px">
         ${row("ask-logout", "Log out", "")}
@@ -8113,7 +8117,7 @@
         ${bothGoingLine(state.chatShared, state.chatMeetPlan)}
         <div class="chat-quick" style="padding:0 16px 8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>${state.chatShared && state.chatShared.length ? `<button type="button" class="btn sm ghost" data-act="pick-meet" data-id="${p.id}">${state.chatMeetPlan && (state.chatMeetPlan.spot || state.chatMeetPlan.time) ? "Edit meet spot" : "Pick a meet spot"}</button>` : ""}</div>
         ${ghostOn ? `<div class="tiny" style="text-align:center;padding:0 16px 8px;color:var(--muted)">Disappearing messages are on. Screenshots are still possible.</div>` : ""}
-        <div class="notice warn" style="margin:0 16px 8px">Consent reminder: be direct, accept a no, and don't pressure anyone to meet or hook up.</div>
+        <div class="notice warn" style="margin:0 16px 8px">Consent reminder: be direct, accept a no, and don't pressure anyone to meet.</div>
         <div class="scroll chat-log">${state.chat.map(chatBubble).join("") || chatEmptyHint()}</div>
         ${bar}${musicSheet}${disappearSheet}${lite}</div>`;
     }
