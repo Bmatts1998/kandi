@@ -781,7 +781,7 @@ describe("venue area: no point on any route, websocket or pin", () => {
     assert.strictEqual(py.lat, 40.7437);
   });
 
-  test("pins: venue-area pins snap to the venue (3 decimals if unknown); exact pins unchanged", async () => {
+  test("pins: venue-area pins snap to the venue (no coordinates if unknown); exact pins unchanged", async () => {
     const a = await as("qwes")("POST", `/api/show-crew/${VA}/pins`, { label: "Bar", ...WES });
     assert.strictEqual(a.status, 200);
     const rowA = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=?`).get(VA, U.qwes);
@@ -789,7 +789,7 @@ describe("venue area: no point on any route, websocket or pin", () => {
     const b = await as("qxen")("POST", `/api/show-crew/${VB}/pins`, { label: "Gate", ...XEN });
     assert.strictEqual(b.status, 200);
     const rowB = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=?`).get(VB, U.qxen);
-    assert.strictEqual(rowB.lat, 41.314); assert.strictEqual(rowB.lng, -111.882);
+    assert.strictEqual(rowB.lat, null, "venue unknown: no point stored"); assert.strictEqual(rowB.lng, null);
     await as("qyan")("POST", `/api/show-crew/${VA}/pins`, { label: "Stage", ...YAN });
     const rowY = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=?`).get(VA, U.qyan);
     assert.strictEqual(rowY.lat, 40.7437); assert.strictEqual(rowY.lng, -112.1913);
@@ -829,5 +829,51 @@ describe("venue area: no point on any route, websocket or pin", () => {
       assert.strictEqual(r.data.v2, undefined);
       for (const m of r.data.members) if (m.location) assert.ok(!("area" in m.location));
     } finally { v2on = true; }
+  });
+
+  test("venue-area pin at an unknown venue: others get the label only, the owner sees their pin", async () => {
+    // New pin: nothing stored, nothing sent to others.
+    const b = await as("qxen")("POST", `/api/show-crew/${VB}/pins`, { label: "Back gate", ...XEN });
+    assert.strictEqual(b.status, 200);
+    const stored = await db.prepare(`SELECT lat, lng FROM crew_show_pins WHERE event_id=? AND user_id=? AND label='Back gate'`).get(VB, U.qxen);
+    assert.strictEqual(stored.lat, null); assert.strictEqual(stored.lng, null);
+    // Older venue-unknown pin that was stored with a 3-decimal point: masked on read.
+    await db.prepare(`INSERT INTO crew_show_pins (id, event_id, user_id, label, lat, lng, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)`)
+      .run("old-pin-xen", VB, U.qxen, "Old gate", 41.314, -111.882, new Date().toISOString(), new Date(Date.now() + 6 * HOUR).toISOString());
+    const snap = (await as("qvic")("GET", `/api/show-crew/${VB}`)).data;
+    for (const label of ["Back gate", "Old gate"]) {
+      const p = snap.pins.find((x) => x.label === label);
+      assert.ok(p, label + " listed for the crew");
+      assert.strictEqual(p.lat, null); assert.strictEqual(p.lng, null);
+      assert.strictEqual(p.area, true);
+      assert.strictEqual(p.mine, false);
+    }
+    assert.deepStrictEqual(leaks(snap, XEN), [], "no coordinate of the pin (raw, 4, 3 or 2 decimals) in another member's snapshot");
+    assert.deepStrictEqual(leaks(snap.pins, { lat: 41.314, lng: -111.882 }), []);
+    // The owner still sees their pins in their own snapshot.
+    const own = (await as("qxen")("GET", `/api/show-crew/${VB}`)).data;
+    const mine = own.pins.filter((x) => x.mine);
+    assert.ok(mine.some((x) => x.label === "Back gate") && mine.some((x) => x.label === "Old gate"));
+    // Member route returns no pins at all.
+    const ms = (await as("qvic")("GET", `/api/show-crew/${VB}/members/${U.qxen}`)).data;
+    assert.ok(!("pins" in ms));
+    assert.deepStrictEqual(leaks(ms, XEN), []);
+    // Map route returns no pins.
+    const map = (await as("qvic")("GET", `/api/show-crew/map`)).data;
+    assert.ok(!JSON.stringify(map).includes("Back gate") && !JSON.stringify(map).includes("Old gate"));
+    assert.deepStrictEqual(leaks(map, XEN), []);
+    // Pin websocket message is label only.
+    clearSent();
+    await as("qxen")("POST", `/api/show-crew/${VB}/pins`, { label: "Third gate", ...XEN });
+    const pinMsgs = sent.filter((p) => p.kind === "pin");
+    assert.ok(pinMsgs.length >= 1);
+    for (const m of pinMsgs) { assert.ok(!("lat" in m) && !("lng" in m)); }
+    assert.deepStrictEqual(leaks(pinMsgs, XEN), []);
+  });
+
+  test("client lists a venue-only pin by label ('venue area'), never on the radar or map", async () => {
+    const src = fs.readFileSync(path.join(__dirname, "../public/show-crew.js"), "utf8");
+    assert.match(src, /p\.area \? \(p\.lat != null \? " · at the venue" : " · venue area"\)/);
+    assert.strictEqual((src.match(/p\.lat != null && p\.lng != null && !p\.area/g) || []).length, 2, "radar and venue map skip area pins");
   });
 });

@@ -361,12 +361,17 @@ function areaLocation(loc, precision, venue) {
   return { lat: null, lng: null, accuracy: null, at: loc.at, fresh: loc.fresh, area: true, venueId: venue.id, venueName: venue.name };
 }
 // Coordinates a venue-area person's pin may carry: the venue center when the venue is known (area: true),
-// else the point at 3 decimals (~110 m). Exact sharers keep the 4-decimal point.
+// or no coordinates at all when the venue is unknown (area: true, lat/lng null: label only). Exact sharers keep the 4-decimal point.
 function pinCoords(lat, lng, precision, venue) {
-  if (lat == null || lng == null) return { lat: null, lng: null, area: false };
-  if (precision !== "venue") return { lat: Number(lat), lng: Number(lng), area: false };
+  if (precision !== "venue") return { lat: num(lat), lng: num(lng), area: false };
   if (venue) return { lat: venue.lat, lng: venue.lng, area: true };
-  return { lat: Math.round(Number(lat) * 1e3) / 1e3, lng: Math.round(Number(lng) * 1e3) / 1e3, area: false };
+  return { lat: null, lng: null, area: true };
+}
+// Where a new pin is stored: same rules, except a pin with no coordinates sent stays without coordinates.
+function pinWriteCoords(lat, lng, precision, venue) {
+  if (lat == null || lng == null) return { lat: null, lng: null };
+  const c = pinCoords(lat, lng, precision, venue);
+  return { lat: c.lat, lng: c.lng };
 }
 
 function miniUser(u, publicUser) {
@@ -1136,10 +1141,10 @@ function installShowCrew(ctx) {
     for (const old of mine.slice(0, Math.max(0, mine.length - (MAX_PINS_EACH - 1)))) {
       await db().prepare(`DELETE FROM crew_show_pins WHERE id=?`).run(old.id);
     }
-    // A "Venue area" sharer's pin is snapped to the venue (3 decimals when the venue is unknown), so it can't show where they stand.
+    // A "Venue area" sharer's pin is snapped to the venue, or stored without coordinates when the venue is unknown, so it can't show where they stand.
     const pinRow = isV2() ? await statusRow(db(), ev.id, req.user.id) : null;
     const pc = hasCoords
-      ? (isV2() ? pinCoords(roundCoord(b.lat), roundCoord(b.lng), precisionOf(pinRow), venueFor(ev)) : { lat: roundCoord(b.lat), lng: roundCoord(b.lng) })
+      ? (isV2() ? pinWriteCoords(roundCoord(b.lat), roundCoord(b.lng), precisionOf(pinRow), venueFor(ev)) : { lat: roundCoord(b.lat), lng: roundCoord(b.lng) })
       : { lat: null, lng: null };
     await db().prepare(`INSERT INTO crew_show_pins (id, event_id, user_id, label, lat, lng, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)`)
       .run(newId(), ev.id, req.user.id, label, pc.lat, pc.lng, nowIso, iso(win.expiresAt));

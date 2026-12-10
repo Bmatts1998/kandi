@@ -847,7 +847,7 @@
         ${d.members.length ? d.members.map((m) => memberRow(m, meLoc)).join("") : `<p class="tiny">None of your friends or matches going to this show are in the crew yet. Crews include mutual follows and matches who marked “going.”</p>`}
         <div class="row" style="margin-top:18px"><div class="label grow" style="margin:0">Meet-up pins</div></div>
         ${d.pins.length ? d.pins.map((p) => `<div class="sc-pin"><span class="sc-pin-ic">◆</span><div class="grow"><div class="sc-name">${esc(p.label)}</div>
-            <div class="tiny">${p.mine ? "Your pin" : esc(firstName(p.by))} · ${esc(ago(p.at))}${p.area ? " · at the venue" : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
+            <div class="tiny">${p.mine ? "Your pin" : esc(firstName(p.by))} · ${esc(ago(p.at))}${p.area ? (p.lat != null ? " · at the venue" : " · venue area") : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
             ${p.lat != null && !p.area ? `<a class="btn sm ghost" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, p.label))}" target="_blank" rel="noopener">Map</a>` : ""}
             ${p.mine ? `<button class="icon-btn" data-act="screw-pin-del" data-id="${esc(ev.id)}" data-pin="${esc(p.id)}" aria-label="Remove pin">✕</button>` : ""}</div>`).join("") : `<p class="tiny">No meet-up spot yet. Drop one so everyone knows where to regroup.</p>`}
         <div class="sc-card" style="margin-top:8px">
