@@ -17,3 +17,18 @@ describe("A. Terms: federal sexual assault and harassment carve-out", () => {
     assert.ok(dr > 0 && at > dr && at < gl);
   });
 });
+
+describe("B. Eligibility in Terms and the exclusion line on /safety", () => {
+  test("Terms list the Tinder-pattern eligibility promises", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes("you have never been convicted of, or pleaded no contest to, a crime involving violence or a threat of violence, or a crime of a sexual nature, including sexual misconduct;"));
+    assert.ok(html.includes("you are not required to register as a sex offender with any government entity;"));
+    assert.ok(html.includes("you have only one Raveheart account; and"));
+    assert.ok(html.includes("you have not been removed from Raveheart before."));
+    assert.ok(html.includes("the age you enter is truthful"));
+  });
+  test("/safety states who is excluded (Colorado)", () => {
+    const html = readPublic("safety.html");
+    assert.ok(html.includes("Raveheart excludes anyone under 18, anyone who has been convicted of, or pleaded no contest to, a crime involving violence or a threat of violence or a crime of a sexual nature (including sexual misconduct), anyone required to register as a sex offender, anyone with more than one account, and anyone we have removed before."));
+  });
+});
