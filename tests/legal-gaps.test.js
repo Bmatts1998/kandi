@@ -32,3 +32,17 @@ describe("B. Eligibility in Terms and the exclusion line on /safety", () => {
     assert.ok(html.includes("Raveheart excludes anyone under 18, anyone who has been convicted of, or pleaded no contest to, a crime involving violence or a threat of violence or a crime of a sexual nature (including sexual misconduct), anyone required to register as a sex offender, anyone with more than one account, and anyone we have removed before."));
   });
 });
+
+describe("C. Record review: no routine screening, reserved right to check records", () => {
+  test("/safety keeps the no-screening disclosure and reserves public record and registry checks", () => {
+    const html = readPublic("safety.html");
+    assert.ok(html.includes("Raveheart does not conduct criminal background screening of its members."));
+    assert.ok(html.includes("We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report."));
+    assert.ok(!html.includes("checks on anyone"));
+  });
+  test("Terms replace the flat no-screening line", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes("We do not routinely run criminal background checks, sex-offender registry checks, or other screening of our members, but we may check public records and sex-offender registries at any time, including after a report."));
+    assert.ok(!html.includes("We do not run criminal background checks"));
+  });
+});
