@@ -285,3 +285,31 @@ describe("offer: 3,000 founders, 3 months free, beta testers 1 year", () => {
     assert.match(src, /freeEndsLine \+ " Thanks for helping test Raveheart\."/);
   });
 });
+
+describe("founding counter matches real founders", () => {
+  test("syncClaimed puts claimed back to the number of founders who still have an account, so spots left is never off", async () => {
+    const real = async () => Number((await db.prepare(`SELECT COUNT(*) AS c FROM users WHERE is_founder=1 AND founding_number IS NOT NULL`).get()).c);
+    await founding.syncClaimed(db, process.env);
+    const base = await real();
+    assert.equal((await founding.spots(db, process.env)).claimed, base);
+
+    // Counter drifted high (e.g. an account removed without releasing its slot): off by 2.
+    await db.prepare(`UPDATE founding_meta SET claimed=? WHERE id=1`).run(base + 2);
+    assert.equal((await founding.spots(db, process.env)).claimed, base + 2);
+    const res = await founding.syncClaimed(db, process.env);
+    assert.equal(res.before, base + 2);
+    assert.equal(res.after, base);
+    const status = await founding.spots(db, process.env);
+    assert.equal(status.claimed, base);
+    assert.equal(status.left, Math.max(0, status.cap - base));
+
+    // Deleting a founder frees exactly one slot.
+    const f = await db.prepare(`SELECT id FROM users WHERE is_founder=1 AND founding_number IS NOT NULL ORDER BY id LIMIT 1`).get();
+    assert.ok(f);
+    await db.prepare(`DELETE FROM users WHERE id=?`).run(f.id);
+    await founding.syncClaimed(db, process.env);
+    const after = await founding.spots(db, process.env);
+    assert.equal(after.claimed, base - 1);
+    assert.equal(after.left, Math.max(0, after.cap - (base - 1)));
+  });
+});
