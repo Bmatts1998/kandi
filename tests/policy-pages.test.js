@@ -193,3 +193,32 @@ describe("X. /.well-known/security.txt (RFC 9116)", () => {
     }
   });
 });
+
+describe("AA. Unknown URLs get a real 404; app routes, SPA deep links, SW, /.well-known and static files keep working", () => {
+  let srv;
+  before(async () => { srv = startServer(); await srv.ready; });
+  after(() => { if (srv) srv.stop(); });
+  test("unknown paths return the branded 404 page", async () => {
+    for (const p of ["/nope", "/wp-login.php", "/terms/extra", "/join", "/admin/secret", "/u/a/b", "/.well-known/nothing"]) {
+      const res = await fetch(srv.base + p, { redirect: "manual" });
+      assert.strictEqual(res.status, 404, p);
+      const html = await res.text();
+      assert.match(html, /<h1>Page not found<\/h1>/, p);
+      assert.match(html, /noindex/);
+    }
+  });
+  test("SPA shell still served for / and client deep links", async () => {
+    for (const p of ["/", "/index.html", "/?post=12", "/join/ABC123", "/join/ABC123/", "/s/42", "/u/someone", "/invite/abcdef12", "/claim/tok123", "/admin/reports", "/admin/verify", "/t/ABC"]) {
+      const res = await fetch(srv.base + p, { redirect: "manual" });
+      assert.ok(res.status === 200 || res.status === 302, p + " " + res.status);
+      if (res.status === 200) assert.match(await res.text(), /<div id="app"/, p);
+    }
+  });
+  test("pages, static files, SW, security.txt and health still respond 200", async () => {
+    for (const p of ["/terms", "/privacy", "/safety", "/security", "/accessibility", "/consumer-health-data", "/offline", "/verify-email", "/reset-password", "/sw.js", "/app.js", "/manifest.webmanifest", "/.well-known/security.txt", "/healthz", "/api/health"]) {
+      const res = await fetch(srv.base + p);
+      assert.strictEqual(res.status, 200, p);
+    }
+    assert.strictEqual((await fetch(srv.base + "/api/does-not-exist")).status, 404);
+  });
+});

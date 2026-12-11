@@ -2782,9 +2782,17 @@ app.get(["/offline", "/offline.html"], (_req, res) => {
   res.sendFile(path.join(root, "public", "offline.html"));
 });
 
+// SPA deep links the client router reads from location.pathname (public/app.js, trades.js). Everything
+// else that no route or static file matched gets a real 404 page (Dec 10 2026), not the app shell.
+const SPA_DEEP_LINK = /^\/(?:(?:join|s|u|invite|claim|t)\/[^/]+|admin\/(?:verify|invites|lineups|reports|access))\/?$/;
+let notFoundHtmlCache = null;
+function isSpaPath(p) { return SPA_DEEP_LINK.test(String(p || "")); }
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api") || req.path.startsWith("/uploads") || req.path.startsWith("/ws")) return next();
-  sendIndex(req, res);
+  if (isSpaPath(req.path)) return sendIndex(req, res);
+  if (!notFoundHtmlCache) notFoundHtmlCache = fs.readFileSync(path.join(root, "public", "not-found.html"), "utf8");
+  noStore(res);
+  res.status(404).type("html").send(notFoundHtmlCache);
 });
 
 app.use((err, req, res, _next) => {
