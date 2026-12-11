@@ -4998,7 +4998,7 @@
       </label>
       <label class="agree-row">
         <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
-        <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+        <span>I'm 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>, <a href="/acceptable-use" target="_blank" rel="noopener">Acceptable Use Policy</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I've read the <a href="/safety" target="_blank" rel="noopener">Online Dating Safety Awareness notice</a>.</span>
       </label>
       ${signupScreeningDisclosureHtml()}
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
@@ -6142,7 +6142,7 @@
         <input id="f-ref" data-field="referralCode" aria-label="Invite code (optional)" placeholder="Invite code (optional)" value="${esc(state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "")}" style="margin-top:12px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />`}
         <label class="agree-row">
           <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
-          <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+          <span>I'm 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>, <a href="/acceptable-use" target="_blank" rel="noopener">Acceptable Use Policy</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I've read the <a href="/safety" target="_blank" rel="noopener">Online Dating Safety Awareness notice</a>.</span>
         </label>
         ${signupScreeningDisclosureHtml()}
         <details class="signup-safety-card" data-testid="signup-safety-card"${state.signupSafetyOpen ? " open" : ""}>

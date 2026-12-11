@@ -292,3 +292,15 @@ describe("Y. Accessibility statement", () => {
     }
   });
 });
+
+describe("Z. Signup checkbox links the AUP and safety notice; Terms DMCA cross-reference", () => {
+  test("both signup checkboxes use the new four-link wording", () => {
+    const js = readPublic("app.js");
+    const line = `<span>I'm 18 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>, <a href="/acceptable-use" target="_blank" rel="noopener">Acceptable Use Policy</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I've read the <a href="/safety" target="_blank" rel="noopener">Online Dating Safety Awareness notice</a>.</span>`;
+    assert.equal(js.split(line).length - 1, 2);
+    assert.ok(!js.includes("I'm 18+ and agree to the"));
+  });
+  test("Terms points copyright complaints to /copyright", () => {
+    assert.ok(readPublic("terms.html").includes('Copyright complaints are handled under our <a href="/copyright">Copyright &amp; DMCA Policy</a> at raveheart.app/copyright.'));
+  });
+});
