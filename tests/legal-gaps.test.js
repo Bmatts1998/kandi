@@ -188,3 +188,13 @@ describe("N. Changes to the Terms, tied to TERMS_VERSION", () => {
     assert.ok(html.indexOf('id="terms-version"') < html.indexOf("<h2"));
   });
 });
+
+describe("O. Eligibility add-ons", () => {
+  test("capacity, individual, sanctions, automatic revocation, member duties", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes('<p id="eligibility-more">You are an individual, not a business. You can legally enter a binding contract.'));
+    assert.ok(html.includes("you are not on a U.S. government list of people we may not do business with."));
+    assert.ok(html.includes("You may not share your account or use anyone else’s.</p>"));
+    assert.ok(html.indexOf('id="eligibility-more"') > html.indexOf('class="eligibility-list"'));
+  });
+});
