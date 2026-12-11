@@ -186,7 +186,7 @@ describe("Stripe-review copy: no hookup wording in user-visible public/ text", (
       assert.ok(!s.includes('href="/report-image">Report an intimate image</a>'), f);
       footers += (s.match(/href="\/report-image">Report an image shared without consent<\/a>/g) || []).length;
     }
-    assert.strictEqual(footers, 11);
+    assert.strictEqual(footers, 12); // 11 + the /consumer-health-data footer (Dec 10 2026)
     const app = fs.readFileSync(path.join(PUBLIC, "app.js"), "utf8");
     assert.ok(app.includes('<div class="grow"><div>Report an image shared without consent</div>'));
     assert.ok(app.includes('">Report an image shared without consent <span aria-hidden="true">›</span></a>`'));

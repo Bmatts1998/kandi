@@ -87,3 +87,27 @@ describe("F. Utah-only zip gate at signup", () => {
     assert.match(js, /window\.RaveCities\.UTAH_ZIP_MESSAGE/);
   });
 });
+
+describe("G. /consumer-health-data for Washington and Nevada", () => {
+  const html = readPublic("consumer-health-data.html");
+  test("states truthfully what we collect, never that we collect none", () => {
+    assert.ok(html.includes("We don’t turn your selfie into a face template, faceprint or other biometric identifier, and we don’t run it through face recognition."));
+    assert.ok(html.includes("We delete it 30 days after our decision on your request (approved or not), and right away if you delete your account."));
+    assert.ok(html.includes("<strong>Your location, only if you turn it on.</strong>"));
+    assert.ok(html.includes("This policy is for residents of Washington and Nevada."));
+    assert.doesNotMatch(html, /do not (believe we )?collect (any )?(consumer )?health data|don’t collect (any )?consumer health data/i);
+  });
+  test("the selfie route really doesn't send selfies to a face or photo-scan service", () => {
+    const v = fs.readFileSync(path.join(__dirname, "..", "src", "verification.js"), "utf8");
+    assert.doesNotMatch(v, /media-scan|sightengine|rekognition|faceTemplate/i);
+    assert.equal(require("../src/selfie-retention").RETENTION_DAYS, 30);
+  });
+  test("served as a public page and linked from /privacy and the policy footers", () => {
+    const pp = require("../src/policy-pages");
+    assert.equal(pp.PAGES["/consumer-health-data"], "consumer-health-data.html");
+    assert.match(readPublic("privacy.html"), /our <a href="\/consumer-health-data">Consumer Health Data Privacy Policy<\/a>/);
+    for (const f of ["terms.html", "privacy.html", "safety.html", "refund-policy.html", "acceptable-use.html", "support.html", "contact.html", "report-image.html"]) {
+      assert.match(readPublic(f), /<a href="\/consumer-health-data">Consumer health data<\/a>/, f);
+    }
+  });
+});

@@ -159,6 +159,7 @@ describe("policy page routes are public HTML, not the app shell", () => {
     ["/refunds", "Refund Policy"],
     ["/law-enforcement", "Law Enforcement Guide"],
     ["/support", "Support"],
+    ["/consumer-health-data", "Consumer Health Data Privacy Policy"],
   ];
 
   for (const [pathName, heading] of routes) {

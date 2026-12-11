@@ -28,6 +28,7 @@ const PAGES = {
   "/report-image": "report-image.html",
   "/copyright": "copyright.html",
   "/delete-account": "delete-account.html",
+  "/consumer-health-data": "consumer-health-data.html",
 };
 const PATHS = [];
 for (const p of Object.keys(PAGES)) { PATHS.push(p); PATHS.push(p + ".html"); }
