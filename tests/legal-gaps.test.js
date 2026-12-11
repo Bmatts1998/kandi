@@ -245,3 +245,16 @@ describe("T. Sextortion guidance on /safety", () => {
     assert.ok(html.includes('report to NCMEC at <a href="https://report.cybertip.org">CyberTipline.org</a>'));
   });
 });
+
+describe("V. Privacy rights, sensitive info, safety/legal sharing, business transfers", () => {
+  const html = readPublic("privacy.html");
+  test("new paragraphs; no 45-day figure; Security paragraph held", () => {
+    assert.ok(html.includes("<strong>Your choices and rights.</strong> You can see and change most of your information in the app."));
+    assert.ok(html.includes("If we deny a request, you can appeal by emailing us with “Privacy Request Appeal” in the subject, and if you still disagree you can contact your state attorney general."));
+    assert.ok(html.includes("<strong>Sensitive information.</strong> Fields such as gender, pronouns, who you want to meet, precise location and verification selfies"));
+    assert.ok(html.includes("<strong>Safety and legal sharing.</strong> We may share information when we believe in good faith"));
+    assert.ok(html.includes("<strong>If our business changes.</strong> If Raveheart LLC is involved in a merger, acquisition, financing or sale of assets"));
+    assert.ok(!/45 days/.test(html));
+    assert.ok(!html.includes("encryption in transit and at rest"));
+  });
+});
