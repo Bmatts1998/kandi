@@ -360,6 +360,124 @@ function applyBucketCorsOnce() {
   });
 }
 
+
+// ---- Default server-side encryption (SSE-B2) for the upload bucket (Boston approved, Dec 10 2026) ----
+// At boot the app asks the bucket for its default encryption and, if it isn't AES256 (SSE-B2), turns it on with
+// PutBucketEncryption, using the same credentials as uploads. It never turns encryption off, never re-encrypts
+// or rewrites existing objects, and logs only the outcome (no keys, no object names). Default encryption
+// applies to uploads made after it is on, including direct browser uploads, so no per-upload header is sent.
+// If the key lacks the writeBucketEncryption capability the call fails and is logged; nothing else is tried.
+// A read-only inventory then counts objects that are and aren't encrypted (HEAD per object).
+const SSE_XML = '<?xml version="1.0" encoding="UTF-8"?><ServerSideEncryptionConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault></Rule></ServerSideEncryptionConfiguration>';
+
+async function bucketRequest(cfg, { method, query, body }) {
+  const amz = amzStamp();
+  const base = cfg.pathStyle
+    ? cfg.endpoint + "/" + cfg.bucket
+    : (() => { const u = new URL(cfg.endpoint); return u.protocol + "//" + cfg.bucket + "." + u.host; })();
+  const q = Object.assign({}, query || {});
+  const qs = canonicalQuery(q);
+  const url = base + (qs ? "?" + qs : "");
+  const u = new URL(url);
+  const payloadHash = body ? sha256Hex(body) : sha256Hex("");
+  const headers = { host: u.host, "x-amz-content-sha256": payloadHash, "x-amz-date": amz };
+  if (body) {
+    headers["content-type"] = "application/xml";
+    headers["content-length"] = String(body.length);
+    headers["content-md5"] = crypto.createHash("md5").update(body).digest("base64");
+  }
+  const auth = authorization(cfg, { method, url: u.origin + u.pathname, headers, query: q, payloadHash, amz });
+  headers.authorization = auth.authorization;
+  const res = await fetch(url, { method, headers, body: body || undefined });
+  const text = await res.text().catch(() => "");
+  return { status: res.status, text };
+}
+
+function xmlTag(xml, tag) {
+  const m = new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">").exec(String(xml || ""));
+  return m ? m[1] : "";
+}
+function s3ErrorCode(text) { return xmlTag(text, "Code") || ""; }
+
+let encryptionStatus = { checked: false };
+function getEncryptionStatus() { return Object.assign({}, encryptionStatus); }
+
+async function ensureDefaultEncryption() {
+  const cfg = config();
+  if (!cfg.enabled) return { state: "disabled" };
+  let before;
+  try { before = await bucketRequest(cfg, { method: "GET", query: { encryption: "" } }); }
+  catch (err) { return { state: "error", detail: "could not reach the bucket: " + (err.message || err) }; }
+  if (before.status === 200 && /<SSEAlgorithm>AES256<\/SSEAlgorithm>/.test(before.text)) return { state: "already_on" };
+  // Not on (404 no configuration), or we may not be allowed to read the setting. Try to turn it on.
+  let put;
+  try { put = await bucketRequest(cfg, { method: "PUT", query: { encryption: "" }, body: Buffer.from(SSE_XML, "utf8") }); }
+  catch (err) { return { state: "error", detail: "could not reach the bucket: " + (err.message || err) }; }
+  if (put.status < 200 || put.status >= 300) {
+    return { state: "failed", status: put.status, code: s3ErrorCode(put.text), needs: "an application key with the readBucketEncryption and writeBucketEncryption capabilities for this bucket" };
+  }
+  let after = null;
+  try { after = await bucketRequest(cfg, { method: "GET", query: { encryption: "" } }); } catch (_) { /* verification is best effort */ }
+  const verified = Boolean(after && after.status === 200 && /<SSEAlgorithm>AES256<\/SSEAlgorithm>/.test(after.text));
+  return { state: verified ? "turned_on" : "turned_on_unverified" };
+}
+
+// Read-only: counts objects with and without server-side encryption. Stops at maxObjects.
+async function encryptionInventory({ maxObjects = 50000, concurrency = 6 } = {}) {
+  const cfg = config();
+  if (!cfg.enabled) return { state: "disabled" };
+  const keys = [];
+  let token = "";
+  let truncated = false;
+  for (;;) {
+    const query = { "list-type": "2", "max-keys": "1000" };
+    if (token) query["continuation-token"] = token;
+    let r;
+    try { r = await bucketRequest(cfg, { method: "GET", query }); }
+    catch (err) { return { state: "error", detail: "list failed: " + (err.message || err) }; }
+    if (r.status !== 200) return { state: "list_failed", status: r.status, code: s3ErrorCode(r.text) };
+    for (const m of String(r.text).matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {
+      keys.push(m[1].replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'"));
+      if (keys.length >= maxObjects) { truncated = true; break; }
+    }
+    if (truncated || xmlTag(r.text, "IsTruncated") !== "true") break;
+    token = xmlTag(r.text, "NextContinuationToken");
+    if (!token) break;
+  }
+  let encrypted = 0, plain = 0, unknown = 0, i = 0;
+  async function worker() {
+    while (i < keys.length) {
+      const key = keys[i++];
+      try {
+        const r = await request(cfg, { method: "HEAD", key });
+        if (/^AES256$/i.test(r.headers.get("x-amz-server-side-encryption") || "")) encrypted++; else plain++;
+      } catch (_) { unknown++; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
+  return { state: "ok", objects: keys.length, encrypted, unencrypted: plain, unknown, truncated };
+}
+
+let encryptionTried = false;
+function ensureDefaultEncryptionOnce() {
+  if (encryptionTried || !enabled()) return;
+  encryptionTried = true;
+  (async () => {
+    const enc = await ensureDefaultEncryption();
+    let line = "object-store: default encryption (SSE-B2) " + enc.state;
+    if (enc.status) line += " status=" + enc.status;
+    if (enc.code) line += " code=" + enc.code;
+    if (enc.needs) line += " needs " + enc.needs;
+    if (enc.detail) line += " (" + String(enc.detail).slice(0, 160) + ")";
+    (enc.state === "already_on" || enc.state === "turned_on" ? console.log : console.error)(line);
+    let inv = null;
+    try { inv = await encryptionInventory(); } catch (err) { inv = { state: "error", detail: String(err && err.message || err).slice(0, 160) }; }
+    encryptionStatus = { checked: true, at: new Date().toISOString(), encryption: enc, inventory: inv };
+    if (inv.state === "ok") console.log("object-store: encryption inventory objects=" + inv.objects + " encrypted=" + inv.encrypted + " unencrypted=" + inv.unencrypted + " unknown=" + inv.unknown + (inv.truncated ? " (stopped at the cap)" : ""));
+    else console.error("object-store: encryption inventory " + inv.state + (inv.status ? " status=" + inv.status : "") + (inv.code ? " code=" + inv.code : "") + (inv.detail ? " (" + inv.detail + ")" : ""));
+  })().catch((err) => console.error("object-store: encryption check failed:", err && err.message || err));
+}
+
 function keyOwnedBy(key, { userId, matchId, kind }) {
   const k = String(key || "");
   if (kind === "chat") return k.startsWith("private/chat/" + Number(matchId || 0) + "/");
@@ -386,6 +504,10 @@ module.exports = {
   deleteKeys,
   applyBucketCors,
   applyBucketCorsOnce,
+  ensureDefaultEncryption,
+  ensureDefaultEncryptionOnce,
+  encryptionInventory,
+  getEncryptionStatus,
   keyOwnedBy,
   corsOrigins,
 };

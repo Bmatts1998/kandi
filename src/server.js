@@ -2964,6 +2964,7 @@ async function boot() {
     if (objectStore.enabled()) {
       console.log("object-store: enabled (uploads go to the configured bucket)");
       objectStore.applyBucketCorsOnce();
+      objectStore.ensureDefaultEncryptionOnce();
     }
     startPhotoBackfill(db);
   });
