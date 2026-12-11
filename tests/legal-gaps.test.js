@@ -280,3 +280,15 @@ describe("X. /security page", () => {
     assert.equal(require("../src/policy-pages").PAGES["/security"], "security.html");
   });
 });
+
+describe("Y. Accessibility statement", () => {
+  test("honest statement, no conformance claim, linked from every policy footer", () => {
+    const html = readPublic("accessibility.html");
+    assert.ok(html.includes("We aim to meet WCAG 2.2 Level AA and are working to improve screen reader support, keyboard use, color contrast and text sizing. We have not yet had an independent accessibility audit"));
+    assert.ok(html.includes("Date published: December 10, 2026. Last reviewed: December 10, 2026."));
+    assert.doesNotMatch(html, /\b(conforms|is compliant|fully accessible|meets WCAG)\b/i);
+    for (const f of ["terms.html", "privacy.html", "safety.html", "refund-policy.html", "acceptable-use.html", "support.html", "contact.html", "report-image.html", "law-enforcement.html", "copyright.html", "delete-account.html", "pricing.html", "consumer-health-data.html", "security.html", "accessibility.html"]) {
+      assert.match(readPublic(f), /<a href="\/accessibility">Accessibility<\/a>/, f);
+    }
+  });
+});

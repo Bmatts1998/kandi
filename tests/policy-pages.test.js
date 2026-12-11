@@ -161,6 +161,7 @@ describe("policy page routes are public HTML, not the app shell", () => {
     ["/support", "Support"],
     ["/consumer-health-data", "Consumer Health Data Privacy Policy"],
     ["/security", "Security"],
+    ["/accessibility", "Accessibility"],
   ];
 
   for (const [pathName, heading] of routes) {
