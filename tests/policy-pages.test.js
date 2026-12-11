@@ -113,7 +113,7 @@ describe("Stripe dating-services public policy pages", () => {
 
   test("law enforcement protocols require process and allow emergency disclosure", () => {
     const html = readPublic("law-enforcement.html");
-    assert.match(html, /raveheart\.app@gmail\.com/);
+    assert.match(html, /legal@raveheart\.app/); // requests go to legal@ (Dec 10 2026)
     assert.match(html, /valid legal process/i);
     // Law Enforcement Guide (Boston approved via Launch & Trust Desk, Dec 9 2026 8:21 PM MT).
     assert.match(html, /<h1>Law Enforcement Guide<\/h1>/);

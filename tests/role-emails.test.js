@@ -44,3 +44,64 @@ describe("role addresses: in-app (released from held 9115e06, limited to the app
     assert.ok(text.includes("contact us at safety@raveheart.app and consider reporting it to the FTC"));
   });
 });
+
+describe("role addresses: site pages", () => {
+  const page = (f) => read("public/" + f);
+  test("/safety, /report-image and /acceptable-use reporting go to safety@ (subjects kept)", () => {
+    const safety = page("safety.html");
+    assert.ok(safety.includes('<a href="mailto:safety@raveheart.app?subject=Report%20misconduct">safety@raveheart.app</a>'));
+    assert.ok(!safety.includes(GMAIL));
+    const ri = page("report-image.html");
+    assert.ok(ri.includes('<a href="mailto:safety@raveheart.app?subject=Intimate%20image%20removal%20request">safety@raveheart.app</a>'));
+    assert.ok(!ri.includes(GMAIL));
+    const aup = page("acceptable-use.html");
+    assert.ok(aup.includes('Report misconduct, or email <a href="mailto:safety@raveheart.app">safety@raveheart.app</a>.'));
+    assert.ok(!aup.includes(GMAIL));
+  });
+  test("/copyright agent is copyright@ with the Copyright Office record note", () => {
+    const c = page("copyright.html");
+    assert.ok(c.includes('Email: <a href="mailto:copyright@raveheart.app">copyright@raveheart.app</a></p>'));
+    assert.ok(c.includes("<p>Our designated agent registration with the U.S. Copyright Office lists raveheart.app@gmail.com, which also reaches us.</p>"));
+    assert.ok(c.includes("DMCA-1089118"));
+    assert.ok(c.includes("<p>Last updated December 10, 2026.</p>"));
+  });
+  test("/law-enforcement request address and member report line go to legal@", () => {
+    const le = page("law-enforcement.html");
+    assert.ok(le.includes('report the person in the app or email <a href="mailto:legal@raveheart.app">legal@raveheart.app</a>'));
+    assert.ok(le.includes('<a href="mailto:legal@raveheart.app">legal@raveheart.app</a> with the subject line "Law Enforcement Request"'));
+    assert.ok(!le.includes(GMAIL));
+  });
+  test("/privacy: privacy questions and correction/copy requests go to legal@; deletion stays on the Gmail", () => {
+    const p = page("privacy.html");
+    assert.ok(p.includes("or for a copy of the information we have, email legal@raveheart.app."));
+    assert.ok(p.includes('<p>For privacy questions, email <a href="mailto:legal@raveheart.app">legal@raveheart.app</a>. For a deletion request if you cannot use the in-app control, email <a href="mailto:raveheart.app@gmail.com">raveheart.app@gmail.com</a> or visit'));
+    assert.ok(p.includes("or email raveheart.app@gmail.com (see <a href=\"/delete-account\">"));
+    assert.equal(count(p, GMAIL), 3);
+  });
+  test("/terms: reporting, appeals and questions go to safety@; disputes and opt-out to legal@; cancellations stay on the Gmail", () => {
+    const t = page("terms.html");
+    const lines = t.split("\n");
+    const line = (needle) => { const l = lines.find((x) => x.includes(needle)); assert.ok(l, needle); return l; };
+    assert.ok(line("Report misconduct) or email").includes('mailto:safety@raveheart.app">safety@raveheart.app</a>'));
+    assert.ok(line("you can appeal within 30 days").includes('mailto:safety@raveheart.app">safety@raveheart.app</a>'));
+    assert.ok(line("Questions or safety reports:").includes('mailto:safety@raveheart.app">safety@raveheart.app</a>'));
+    assert.ok(line("If you have a dispute with Raveheart, email").includes('mailto:legal@raveheart.app">legal@raveheart.app</a>'));
+    assert.ok(line("You can opt out of arbitration by emailing").includes('mailto:legal@raveheart.app">legal@raveheart.app</a>'));
+    assert.ok(line('id="cancellation-right"').includes(GMAIL) && !/safety@|legal@/.test(line('id="cancellation-right"')));
+    assert.ok(line("<strong>How to cancel.</strong>").includes(GMAIL) && !/safety@|legal@/.test(line("<strong>How to cancel.</strong>")));
+  });
+  test("/contact keeps the Gmail line and adds the three role lines", () => {
+    const c = page("contact.html");
+    assert.ok(c.includes('<p><a href="mailto:raveheart.app@gmail.com">raveheart.app@gmail.com</a></p>'));
+    assert.ok(c.includes('<p>Safety reports: <a href="mailto:safety@raveheart.app">safety@raveheart.app</a></p>'));
+    assert.ok(c.includes('<p>Legal, law enforcement and privacy requests: <a href="mailto:legal@raveheart.app">legal@raveheart.app</a></p>'));
+    assert.ok(c.includes('<p>Copyright (DMCA) notices: <a href="mailto:copyright@raveheart.app">copyright@raveheart.app</a></p>'));
+  });
+  test("support, refunds, deletion, consumer health data, security, accessibility keep the Gmail", () => {
+    for (const f of ["support.html", "refund-policy.html", "delete-account.html", "consumer-health-data.html", "security.html", "accessibility.html"]) {
+      const s = page(f);
+      assert.ok(s.includes(GMAIL), f);
+      assert.ok(!/(safety|legal|copyright)@raveheart\.app/.test(s), f);
+    }
+  });
+});
