@@ -168,3 +168,12 @@ describe("L. Raveheart's content, limited license and use rules", () => {
     assert.ok(html.includes("You may use it only to meet and talk with other members, not for commercial purposes, spam, harassment or threats."));
   });
 });
+
+describe("M. Termination, effect and survival", () => {
+  test("Ending your account section", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes("<strong>Ending your account.</strong> You can delete your account any time (You → Settings → Delete account). We can suspend or end your account without notice"));
+    assert.ok(html.includes("Ending your account does not entitle you to a refund except the 3-business-day cancellation refund and any refund the law requires."));
+    assert.ok(html.includes("Your account cannot be transferred and ends if you die, unless the law says otherwise."));
+  });
+});
