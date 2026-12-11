@@ -38,7 +38,7 @@ describe("role addresses: in-app (released from held 9115e06, limited to the app
   });
   test("fraud-ban notice help line (in-app payload and email) uses safety@", () => {
     const mod = read("src/moderation.js");
-    assert.ok(mod.includes('const SAFETY_NOTICE_EMAIL = "safety@raveheart.app";'));
+    assert.ok(mod.includes("const SAFETY_NOTICE_EMAIL = contact.SAFETY_EMAIL;"));
     assert.equal(count(mod, "contactEmail: SAFETY_NOTICE_EMAIL"), 3);
     const text = require("../src/moderation").fraudNoticeText({ id: 5, username: "someone" }, "https://raveheart.app", { contactEmail: "safety@raveheart.app" }).text;
     assert.ok(text.includes("contact us at safety@raveheart.app and consider reporting it to the FTC"));
@@ -123,14 +123,14 @@ describe("leftover Gmail lines switched (Boston approved Dec 10 2026, 9:34 PM MT
   test("banned-account and paused-account messages point to safety@; notice version and text unchanged", () => {
     const ban = require("../src/ban-message");
     assert.equal(ban.BANNED_CONTACT, " If you think this is a mistake, email safety@raveheart.app.");
-    assert.ok(read("src/screening-notice.js").includes("If you think this is a mistake, email safety@raveheart.app."));
+    assert.ok(read("src/screening-notice.js").includes('If you think this is a mistake, email " + require("./contact").SAFETY_EMAIL + "."'));
     const SN = require("../src/screening-notice");
     assert.equal(SN.BASE_VERSION, "v2");
     assert.ok(!SN.TEXTS.v2.includes("@"), "the acknowledged notice text has no email address");
   });
   test("takedown form error lines use safety@; reporter emails keep the Gmail", () => {
     const t = read("src/takedown.js");
-    assert.ok(t.includes('const SAFETY_EMAIL = "safety@raveheart.app";'));
+    assert.ok(t.includes("const SAFETY_EMAIL = contact.SAFETY_EMAIL;"));
     assert.equal(count(t, '" + SAFETY_EMAIL + "'), 3);
     assert.ok(t.includes('"Questions or more details: reply to raveheart.app@gmail.com and include request #"'));
   });
@@ -140,5 +140,34 @@ describe("leftover Gmail lines switched (Boston approved Dec 10 2026, 9:34 PM MT
     assert.ok(read("src/server.js").includes('"Contact: mailto:legal@raveheart.app",'));
     assert.ok(page("accessibility.html").includes(GMAIL));
     assert.ok(!/(safety|legal|copyright)@raveheart\.app/.test(page("accessibility.html")));
+  });
+});
+
+describe("every 'If you think this is a mistake' appeal line goes to safety@ (Boston approved Dec 10 2026, 9:37 PM MT)", () => {
+  test("shared SAFETY_EMAIL constant; CONTACT_EMAIL stays the Gmail", () => {
+    const c = require("../src/contact");
+    assert.equal(c.SAFETY_EMAIL, "safety@raveheart.app");
+    assert.equal(c.CONTACT_EMAIL, GMAIL);
+  });
+  test("paused message (fraud-cases copy and screening-notice copy), banned message and takedown suspension use safety@", () => {
+    const paused = "Your account is paused while our safety team reviews a report. You can still see your account. If you think this is a mistake, email safety@raveheart.app.";
+    assert.equal(require("../src/fraud-cases").holdMessage(), paused);
+    assert.equal(require("../src/fraud-cases").holdError().error, paused);
+    assert.ok(read("src/screening-notice.js").includes('email " + require("./contact").SAFETY_EMAIL + ".";'));
+    assert.equal(require("../src/ban-message").BANNED_CONTACT, " If you think this is a mistake, email safety@raveheart.app.");
+    assert.ok(read("src/server.js").includes('takedownLib.SUSPENDED_ERROR + require("./contact").SAFETY_EMAIL + "."'));
+    assert.ok(!read("src/server.js").includes('SUSPENDED_ERROR + "raveheart.app@gmail.com."'));
+  });
+  test("no server-side appeal line still names the Gmail", () => {
+    for (const f of ["src/fraud-cases.js", "src/screening-notice.js", "src/ban-message.js", "src/takedown.js"]) {
+      for (const line of read(f).split("\n")) {
+        if (/If you think this is a mistake/.test(line)) assert.ok(!line.includes(GMAIL), f + ": " + line.trim());
+      }
+    }
+  });
+  test("FRAUD_NOTICE_WORDING variants and outgoing reporter emails are unchanged", () => {
+    const mod = read("src/moderation.js");
+    assert.ok(mod.includes("contact Raveheart customer support at \" + contactEmail"));
+    assert.ok(read("src/takedown.js").includes('"Questions or more details: reply to raveheart.app@gmail.com and include request #"'));
   });
 });
