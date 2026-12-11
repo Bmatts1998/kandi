@@ -3494,7 +3494,7 @@
     if (window.KandiTrades && KandiTrades.resumePending) {
       try { await KandiTrades.resumePending(); } catch (_) {}
     }
-    if (maybeShowAmbassadorNotice() || maybeShowPrefsCard()) render();
+    if (maybeShowAmbassadorNotice() || maybeShowPrefsCard() || maybeShowAfterDateCheckin()) render();
   }
   function applyMe(data) {
     state.me = data.user;
@@ -3508,6 +3508,7 @@
     if (data.genreCatalog) state.genreCatalog = data.genreCatalog;
     else if (data.genres) state.genreCatalog = data.genres;
     if (data.launchBanner) state.launchBanner = data.launchBanner;
+    if (data.afterDateCheckin !== undefined) state.afterDateCheckin = data.afterDateCheckin || null;
     if (state.me) setDiscoverMode(state.discoverMode || readStoredDiscoverMode(), true);
   }
   // After a refresh or re-login mid-onboarding, pick up where they left off instead of step 1.
@@ -3552,6 +3553,39 @@
   function personName(person) {
     if (!person) return "";
     return `${esc(person.name)}${person.age ? ", " + person.age : ""}${verifiedBadge(person)}${ambassadorBadge(person)}${founderBadge(person)}`;
+  }
+  // After-date check-in (Hinge style; server flag AFTER_DATE_CHECKIN, off by default). The server only sends a
+  // prompt after a Safety Buddy night or a show meetup just ended; "Report something" opens the report flow.
+  function maybeShowAfterDateCheckin() {
+    const c = state.afterDateCheckin;
+    if (!c || !state.me || state.view !== "app") return false;
+    if (state.overlay) return state.overlay.type === "afterDateCheckin";
+    state.overlay = { type: "afterDateCheckin", checkin: c };
+    return true;
+  }
+  function viewAfterDateCheckin(o) {
+    const c = (o && o.checkin) || {};
+    const where = c.type === "meetup"
+      ? (c.otherName ? "Your meetup with " + c.otherName + (c.label ? " at " + c.label : "") : (c.label ? "Your meetup at " + c.label : "Your meetup"))
+      : (c.label ? "Your Safety Buddy night at " + c.label : "Your Safety Buddy night");
+    return `<div class="overlay top-pad" data-testid="after-date-checkin"><div class="header"><div class="left"><span style="font-weight:600">Check-in</span></div></div>
+      <div class="scroll pad">
+        <div class="invite-card">
+          <p class="tiny">${esc(where)}</p>
+          <h2 class="h2" style="font-size:22px;margin-top:6px">${esc(c.prompt || "How did it go? Report anything that felt off.")}</h2>
+          <button type="button" class="btn danger" style="margin-top:18px;width:100%" data-act="after-date-report">Report something</button>
+          <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="after-date-dismiss">It went fine</button>
+          <p class="tiny" style="margin-top:12px">This is optional. In an emergency, call 911.</p>
+        </div>
+      </div></div>`;
+  }
+  async function answerAfterDateCheckin(action) {
+    const c = state.afterDateCheckin;
+    state.afterDateCheckin = null;
+    if (c && c.type && c.id) {
+      try { await api("/api/after-date-checkin/" + encodeURIComponent(c.type) + "/" + encodeURIComponent(c.id), { method: "POST", body: { action } }); } catch (_) {}
+    }
+    return c;
   }
   function maybeShowAmbassadorNotice() {
     if (!state.me || !state.me.ambassadorNotice) return false;
@@ -7880,6 +7914,7 @@
     if (o.type === "modWarning") return viewModWarning(o);
     if (o.type === "betaNotice") return viewBetaNotice(o);
     if (o.type === "misconduct") return viewMisconduct(o);
+    if (o.type === "afterDateCheckin") return viewAfterDateCheckin(o);
     if (o.type === "post") {
       const p = state.openPost || findPost(o.id);
       if (!p) return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button></div></div><div class="empty">Couldn't load this post.</div></div>`;
@@ -9631,7 +9666,7 @@
           render();
         }
         if (await maybeOpenAdmin()) return;
-        maybeShowAmbassadorNotice() || maybeShowPrefsCard();
+        maybeShowAmbassadorNotice() || maybeShowPrefsCard() || maybeShowAfterDateCheckin();
         render(); return;
       }
       if (act === "signup") {
@@ -9690,7 +9725,7 @@
         await openPendingShow();
         await openPendingMap();
         if (await maybeOpenAdmin()) return;
-        maybeShowAmbassadorNotice() || maybeShowPrefsCard();
+        maybeShowAmbassadorNotice() || maybeShowPrefsCard() || maybeShowAfterDateCheckin();
         render(); return;
       }
       if (act === "age-check-retry") {
@@ -10031,6 +10066,19 @@
         catch (_) { toast(code); }
         return;
       }
+      if (act === "after-date-dismiss") {
+        state.overlay = null;
+        render();
+        await answerAfterDateCheckin("dismiss");
+        return;
+      }
+      if (act === "after-date-report") {
+        const c = await answerAfterDateCheckin("report");
+        state.overlay = null;
+        if (c && c.otherUsername) state.drafts.misconductUser = c.otherUsername;
+        await handle("open-misconduct", { getAttribute: () => null });
+        return;
+      }
       if (act === "dismiss-ambassador-notice") {
         try { await api("/api/referral/notice-seen", { method: "POST", body: {} }); } catch (_) {}
         if (state.me) state.me.ambassadorNotice = false;
@@ -10136,7 +10184,7 @@
       if (act === "onboard-next") {
         state.cityChanging = false;
         if (state.onboardStep < 6) { state.onboardStep += 1; if (state.onboardStep === 3 && !state.events.length) await loadEvents(); render(); return; }
-        state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); await openPendingMap(); maybeShowAmbassadorNotice() || maybeShowPrefsCard(); render(); return;
+        state.view = "app"; state.tab = "home"; render(); await refreshAll(); await openPendingShow(); await openPendingMap(); maybeShowAmbassadorNotice() || maybeShowPrefsCard() || maybeShowAfterDateCheckin(); render(); return;
       }
       if (act === "city-pick") { await pickHomeCity(el.getAttribute("data-ctx") || "onboard", el.getAttribute("data-label") || ""); return; }
       if (act === "city-use-location") { await useLocationForCity(el.getAttribute("data-ctx") || "onboard"); return; }

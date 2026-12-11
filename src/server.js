@@ -74,6 +74,7 @@ const ageCheck = require("./age-check");
 const homeCity = require("./home-city");
 const californiaBlock = require("./california-block");
 const utahOnly = require("./utah-only");
+const afterDateCheckin = require("./after-date-checkin");
 const inviteOnly = require("./invite-only");
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
@@ -950,6 +951,8 @@ async function deleteAccountData(user, opts = {}) {
   try { await moderation.onAccountDeleted(user); } catch (err) { console.error("report snapshot on account delete:", err && err.message); }
   await db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM live WHERE user_id=?`).run(id);
+  // After-date check-in answers (table exists only while AFTER_DATE_CHECKIN=1; Postgres also cascades).
+  if (afterDateCheckin.enabled()) { try { await db.prepare(`DELETE FROM after_date_checkins WHERE user_id=?`).run(id); } catch (_) {} }
   await db.prepare(`DELETE FROM event_going WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM like_days WHERE user_id=?`).run(id);
   await db.prepare(`DELETE FROM rewind_days WHERE user_id=?`).run(id);
@@ -1040,6 +1043,9 @@ app.post("/api/terms/accept", auth, async (req, res) => {
   res.json({ ok: true, user: publicUser(fresh, selfBillingExtra(fresh, req)) });
 });
 
+// After-date check-in (AFTER_DATE_CHECKIN=1 only; off by default).
+afterDateCheckin.install({ app, getDb: () => db, auth });
+
 app.get("/api/me", auth, async (req, res) => {
   const going = (await db.prepare(`SELECT event_id FROM event_going WHERE user_id=?`).all(req.user.id)).map((r) => r.event_id);
   const live = await db.prepare(`SELECT * FROM live WHERE user_id=?`).get(req.user.id);
@@ -1061,6 +1067,8 @@ app.get("/api/me", auth, async (req, res) => {
     // Five-tab nav + visual cleanup for everyone (default off: only iOS build 13+ gets it).
     navV2: process.env.NAV_V2 === "1",
     launchBanner: launchBanner.publicState(),
+    // After-date check-in prompt (null unless AFTER_DATE_CHECKIN=1 and a Safety Buddy night or show meetup just ended).
+    afterDateCheckin: afterDateCheckin.enabled() ? await afterDateCheckin.pendingFor(db, req.user).catch(() => null) : null,
   });
 });
 

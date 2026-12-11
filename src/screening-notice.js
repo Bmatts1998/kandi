@@ -133,6 +133,7 @@ const EXEMPT = {
   "POST /api/password/reset": "owner's password",
   "POST /api/me/notices": "acknowledges notices (this is how the guard is satisfied)",
   "POST /api/significant-change": "Apple Significant Change result for the owner",
+  "POST /api/after-date-checkin/:type/:id": "after-date check-in answer for the owner only, no recipient (AFTER_DATE_CHECKIN)",
   "POST /api/referral/notice-seen": "owner's own notice flag",
   // Ends or avoids contact, or reports. Must always work (B.3 #30).
   "POST /api/matches/:userId/unmatch": "ends contact; must always work",
