@@ -46,3 +46,13 @@ describe("C. Record review: no routine screening, reserved right to check record
     assert.ok(!html.includes("We do not run criminal background checks"));
   });
 });
+
+describe("D. False-report warning", () => {
+  const S = "False, malicious or biased reports are not allowed and can lead to removal of your account.";
+  test("on /safety and /acceptable-use", () => {
+    assert.ok(readPublic("safety.html").includes(S));
+    const aup = readPublic("acceptable-use.html");
+    assert.ok(aup.includes(S));
+    assert.ok(aup.includes("<p>Last updated December 10, 2026. This Acceptable Use Policy"));
+  });
+});
