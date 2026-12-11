@@ -255,7 +255,9 @@ describe("V. Privacy rights, sensitive info, safety/legal sharing, business tran
     assert.ok(html.includes("<strong>Safety and legal sharing.</strong> We may share information when we believe in good faith"));
     assert.ok(html.includes("<strong>If our business changes.</strong> If Raveheart LLC is involved in a merger, acquisition, financing or sale of assets"));
     assert.ok(!/45 days/.test(html));
-    assert.ok(!html.includes("encryption in transit and at rest"));
+    assert.ok(!html.includes("encryption in transit and at rest"), "the audit's unverified wording is not used");
+    // (f) published after SSE-B2 default encryption and the staff access log were confirmed live (Dec 10 2026).
+    assert.ok(html.includes("<strong>Security.</strong> We protect your information in transit with HTTPS. The photos, videos and other files you upload are kept in our database or in cloud storage, and both are encrypted at rest (AES-256) by our providers. We record each time our team opens member data, reports or selfies, and only team staff accounts can open them."));
   });
 });
 
