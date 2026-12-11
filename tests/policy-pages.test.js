@@ -160,6 +160,7 @@ describe("policy page routes are public HTML, not the app shell", () => {
     ["/law-enforcement", "Law Enforcement Guide"],
     ["/support", "Support"],
     ["/consumer-health-data", "Consumer Health Data Privacy Policy"],
+    ["/security", "Security"],
   ];
 
   for (const [pathName, heading] of routes) {
@@ -171,4 +172,23 @@ describe("policy page routes are public HTML, not the app shell", () => {
       assert.doesNotMatch(html, /Raveheart — Rave friends &amp; dating/);
     });
   }
+});
+
+describe("X. /.well-known/security.txt (RFC 9116)", () => {
+  let srv;
+  before(async () => { srv = startServer(); await srv.ready; });
+  after(() => { if (srv) srv.stop(); });
+  test("served as text/plain with Contact, Expires under a year out, Policy and Canonical", async () => {
+    for (const p of ["/.well-known/security.txt", "/security.txt"]) {
+      const res = await fetch(srv.base + p);
+      assert.strictEqual(res.status, 200, p);
+      assert.match(res.headers.get("content-type") || "", /^text\/plain/);
+      const txt = await res.text();
+      assert.match(txt, /^Contact: mailto:raveheart\.app@gmail\.com$/m);
+      assert.match(txt, /^Policy: https:\/\/raveheart\.app\/security$/m);
+      assert.match(txt, /^Canonical: https:\/\/raveheart\.app\/\.well-known\/security\.txt$/m);
+      const exp = Date.parse(/^Expires: (.+)$/m.exec(txt)[1]);
+      assert.ok(exp > Date.parse("2026-12-10") && exp - Date.parse("2026-12-10") < 366 * 864e5);
+    }
+  });
 });

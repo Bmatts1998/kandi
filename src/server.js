@@ -2750,6 +2750,19 @@ app.get("/api/health/deep", async (_req, res) => {
   const body = { ok: Boolean(dbStatus && dbStatus.ok), name: "kandi", db: dbStatus };
   res.status(body.ok ? 200 : 503).json(body);
 });
+// RFC 9116 security contact (Dec 10 2026). Expires must be under a year out; renew it before then.
+const SECURITY_TXT = [
+  "Contact: mailto:raveheart.app@gmail.com",
+  "Expires: 2027-12-01T00:00:00.000Z",
+  "Preferred-Languages: en",
+  "Canonical: https://raveheart.app/.well-known/security.txt",
+  "Policy: https://raveheart.app/security",
+  "",
+].join("\n");
+app.get(["/.well-known/security.txt", "/security.txt"], (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.type("text/plain").send(SECURITY_TXT);
+});
 app.get("/healthz", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.type("text").send("ok");

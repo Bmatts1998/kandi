@@ -269,3 +269,14 @@ describe("W. /law-enforcement verification, custodian declaration, service", () 
     assert.equal((html.match(/<h2>Requests from outside the United States<\/h2>/g) || []).length, 1);
   });
 });
+
+describe("X. /security page", () => {
+  test("vulnerability reporting copy without the legal-action promise", () => {
+    const html = readPublic("security.html");
+    assert.ok(html.includes("<h1>Security</h1>"));
+    assert.ok(html.includes("If you believe you’ve found a security issue, email"));
+    assert.ok(html.includes("Please don’t access other members’ data, run denial-of-service tests or use automated scanners, and give us a reasonable time to fix before you share details."));
+    assert.doesNotMatch(html, /legal action|at rest/i);
+    assert.equal(require("../src/policy-pages").PAGES["/security"], "security.html");
+  });
+});

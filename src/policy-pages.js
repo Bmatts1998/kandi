@@ -29,6 +29,7 @@ const PAGES = {
   "/copyright": "copyright.html",
   "/delete-account": "delete-account.html",
   "/consumer-health-data": "consumer-health-data.html",
+  "/security": "security.html",
 };
 const PATHS = [];
 for (const p of Object.keys(PAGES)) { PATHS.push(p); PATHS.push(p + ".html"); }
