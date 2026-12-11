@@ -173,7 +173,7 @@ describe("M. Termination, effect and survival", () => {
   test("Ending your account section", () => {
     const html = readPublic("terms.html");
     assert.ok(html.includes("<strong>Ending your account.</strong> You can delete your account any time (You → Settings → Delete account). We can suspend or end your account without notice"));
-    assert.ok(html.includes("Ending your account does not entitle you to a refund except the 3-business-day cancellation refund and any refund the law requires."));
+    assert.ok(html.includes("Ending your account does not entitle you to a refund except the 3-business-day refund, the death and disability refund in our <a href=\"/refund-policy\">Refund Policy</a>, and any refund the law requires."));
     assert.ok(html.includes("Your account cannot be transferred and ends if you die, unless the law says otherwise."));
   });
 });
@@ -337,5 +337,11 @@ describe("(b) In-app SAFETY_SECTIONS carry the /safety pickup tip, Before you me
     assert.ok(app.includes('{ h: "At the show or the date", items: ['));
     assert.ok(app.includes('{ h: "Sextortion", items: ['));
     assert.ok(app.includes('"Never agree to be picked up at your home.",'));
+  });
+});
+
+describe("(c) Terms termination refund line", () => {
+  test("names the 3-business-day refund, the Refund Policy death/disability refund, and legal refunds", () => {
+    assert.ok(readPublic("terms.html").includes('Ending your account does not entitle you to a refund except the 3-business-day refund, the death and disability refund in our <a href="/refund-policy">Refund Policy</a>, and any refund the law requires.'));
   });
 });
