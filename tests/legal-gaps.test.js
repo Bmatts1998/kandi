@@ -42,8 +42,8 @@ describe("C. Record review: no routine screening, reserved right to check record
   });
   test("Terms replace the flat no-screening line", () => {
     const html = readPublic("terms.html");
-    assert.ok(html.includes("We do not routinely run criminal background checks, sex-offender registry checks, or other screening of our members, but we may check public records and sex-offender registries at any time, including after a report."));
-    assert.ok(!html.includes("We do not run criminal background checks"));
+    assert.ok(html.includes("We do not routinely run criminal background checks, sex-offender registry checks, or other screening of our members, but we may check public records and sex-offender registries at any time, including after a report.".toUpperCase())); // bold capitals since P
+    assert.ok(!/We do not run criminal background checks/i.test(html));
   });
 });
 
@@ -196,5 +196,18 @@ describe("O. Eligibility add-ons", () => {
     assert.ok(html.includes("you are not on a U.S. government list of people we may not do business with."));
     assert.ok(html.includes("You may not share your account or use anyone else’s.</p>"));
     assert.ok(html.indexOf('id="eligibility-more"') > html.indexOf('class="eligibility-list"'));
+  });
+});
+
+describe("P. Conspicuous disclaimers; duplicate No warranty removed", () => {
+  const html = readPublic("terms.html");
+  test("No warranty section is gone; Disclaimer of warranties stays", () => {
+    assert.ok(!html.includes("<h2>No warranty</h2>"));
+    assert.ok(html.includes("<h2>Disclaimer of warranties</h2>"));
+  });
+  test("disclaimer, liability and no-screening paragraphs are bold capitals with the text unchanged", () => {
+    for (const t of ["RAVEHEART IS PROVIDED “AS IS” AND “AS AVAILABLE.”", "TO THE FULLEST EXTENT THE LAW ALLOWS, WE DISCLAIM ALL WARRANTIES", "OUR TOTAL LIABILITY TO YOU FOR ANY CLAIM RELATED TO THE APP OR THESE TERMS IS LIMITED TO THE GREATER OF (A) THE AMOUNT YOU PAID RAVEHEART LLC IN THE 12 MONTHS BEFORE THE CLAIM OR (B) $100.", "RAVEHEART IS A PLACE TO MEET OTHER PEOPLE."]) assert.ok(html.includes(t), t);
+    assert.ok(html.includes("WE ARE NOT RESPONSIBLE FOR THE CONDUCT, IDENTITY, HEALTH, INTENTIONS OR TRUTHFULNESS OF ANY MEMBER, ONLINE OR IN PERSON.</strong></p>"));
+    assert.equal((html.match(/<p class="conspicuous"><strong>/g) || []).length, 6);
   });
 });
