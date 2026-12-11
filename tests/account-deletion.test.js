@@ -160,7 +160,7 @@ describe("/delete-account page", () => {
     const h = readPublic("terms.html");
     assert.match(h, /Safety Buddy lets you pick up to 20 people to look out for you for a night\./);
     assert.doesNotMatch(h, /pick one person/);
-    assert.match(h, /Last updated December 9, 2026\./);
+    assert.match(h, /Last updated December 10, 2026\./);
   });
 
   test("the page lists the ban blocklist, the group handover and the banned-account note", () => {

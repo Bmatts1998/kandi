@@ -1,0 +1,19 @@
+"use strict";
+// Legal re-check fixes (Boston approved Dec 10 2026, 8:12 PM MT): one describe block per item.
+const { describe, test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+function readPublic(name) { return fs.readFileSync(path.join(__dirname, "..", "public", name), "utf8"); }
+
+describe("A. Terms: federal sexual assault and harassment carve-out", () => {
+  const html = readPublic("terms.html");
+  test("one carve-out sentence in Dispute resolution names the Act and 9 U.S.C. 401–402", () => {
+    assert.ok(html.includes("If your dispute is a sexual assault dispute or a sexual harassment dispute under the Ending Forced Arbitration of Sexual Assault and Sexual Harassment Act (9 U.S.C. 401–402), you may elect to bring it in court instead, and at your election the arbitration agreement, the class and joint-action waiver, and the informal-dispute and 30-day notice steps in this section will not apply to that dispute."));
+    const dr = html.indexOf("<h2>Dispute resolution</h2>");
+    const gl = html.indexOf("<h2>Governing law</h2>");
+    const at = html.indexOf('id="sexual-assault-harassment-carve-out"');
+    assert.ok(dr > 0 && at > dr && at < gl);
+  });
+});

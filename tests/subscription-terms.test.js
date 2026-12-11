@@ -533,7 +533,7 @@ describe("5. paywall Privacy link, /terms and /pricing wording", () => {
     const html = fs.readFileSync(path.join(__dirname, "..", "public", "terms.html"), "utf8");
     assert.ok(html.includes("We email you at least 7 days before a free trial ends and again at least 3 days before it ends, 30 to 60 days before a 3-month, 6-month, or yearly plan renews, and at least once a year for every plan."));
     assert.doesNotMatch(html, /free trial longer than a month/);
-    assert.match(html, /Last updated December 9, 2026\./);
+    assert.match(html, /Last updated December 10, 2026\./);
     assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-09");
   });
 
