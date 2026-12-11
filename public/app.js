@@ -5145,7 +5145,20 @@
       "Stop talking to anyone who pressures you for personal or financial information, or tries to trick you into revealing it.",
       "If you meet in person, tell a family member or friend where you're going and when you plan to be back.",
       "Use your own transportation to and from the meetup, and meet in a public place with lots of people around.",
+      "Never agree to be picked up at your home.",
       "Block and report any member who is suspicious, offensive, harassing, threatening, or fraudulent, or who asks for money or tries to sell you something.",
+    ] },
+    { h: "Before you meet", items: [
+      "Take your time. A phone or video call first can help you spot red flags. Ask questions. Don’t feel rushed to meet or to move to another app. Keep chatting in Raveheart while you get to know someone, because scammers often push you to text or another app right away.",
+      "Meet in public and stay in public. Never go to your date’s home or any private place, and don’t invite them to yours. If someone pressures you to go somewhere private, leave.",
+      "Plan your night. Charge your phone. Tell a friend where you’re going and when you’ll be back. Use Safety Buddy or share your location with someone you trust.",
+      "Watch for scams. Be wary of anyone who is always “overseas” or unable to meet or talk by video, or who pushes you toward investments, crypto or a website. Never send money or share financial details.",
+      "Under 18. If you think someone is under 18, report them in the app right away (reason: Under 18).",
+    ] },
+    { h: "At the show or the date", items: [
+      "Know your limits. Alcohol and drugs change your judgment and your ability to say no. If someone pushes you to use more than you want, say no and leave. Only take drinks you saw poured or served by staff, keep them in sight, and keep an eye on friends’ drinks too. Many drugs used to facilitate assault have no taste, color or smell. If you feel suddenly ill, dizzy or confused, get to security or medical staff and a friend you trust.",
+      "If you feel uncomfortable, leave. It’s okay to end a date early. At a venue, ask security, a bartender or medical staff for help. Call 911 in an emergency.",
+      "Consent. Every sexual act needs clear, ongoing consent. Anyone can change their mind at any time. Someone who is drunk or high may not be able to consent. If you choose to be sexually active, get tested regularly and talk about protection and testing before you are intimate.",
     ] },
     { h: "Protecting Yourself from Sexual Assault and Dating Violence", items: [
       "Sexual contact without the other person's consent is a crime and can be prosecuted.",
@@ -5156,6 +5169,9 @@
     { h: "Protecting Yourself from Financial Crimes", items: [
       "Never send money to someone you met on Raveheart, especially by wire transfer, gift card, crypto, or a payment app, even if they say it's an emergency.",
       "If you are the victim of a financial crime through someone you met here, report it to Raveheart, your bank, reportfraud.ftc.gov, ic3.gov, and local police.",
+    ] },
+    { h: "Sextortion", items: [
+      "Someone is threatening to share your private photos? Don’t pay and don’t send more. Stop replying, screenshot the messages and profile, and report them in the app. You can also report to the FBI at ic3.gov and to your local police. If you’re 17 or under or the image shows someone under 18, report to NCMEC at CyberTipline.org. Report any image already shared without your consent at raveheart.app/report-image.",
     ] },
     { h: "Report misconduct", items: [
       "In the app: tap ⋯ on a profile or chat and choose Report. You can also report a single message, photo, or post.",

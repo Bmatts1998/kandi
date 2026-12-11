@@ -317,3 +317,25 @@ describe("(a) In-app screening notice v2 matches /safety item C", () => {
     assert.ok(SN.TEXTS.v1.includes("We don't run criminal record or sex offender registry checks on anyone"), "v1 kept for old audit hashes");
   });
 });
+
+describe("(b) In-app SAFETY_SECTIONS carry the /safety pickup tip, Before you meet, At the show or the date and sextortion text", () => {
+  const strip = (x) => x.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim();
+  const safety = readPublic("safety.html");
+  const app = readPublic("app.js");
+  const items = (id) => {
+    const i = safety.indexOf(`id="${id}"`);
+    const j = safety.indexOf("<h2", i + 10);
+    return [...safety.slice(i, j).matchAll(/<(?:li|p)>([\s\S]*?)<\/(?:li|p)>/g)].map((m) => strip(m[1]));
+  };
+  test("every /safety line of those sections appears verbatim in app.js", () => {
+    for (const id of ["before-you-meet", "at-the-show-or-the-date", "sextortion"]) {
+      const list = items(id);
+      assert.ok(list.length >= 1, id);
+      for (const t of list) assert.ok(app.includes(JSON.stringify(t).slice(1, -1)) || app.includes(t), id + ": " + t.slice(0, 50));
+    }
+    assert.ok(app.includes('{ h: "Before you meet", items: ['));
+    assert.ok(app.includes('{ h: "At the show or the date", items: ['));
+    assert.ok(app.includes('{ h: "Sextortion", items: ['));
+    assert.ok(app.includes('"Never agree to be picked up at your home.",'));
+  });
+});
