@@ -227,3 +227,12 @@ describe("Q. AUP prohibited content additions", () => {
     assert.ok(!/email, home address, payment-app/.test(html));
   });
 });
+
+describe("S. /safety tips: Before you meet, At the show or the date", () => {
+  test("new sections with the approved tips", () => {
+    const html = readPublic("safety.html");
+    assert.ok(html.includes('<h2 id="before-you-meet">Before you meet</h2>'));
+    assert.ok(html.includes('<h2 id="at-the-show-or-the-date">At the show or the date</h2>'));
+    for (const t of ["<strong>Take your time.</strong> A phone or video call first can help you spot red flags.", "<strong>Meet in public and stay in public.</strong>", "<strong>Plan your night.</strong> Charge your phone.", "<strong>Know your limits.</strong> Alcohol and drugs change your judgment and your ability to say no.", "Many drugs used to facilitate assault have no taste, color or smell.", "<strong>If you feel uncomfortable, leave.</strong>", "<strong>Consent.</strong> Every sexual act needs clear, ongoing consent.", "<strong>Watch for scams.</strong>", "<strong>Under 18.</strong> If you think someone is under 18, report them in the app right away (reason: Under 18)."]) assert.ok(html.includes(t), t);
+  });
+});
