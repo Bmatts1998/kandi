@@ -45,7 +45,7 @@ function client(base) {
 }
 
 function signupBody(username, email) {
-  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email };
+  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email };
 }
 
 describe("email helpers", () => {

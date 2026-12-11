@@ -41,19 +41,19 @@ describe("required birthdate at sign-up", () => {
 
   test("rejects a missing or under-18 birthday and computes age from DOB", async () => {
     const call = client(srv.base);
-    let r = await call("POST", "/api/signup", { username: "nodob1", password: "test-pass-123", name: "No Dob", age: 25, acceptedTerms: true, homeLocation: "Provo, UT", email: "nodob1@example.com", meetIntent: "both" });
+    let r = await call("POST", "/api/signup", { username: "nodob1", password: "test-pass-123", name: "No Dob", age: 25, zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: "nodob1@example.com", meetIntent: "both" });
     assert.equal(r.status, 400);
     assert.match(r.data.error, /date of birth/i);
 
-    r = await call("POST", "/api/signup", { username: "young1", password: "test-pass-123", name: "Young", age: 25, dateOfBirth: "2015-06-01", acceptedTerms: true, homeLocation: "Provo, UT", email: "young1@example.com", meetIntent: "both" });
+    r = await call("POST", "/api/signup", { username: "young1", password: "test-pass-123", name: "Young", age: 25, dateOfBirth: "2015-06-01", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: "young1@example.com", meetIntent: "both" });
     assert.equal(r.status, 400);
     assert.match(r.data.error, /18/);
 
-    r = await call("POST", "/api/signup", { username: "mismatch1", password: "test-pass-123", name: "Mismatch", age: 40, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "mismatch1@example.com", meetIntent: "both" });
+    r = await call("POST", "/api/signup", { username: "mismatch1", password: "test-pass-123", name: "Mismatch", age: 40, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: "mismatch1@example.com", meetIntent: "both" });
     assert.equal(r.status, 400);
     assert.match(r.data.error, /match/i);
 
-    r = await call("POST", "/api/signup", { username: "adult1", password: "test-pass-123", name: "Adult", dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "adult1@example.com", meetIntent: "both" });
+    r = await call("POST", "/api/signup", { username: "adult1", password: "test-pass-123", name: "Adult", dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: "adult1@example.com", meetIntent: "both" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.user.dateOfBirth, "2001-01-15");
     assert.equal(r.data.user.age, 25);

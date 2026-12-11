@@ -9,6 +9,13 @@ const homeCity = require("./home-city");
 const UTAH_ONLY_MESSAGE = core.UTAH_ONLY_MESSAGE;
 const UTAH_ONLY_CODE = "utah_only";
 const PICK_MESSAGE = core.PICK_MESSAGE;
+const UTAH_ZIP_MESSAGE = core.UTAH_ZIP_MESSAGE;
+const ZIP_FORMAT_MESSAGE = core.ZIP_FORMAT_MESSAGE;
+
+// Signup zip (Dec 10 2026): { status: "utah" | "not_utah" | "invalid", value: "84601" }.
+function checkZip(input) {
+  return core.utahZipCheck(input);
+}
 
 function checkLocation(input) {
   return core.utahCheck(homeCity.getIndex(), input);
@@ -35,4 +42,4 @@ function checkChange(input, saved) {
   return { ok: false, status: 400, body: { error: PICK_MESSAGE, field: "homeLocation" } };
 }
 
-module.exports = { UTAH_ONLY_MESSAGE, UTAH_ONLY_CODE, PICK_MESSAGE, checkLocation, checkChange, sameAsSaved };
+module.exports = { UTAH_ONLY_MESSAGE, UTAH_ONLY_CODE, PICK_MESSAGE, UTAH_ZIP_MESSAGE, ZIP_FORMAT_MESSAGE, checkLocation, checkChange, sameAsSaved, checkZip };

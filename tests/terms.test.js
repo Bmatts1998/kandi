@@ -59,7 +59,7 @@ function signupBody(username, extra) {
     password: "test-pass-123",
     name: "Tester",
     age: 25, dateOfBirth: "2001-01-15",
-    acceptedTerms: true, homeLocation: "Provo, UT",
+    zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT",
     email: username + "@example.com",
     meetIntent: "both",
   }, extra || {});
@@ -80,9 +80,9 @@ describe("terms acceptance", () => {
   test("sign-up is rejected without agreeing to the terms", async () => {
     const call = client(srv.base);
     for (const body of [
-      signupBody("noterms1", { acceptedTerms: undefined }),
-      signupBody("noterms2", { acceptedTerms: false }),
-      signupBody("noterms3", { acceptedTerms: "no" }),
+      signupBody("noterms1", { zip: "84601", acceptedTerms: undefined }),
+      signupBody("noterms2", { zip: "84601", acceptedTerms: false }),
+      signupBody("noterms3", { zip: "84601", acceptedTerms: "no" }),
     ]) {
       delete body.acceptedTerms;
       if (body.username === "noterms2") body.acceptedTerms = false;
@@ -153,7 +153,7 @@ describe("terms acceptance", () => {
     assert.match(String(noAgree.data.error || ""), /Terms of Service/i);
 
     const ok = client(srv.base);
-    const r = await ok("POST", "/api/claim", { token, password: "test-pass-123", age: 21, dateOfBirth: "2005-01-15", acceptedTerms: true });
+    const r = await ok("POST", "/api/claim", { token, password: "test-pass-123", age: 21, dateOfBirth: "2005-01-15", zip: "84601", acceptedTerms: true });
     assert.strictEqual(r.status, 200, JSON.stringify(r.data));
 
     const me = await ok("GET", "/api/me");

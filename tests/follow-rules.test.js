@@ -40,7 +40,7 @@ describe("follow rules", () => {
   }
   async function signup(name) {
     const c = client();
-    const r = await c("POST", "/api/signup", { username: name, password: "pass-12345", name: "N " + name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: name + "@example.com" });
+    const r = await c("POST", "/api/signup", { username: name, password: "pass-12345", name: "N " + name, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: name + "@example.com" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     return { c, id: r.data.user.id };
   }

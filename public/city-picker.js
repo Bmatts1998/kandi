@@ -196,5 +196,19 @@
     return { city: pick, miles: pickD, label: label(pick) };
   }
 
-  return { STATES, POPULAR, fold, stateCode, splitQuery, makeIndex, lookup, search, normalize, nearest, distanceMiles, label, MAX_LEN, utahCheck, UTAH_ONLY_MESSAGE, PICK_MESSAGE };
+  // ---- Utah-only zip gate (Boston, Dec 10 2026, legal re-check #16) ----
+  // Texas, Illinois, New York and Utah define their member by the zip given at registration, so signup
+  // requires a 5-digit zip (ZIP+4 accepted) and only Utah zips (USPS 840xx to 847xx) can finish.
+  const UTAH_ZIP_MESSAGE = "Raveheart is Utah-only for now. Enter a Utah zip code to sign up.";
+  const ZIP_FORMAT_MESSAGE = "Enter your 5-digit zip code.";
+  function utahZipCheck(input) {
+    const raw = String(input == null ? "" : input).trim();
+    const m = /^(\d{5})(?:-?\d{4})?$/.exec(raw);
+    if (!m) return { status: "invalid", value: "" };
+    const zip = m[1];
+    const p3 = Number(zip.slice(0, 3));
+    return { status: p3 >= 840 && p3 <= 847 ? "utah" : "not_utah", value: zip };
+  }
+
+  return { STATES, POPULAR, fold, stateCode, splitQuery, makeIndex, lookup, search, normalize, nearest, distanceMiles, label, MAX_LEN, utahCheck, UTAH_ONLY_MESSAGE, PICK_MESSAGE, utahZipCheck, UTAH_ZIP_MESSAGE, ZIP_FORMAT_MESSAGE };
 });

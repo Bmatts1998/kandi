@@ -59,7 +59,7 @@ function client(base) {
 
 async function signup(base, username) {
   const c = client(base);
-  const r = await c("POST", "/api/signup", { username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" });
+  const r = await c("POST", "/api/signup", { username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return { c, id: r.data.user.id, username, signup: r.data };
 }
@@ -375,7 +375,7 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     const info = run(srv.sqlite, "INSERT INTO users (username,password_hash,name,age,email,needs_profile) VALUES (?,?,?,?,?,1)", "tgclaim", "!", "Claim", 21, "tgclaim@example.com");
     run(srv.sqlite, "INSERT INTO setup_tokens (token_hash, user_id, expires_at) VALUES (?,?,?)", tokenHash, Number(info.lastInsertRowid), new Date(Date.now() + 3600000).toISOString());
     const c = client(srv.base);
-    const r = await c("POST", "/api/claim", { token, password: "test-pass-123", age: 21, dateOfBirth: "2005-01-15", acceptedTerms: true });
+    const r = await c("POST", "/api/claim", { token, password: "test-pass-123", age: 21, dateOfBirth: "2005-01-15", zip: "84601", acceptedTerms: true });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const me = await c("GET", "/api/me");
     assert.equal(me.data.user.termsVersion, "2026-12-09");

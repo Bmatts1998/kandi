@@ -227,7 +227,7 @@ describe("profile save keeps a stored 'hookup' Open to value", () => {
       return { status: res.status, data: await res.json().catch(() => ({})) };
     }
     const u = "copyw" + Math.floor(Math.random() * 1e6);
-    const s = await call("POST", "/api/signup", { username: u, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: u + "@example.com", meetIntent: "both" });
+    const s = await call("POST", "/api/signup", { username: u, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: u + "@example.com", meetIntent: "both" });
     assert.ok(s.status < 300, JSON.stringify(s.data));
     const r = await call("PUT", "/api/me", { name: "Tester Two", looking: ["friends", "hookup"] });
     assert.strictEqual(r.status, 200, JSON.stringify(r.data));

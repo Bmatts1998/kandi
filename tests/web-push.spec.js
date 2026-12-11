@@ -14,7 +14,7 @@ const CHROME = process.env.KANDI_CHROMIUM || "/home/box/.cache/ms-playwright/chr
 const TEST_PUB = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
 async function signup(request, username, name) {
-  const res = await request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"] } });
+  const res = await request.post("/api/signup", { data: { username, email: username + "@example.com", password: "qa-pass-1234", name, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"] } });
   expect(res.ok(), await res.text()).toBeTruthy();
   const put = await request.put("/api/me", { data: { vibes: ["dubstep"], looking: ["friends"], meetIntent: "both", prompts: [{ id: "p1", q: "My go-to set is...", a: "Loud." }] } });
   expect(put.ok(), await put.text()).toBeTruthy();

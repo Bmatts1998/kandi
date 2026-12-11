@@ -38,6 +38,7 @@ async function fillSignupExceptCity(page, u) {
   await page.locator("#f-dob").fill("2000-01-15");
   await page.locator('[data-act="pick-iam"]').first().click();
   await page.locator('[data-act="pick-showme"]').first().click();
+  await page.locator("#f-zip").fill("84601");
   await page.locator("#f-email").fill(u + "@example.com");
   await page.locator("#f-user").fill(u);
   await page.locator("#f-pass").fill("test-pass-123");
@@ -47,7 +48,7 @@ async function fillSignupExceptCity(page, u) {
 async function apiSignup(page, username, loc) {
   const res = await page.request.post("/api/signup", { data: {
     username, email: username + "@example.com", password: "qa-pass-1234", name: "Utah QA", age: 26, dateOfBirth: "2000-01-15",
-    acceptedTerms: true, homeLocation: loc || "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
+    zip: "84601", acceptedTerms: true, homeLocation: loc || "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
   } });
   expect(res.ok(), await res.text()).toBeTruthy();
   const put = await page.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], prompts: [{ id: "p1", q: "My go-to set is...", a: "Warehouse nights" }] } });
@@ -93,7 +94,7 @@ test("signup: a non-Utah city is refused with the Utah message, nothing is creat
 
 test("signup: the server refuses a non-Utah location even if the app is bypassed", async ({ page }) => {
   const u = "ut_api_" + (Date.now() % 100000);
-  const res = await page.request.post("/api/signup", { data: { username: u, email: u + "@example.com", password: "test-pass-123", name: "Utah QA", age: 26, dateOfBirth: "2000-01-15", acceptedTerms: true, homeLocation: "Los Angeles, CA", gender: "female", interestedIn: ["everyone"], meetIntent: "both" } });
+  const res = await page.request.post("/api/signup", { data: { username: u, email: u + "@example.com", password: "test-pass-123", name: "Utah QA", age: 26, dateOfBirth: "2000-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Los Angeles, CA", gender: "female", interestedIn: ["everyone"], meetIntent: "both" } });
   expect(res.status(), await res.text()).toBe(403);
   const body = await res.json();
   expect(body.error).toBe(MSG);

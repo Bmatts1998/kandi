@@ -52,7 +52,7 @@ function client(base) {
 }
 
 function signupBody(username, name) {
-  return { username, password: "test-pass-123", name: name || "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" };
+  return { username, password: "test-pass-123", name: name || "Tester", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" };
 }
 
 
@@ -113,7 +113,7 @@ describe("home city API", () => {
 
   test("sign-up step saves a validated city; Edit Profile keeps working", async () => {
     const call = client(srv.base);
-    const su = await call("POST", "/api/signup", { username: "cityqa", password: "test-pass-123", name: "City QA", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "cityqa@example.com", meetIntent: "both" });
+    const su = await call("POST", "/api/signup", { username: "cityqa", password: "test-pass-123", name: "City QA", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: "cityqa@example.com", meetIntent: "both" });
     assert.strictEqual(su.status, 200, JSON.stringify(su.data));
     assert.strictEqual(su.data.user.homeLocation, "Provo, UT");
 
@@ -139,7 +139,7 @@ describe("home city API", () => {
 
   test("sign-up body city is canonicalized", async () => {
     const a = client(srv.base);
-    const su = await a("POST", "/api/signup", { username: "cityqb", password: "test-pass-123", name: "City QB", age: 26, dateOfBirth: "2000-01-15", acceptedTerms: true, email: "cityqb@example.com", meetIntent: "both", homeLocation: "provo, utah" });
+    const su = await a("POST", "/api/signup", { username: "cityqb", password: "test-pass-123", name: "City QB", age: 26, dateOfBirth: "2000-01-15", zip: "84601", acceptedTerms: true, email: "cityqb@example.com", meetIntent: "both", homeLocation: "provo, utah" });
     assert.strictEqual(su.status, 200, JSON.stringify(su.data));
     assert.strictEqual(su.data.user.homeLocation, "Provo, UT");
   });

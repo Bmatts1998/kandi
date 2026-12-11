@@ -66,7 +66,7 @@ async function signup(base, username) {
   const c = client(base);
   const r = await c("POST", "/api/signup", {
     username, password: "test-pass-123", name: "Del " + username, age: 25, dateOfBirth: "2001-01-15",
-    acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both",
+    zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both",
   });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return { c, id: Number(r.data.user.id), username };
@@ -481,7 +481,7 @@ describe("ban bypass, group handover and leftovers over HTTP", () => {
   });
 
   test("signup with a banned email or username gets one generic refusal; fresh details work", async () => {
-    const body = (o) => ({ password: "test-pass-123", name: "Re Join", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both", ...o });
+    const body = (o) => ({ password: "test-pass-123", name: "Re Join", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both", ...o });
     const c = client(srv.base);
     const sameName = await c("POST", "/api/signup", body({ username: "bl_target", email: "other_new@example.com" }));
     const sameEmail = await c("POST", "/api/signup", body({ username: "bl_brand_new", email: "BL_Target@Example.com" }));
@@ -624,7 +624,7 @@ describe("unban removes the member from the ban blocklist (Boston, Dec 9 2026)",
     const n = raw.prepare(`SELECT 1 x FROM ban_blocklist WHERE kind='username' AND hash=?`).get(banBlocklist.hashOf("username", u.username, env));
     return Boolean(e) && Boolean(n);
   });
-  const signupBody = (username, email) => ({ username, email, password: "test-pass-123", name: "Un " + username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both" });
+  const signupBody = (username, email) => ({ username, email, password: "test-pass-123", name: "Un " + username, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both" });
 
   test("removeBan (unit): drops both hashes, leaves others, safe twice and without a secret", async () => {
     banBlocklist.resetForTests();

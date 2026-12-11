@@ -1263,6 +1263,7 @@ async function migrateFounding(db) {
   const cols = [
     ["date_of_birth", "TEXT"],
     ["home_location", "TEXT"],
+    ["signup_zip", "TEXT"], // Utah-only zip gate (Dec 10 2026): zip typed at signup; null for earlier members
     ["is_founder", "INTEGER DEFAULT 0"],
     ["founding_number", "INTEGER"],
     ["plus_until", "TEXT"],

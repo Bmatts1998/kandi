@@ -71,7 +71,7 @@ function client(base) {
 
 async function signup(base, username, extra) {
   const c = client(base);
-  const r = await c("POST", "/api/signup", Object.assign({ username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" }, extra || {}));
+  const r = await c("POST", "/api/signup", Object.assign({ username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" }, extra || {}));
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return { c, id: r.data.user.id, username };
 }
@@ -517,7 +517,7 @@ describe("server: CHAT_MEDIA_SCAN off, word-list prompts, slur blocks", () => {
 
   test("slurs are hard-blocked in usernames, display names and bios", async () => {
     const c = client(srv.base);
-    const base = { password: "test-pass-123", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both" };
+    const base = { password: "test-pass-123", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "both" };
     const u1 = await c("POST", "/api/signup", Object.assign({}, base, { username: "xniggerx", name: "Sam", email: "s1@example.com" }));
     assert.equal(u1.status, 400);
     assert.equal(u1.data.error, "That username isn't allowed on Raveheart. Please pick another one.");

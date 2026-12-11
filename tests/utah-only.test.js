@@ -45,7 +45,7 @@ function client(base) {
 }
 
 function signupBody(username, extra) {
-  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", ...(extra || {}) };
+  return { username, password: "test-pass-123", name: "Tester", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", ...(extra || {}) };
 }
 
 describe("Utah location recognition (unit)", () => {
@@ -207,5 +207,68 @@ describe("Utah-only (server)", () => {
     r = await call("PUT", "/api/me", { homeLocation: "Lehi, UT" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.user.homeLocation, "Lehi, UT");
+  });
+});
+
+describe("Utah-only zip gate at signup (Dec 10 2026)", () => {
+  let srv;
+  before(async () => { srv = startServer(); await srv.ready; });
+  after(() => srv && srv.stop());
+  const ZIP_MSG = "Raveheart is Utah-only for now. Enter a Utah zip code to sign up.";
+  const zipOf = (username) => {
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(srv.dbFile);
+    const row = db.prepare("SELECT signup_zip FROM users WHERE lower(username)=?").get(username);
+    db.close();
+    return row;
+  };
+
+  test("missing or malformed zip is refused before any account is created", async () => {
+    const call = client(srv.base);
+    for (const zip of [undefined, "", "8460", "abcde"]) {
+      const body = signupBody("zip_missing");
+      if (zip === undefined) delete body.zip; else body.zip = zip;
+      const r = await call("POST", "/api/signup", body);
+      assert.equal(r.status, 400, JSON.stringify(r.data));
+      assert.equal(r.data.error, "Enter your 5-digit zip code.");
+      assert.equal(r.data.field, "zip");
+    }
+    assert.equal(zipOf("zip_missing"), undefined);
+  });
+
+  test("a zip outside Utah is refused with the Utah-only message, even with a Utah city", async () => {
+    const call = client(srv.base);
+    for (const zip of ["90210", "83702", "89101", "10001"]) {
+      const r = await call("POST", "/api/signup", signupBody("zip_out", { zip }));
+      assert.equal(r.status, 403, JSON.stringify(r.data));
+      assert.equal(r.data.error, ZIP_MSG);
+      assert.equal(r.data.code, "utah_only");
+      assert.equal(r.data.field, "zip");
+    }
+    assert.equal(zipOf("zip_out"), undefined);
+  });
+
+  test("a Utah zip signs up and the 5-digit zip is stored", async () => {
+    const call = client(srv.base);
+    const r = await call("POST", "/api/signup", signupBody("zip_ok", { zip: "84101-1234" }));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(zipOf("zip_ok").signup_zip, "84101");
+    assert.ok(!("signupZip" in r.data.user) && !("signup_zip" in r.data.user), "zip is not sent back in the public user");
+  });
+
+  test("existing members with no zip on file are not forced through the gate", async () => {
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("zip_legacy"));
+    assert.equal(r.status, 200);
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(srv.dbFile);
+    db.prepare("UPDATE users SET signup_zip=NULL WHERE lower(username)=?").run("zip_legacy");
+    db.close();
+    await call("POST", "/api/logout");
+    r = await call("POST", "/api/login", { username: "zip_legacy", password: "test-pass-123" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal((await call("GET", "/api/me")).status, 200);
+    r = await call("PUT", "/api/me", { name: "Legacy Zip", bio: "no zip" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
   });
 });

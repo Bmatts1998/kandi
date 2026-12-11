@@ -13,7 +13,7 @@ const uniq = () => Math.random().toString(36).slice(2, 8);
 
 async function apiUser(page, username, extra = {}, profile = true) {
   const res = await page.request.post("/api/signup", {
-    data: { username, email: username + "@example.com", password: PW, name: username, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "dating", ...extra },
+    data: { username, email: username + "@example.com", password: PW, name: username, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", meetIntent: "dating", ...extra },
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   if (profile) {

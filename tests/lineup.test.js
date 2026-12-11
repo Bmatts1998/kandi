@@ -179,7 +179,7 @@ function client(base) {
     return { status: res.status, data: await res.json().catch(() => ({})) };
   };
 }
-const signup = (u) => ({ username: u, password: "test-pass-123", name: u, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: u + "@example.com", meetIntent: "both" });
+const signup = (u) => ({ username: u, password: "test-pass-123", name: u, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: u + "@example.com", meetIntent: "both" });
 
 function seed(dbPath) {
   const raw = new DatabaseSync(dbPath);

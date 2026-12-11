@@ -31,7 +31,7 @@ function exec(q, ...args) {
 async function signup(ctxLike, username, name) {
   const res = await ctxLike.request.post("/api/signup", { data: {
     username, email: username + "@example.com", password: "qa-pass-1234", name, age: 26, dateOfBirth: "2000-01-15",
-    acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
+    zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
   } });
   expect(res.ok(), await res.text()).toBeTruthy();
   await ctxLike.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], prompts: [{ id: "p1", q: "My go-to set is...", a: "Warehouse nights" }] } });

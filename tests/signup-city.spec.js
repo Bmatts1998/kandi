@@ -13,6 +13,7 @@ async function fillSignupExceptCity(page, u) {
   await page.locator("#f-dob").fill("2000-01-15");
   await page.locator('[data-act="pick-iam"]').first().click();
   await page.locator('[data-act="pick-showme"]').first().click();
+  await page.locator("#f-zip").fill("84601");
   await page.locator("#f-email").fill(u + "@example.com");
   await page.locator("#f-user").fill(u);
   await page.locator("#f-pass").fill("test-pass-123");

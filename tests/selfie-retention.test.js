@@ -251,7 +251,7 @@ describe("selfie retention in the running app", () => {
     return { status: res.status, data: await res.json().catch(() => ({})) };
   };
   const signup = async (username) => {
-    const res = await fetch(srv.base + "/api/signup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" }) });
+    const res = await fetch(srv.base + "/api/signup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both" }) });
     assert.equal(res.status, 200);
   };
 

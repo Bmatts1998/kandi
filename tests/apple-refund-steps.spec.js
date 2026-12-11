@@ -31,7 +31,7 @@ test("membership screen for an Apple purchase shows Apple's refund steps, not th
   const tag = String(Date.now() % 100000);
   const res = await page.request.post("/api/signup", { data: {
     username: "apple" + tag, email: "apple" + tag + "@example.com", password: "qa-pass-1234", name: "QA Apple", age: 26, dateOfBirth: "2000-01-15",
-    acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
+    zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
   } });
   expect(res.ok(), await res.text()).toBeTruthy();
   await page.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], prompts: [{ id: "p1", q: "My go-to set is...", a: "Warehouse nights" }] } });

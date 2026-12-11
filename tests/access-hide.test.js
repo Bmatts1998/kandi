@@ -50,7 +50,7 @@ function client(base) {
 }
 
 const signupBody = (username) => ({
-  username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true,
+  username, password: "test-pass-123", name: username, age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true,
   homeLocation: "Provo, UT", email: username + "@example.com", meetIntent: "both",
 });
 const rawDb = (dir, fn) => { const raw = new DatabaseSync(path.join(dir, "k.sqlite")); raw.exec("PRAGMA foreign_keys = ON;"); try { return fn(raw); } finally { raw.close(); } };

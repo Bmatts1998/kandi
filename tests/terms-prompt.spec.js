@@ -17,7 +17,7 @@ async function signup(page, username, name) {
       name,
       age: 25,
       dateOfBirth: "2001-01-15",
-      acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"],
+      zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"],
       meetIntent: "both",
     },
   });

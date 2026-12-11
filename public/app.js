@@ -6086,6 +6086,7 @@
         <p class="tiny" style="margin-top:6px">You must be 18 or older. We calculate your age from your birthday.</p>
         <div class="label" style="margin-top:16px">Where do you live?<span class="utah-hint" data-testid="utah-hint">Utah only</span></div>
         ${signupCityHtml()}
+        <input id="f-zip" data-field="signupZip" data-testid="signup-zip" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="10" aria-label="Zip code" placeholder="Zip code (Utah only)" value="${esc(state.drafts.signupZip || "")}" style="margin-top:8px" autocomplete="postal-code" />
         <div class="pick-block">${iAmHtml(state.drafts.gender || "", state.drafts.genderMore, "signup")}</div>
         <div class="pick-block">${showMeHtml(state.drafts.showMe || "", "signup")}</div>
         <input id="f-email" data-field="email" type="email" aria-label="Email" placeholder="Email" value="${esc(state.drafts.email || "")}" style="margin-top:8px" autocapitalize="none" autocomplete="email" autocorrect="off" spellcheck="false" inputmode="email" />
@@ -9648,7 +9649,13 @@
         if (!state.drafts.meetIntent) { state.err = "Choose whether you're here for friends, dating, or both."; render(); return; }
         if (!state.drafts.gender || !state.drafts.showMe) { state.err = "Pick one under \"I am\" and one under \"Show me\"."; render(); return; }
         if (!state.drafts.signupHome) { state.err = "Pick the city you live in."; render(); return; }
-        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, homeLocation: state.drafts.signupHome, meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.authConfig && state.authConfig.inviteOnly === false ? (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "") : "").trim(), inviteCode: (state.drafts.inviteCode || "").trim() } });
+        // Utah-only zip gate (Dec 10 2026): the server runs the same check.
+        if (window.RaveCities && window.RaveCities.utahZipCheck) {
+          const z = window.RaveCities.utahZipCheck(state.drafts.signupZip);
+          if (z.status === "invalid") { state.err = window.RaveCities.ZIP_FORMAT_MESSAGE; render(); return; }
+          if (z.status === "not_utah") { state.err = window.RaveCities.UTAH_ZIP_MESSAGE; render(); return; }
+        }
+        const data = await api("/api/signup", { method: "POST", body: { username: state.drafts.user, password: state.drafts.pass, name: state.drafts.name, age: dobAge, dateOfBirth: String(state.drafts.dateOfBirth || "").trim(), email: (state.drafts.email || "").trim(), acceptedTerms: true, homeLocation: state.drafts.signupHome, zip: String(state.drafts.signupZip || "").trim(), meetIntent: state.drafts.meetIntent, gender: state.drafts.gender || "", interestedIn: [state.drafts.showMe], referralCode: (state.authConfig && state.authConfig.inviteOnly === false ? (state.drafts.referralCode || (state.pendingReferral && state.pendingReferral.code) || "") : "").trim(), inviteCode: (state.drafts.inviteCode || "").trim() } });
         applyMe({ user: data.user, likesLeft: DAILY });
         state.drafts.pass = "";
         resetPickDrafts();

@@ -30,7 +30,7 @@ function exec(q, ...args) {
 async function signup(ctxLike, username, { ackSafety = true } = {}) {
   const res = await ctxLike.request.post("/api/signup", { data: {
     username, email: username + "@example.com", password: "qa-pass-1234", name: "QA " + username, age: 26, dateOfBirth: "2000-01-15",
-    acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
+    zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
   } });
   expect(res.ok(), await res.text()).toBeTruthy();
   await ctxLike.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], prompts: [{ id: "p1", q: "My go-to set is...", a: "Warehouse nights" }] } });
@@ -190,7 +190,7 @@ test("STRIPE_CHECKOUT=off: /api/plans says payments are off and checkout is refu
     const tag = String(Date.now() % 100000);
     const s = await ctx.post("/api/signup", { data: {
       username: "offck" + tag, email: "offck" + tag + "@example.com", password: "qa-pass-1234", name: "QA", age: 26, dateOfBirth: "2000-01-15",
-      acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
+      zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", gender: "female", interestedIn: ["everyone"], meetIntent: "both",
     } });
     expect(s.ok(), await s.text()).toBeTruthy();
     const c = await ctx.post("/api/billing/checkout", { data: { plan: "plus", interval: "monthly", consent: true } });

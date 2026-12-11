@@ -780,6 +780,12 @@ app.post("/api/signup", async (req, res) => {
     return res.status(403).json({ error: utahOnly.UTAH_ONLY_MESSAGE, code: utahOnly.UTAH_ONLY_CODE, field: "homeLocation" });
   }
   const homeLocation = cityCheck.value;
+  // Utah-only zip gate (Boston, Dec 10 2026): a zip is required at signup and must be a Utah zip. It is stored on
+  // the account (users.signup_zip). Existing members are not asked for one.
+  const zipCheck = utahOnly.checkZip(req.body.zip != null ? req.body.zip : (req.body.zipCode != null ? req.body.zipCode : req.body.zip_code));
+  if (zipCheck.status === "invalid") return res.status(400).json({ error: utahOnly.ZIP_FORMAT_MESSAGE, field: "zip" });
+  if (zipCheck.status !== "utah") return res.status(403).json({ error: utahOnly.UTAH_ZIP_MESSAGE, code: utahOnly.UTAH_ONLY_CODE, field: "zip" });
+  const signupZip = zipCheck.value;
   const meetIntent = normalizeMeetIntent(req.body.meetIntent || req.body.meet_intent, "both");
   const gender = normalizeGender(req.body.gender);
   const interestedIn = JSON.stringify(normalizeInterestedIn(req.body.interestedIn));
@@ -804,7 +810,7 @@ app.post("/api/signup", async (req, res) => {
   const signupTerms = stampAcceptance();
   try {
     const terms = signupTerms;
-    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,email,email_verify_required,meet_intent,gender,interested_in,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, email, mustVerify, meetIntent, gender, interestedIn, selfieGate, terms.at, terms.version);
+    info = await db.prepare(`INSERT INTO users (username,password_hash,name,age,date_of_birth,home_location,signup_zip,email,email_verify_required,meet_intent,gender,interested_in,verification_gate,terms_accepted_at,terms_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(username, hash, name, age, dob.value, homeLocation || null, signupZip, email, mustVerify, meetIntent, gender, interestedIn, selfieGate, terms.at, terms.version);
   } catch (err) {
     if (inviteRow) await inviteOnly.releaseInvite(db, inviteRow);
     if (/unique|duplicate/i.test(String(err && err.message))) return res.status(409).json({ error: "That username or email is already taken." });

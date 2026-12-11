@@ -312,7 +312,7 @@ describe("server: /api/music/search and saving Spotify picks", () => {
       return { status: r.status, data: await r.json().catch(() => ({})) };
     };
     assert.equal((await call("GET", "/api/music/search?q=sample")).status, 401, "must be signed in");
-    let r = await call("POST", "/api/signup", { username: "spotify_tester", password: "pass-12345", name: "Spot", age: 25, dateOfBirth: "2001-01-15", acceptedTerms: true, homeLocation: "Provo, UT", email: "spot@example.com" });
+    let r = await call("POST", "/api/signup", { username: "spotify_tester", password: "pass-12345", name: "Spot", age: 25, dateOfBirth: "2001-01-15", zip: "84601", acceptedTerms: true, homeLocation: "Provo, UT", email: "spot@example.com" });
     assert.equal(r.status, 200);
 
     r = await call("GET", "/api/music/search?q=sample%20dj");

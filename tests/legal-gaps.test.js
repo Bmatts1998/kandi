@@ -70,3 +70,20 @@ describe("E. Bold-capitals disclosure on /safety and at signup; picked-up-at-hom
     assert.equal(uses.length, 2);
   });
 });
+
+describe("F. Utah-only zip gate at signup", () => {
+  const core = require("../public/city-picker.js");
+  test("Utah zips (840xx to 847xx) pass; other zips and bad formats don't", () => {
+    for (const z of ["84601", "84001", "84791", "84101-1234", " 84770 ", "847911234"]) assert.equal(core.utahZipCheck(z).status, "utah", z);
+    assert.equal(core.utahZipCheck("84101-1234").value, "84101");
+    for (const z of ["83702", "89101", "90210", "84800", "83999", "10001"]) assert.equal(core.utahZipCheck(z).status, "not_utah", z);
+    for (const z of ["", null, undefined, "8460", "846011", "abcde", "84-601"]) assert.equal(core.utahZipCheck(z).status, "invalid", String(z));
+    assert.equal(core.UTAH_ZIP_MESSAGE, "Raveheart is Utah-only for now. Enter a Utah zip code to sign up.");
+  });
+  test("signup form has a zip field and the client checks it before sending", () => {
+    const js = readPublic("app.js");
+    assert.match(js, /<input id="f-zip" data-field="signupZip"/);
+    assert.match(js, /homeLocation: state\.drafts\.signupHome, zip: String\(state\.drafts\.signupZip \|\| ""\)\.trim\(\)/);
+    assert.match(js, /window\.RaveCities\.UTAH_ZIP_MESSAGE/);
+  });
+});
