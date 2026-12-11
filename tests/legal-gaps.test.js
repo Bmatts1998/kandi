@@ -258,3 +258,14 @@ describe("V. Privacy rights, sensitive info, safety/legal sharing, business tran
     assert.ok(!html.includes("encryption in transit and at rest"));
   });
 });
+
+describe("W. /law-enforcement verification, custodian declaration, service", () => {
+  test("new section; existing outside-US and costs sections are not duplicated", () => {
+    const html = readPublic("law-enforcement.html");
+    assert.ok(html.includes("<strong>Verification.</strong> We verify requests by checking that they come from an official government email domain and by contacting the agency when we need to."));
+    assert.ok(html.includes("<strong>Authentication.</strong> On request we can provide a records-custodian declaration with a production."));
+    assert.ok(html.includes("<strong>Service.</strong> Legal process may be served at Raveheart LLC, 227 N 250 E, Salem, UT 84653, or by email as listed above; please include your agency case number."));
+    assert.equal((html.match(/<h2>Costs<\/h2>/g) || []).length, 1);
+    assert.equal((html.match(/<h2>Requests from outside the United States<\/h2>/g) || []).length, 1);
+  });
+});
