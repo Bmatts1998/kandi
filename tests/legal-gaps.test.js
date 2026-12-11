@@ -158,3 +158,13 @@ describe("K. Content license (narrow, no AI training)", () => {
     assert.doesNotMatch(lic, /perpetual|sublicens|train|machine learning|advertis/i);
   });
 });
+
+describe("L. Raveheart's content, limited license and use rules", () => {
+  test("new Terms section", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes('<h2 id="app-license">Raveheart’s content and your license to use the app</h2>'));
+    assert.ok(html.includes("We give you a personal, non-exclusive, non-transferable, revocable license to use Raveheart as these Terms allow."));
+    assert.ok(html.includes("use member content to train AI or machine learning systems;"));
+    assert.ok(html.includes("You may use it only to meet and talk with other members, not for commercial purposes, spam, harassment or threats."));
+  });
+});
