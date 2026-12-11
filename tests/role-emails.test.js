@@ -98,10 +98,47 @@ describe("role addresses: site pages", () => {
     assert.ok(c.includes('<p>Copyright (DMCA) notices: <a href="mailto:copyright@raveheart.app">copyright@raveheart.app</a></p>'));
   });
   test("support, refunds, deletion, consumer health data, security, accessibility keep the Gmail", () => {
-    for (const f of ["support.html", "refund-policy.html", "delete-account.html", "consumer-health-data.html", "security.html", "accessibility.html"]) {
+    for (const f of ["support.html", "refund-policy.html", "delete-account.html", "accessibility.html"]) {
       const s = page(f);
       assert.ok(s.includes(GMAIL), f);
       assert.ok(!/(safety|legal|copyright)@raveheart\.app/.test(s), f);
     }
+  });
+});
+
+describe("leftover Gmail lines switched (Boston approved Dec 10 2026, 9:34 PM MT)", () => {
+  const page = (f) => read("public/" + f);
+  test("/contact Gmail sentence only covers support, billing and refund questions, and deletion requests", () => {
+    const c = page("contact.html");
+    assert.ok(c.includes("Use this address for support, billing and refund questions, and deletion requests. We read every message"));
+    assert.ok(!c.includes("privacy or deletion requests"));
+    assert.ok(c.includes('<p><a href="mailto:raveheart.app@gmail.com">raveheart.app@gmail.com</a></p>'));
+  });
+  test("/consumer-health-data requests and questions go to legal@", () => {
+    const c = page("consumer-health-data.html");
+    assert.ok(c.includes('<a href="mailto:legal@raveheart.app?subject=Consumer%20health%20data%20request">legal@raveheart.app</a>'));
+    assert.ok(c.includes('Questions about this policy: <a href="mailto:legal@raveheart.app">legal@raveheart.app</a>'));
+    assert.ok(!c.includes(GMAIL));
+  });
+  test("banned-account and paused-account messages point to safety@; notice version and text unchanged", () => {
+    const ban = require("../src/ban-message");
+    assert.equal(ban.BANNED_CONTACT, " If you think this is a mistake, email safety@raveheart.app.");
+    assert.ok(read("src/screening-notice.js").includes("If you think this is a mistake, email safety@raveheart.app."));
+    const SN = require("../src/screening-notice");
+    assert.equal(SN.BASE_VERSION, "v2");
+    assert.ok(!SN.TEXTS.v2.includes("@"), "the acknowledged notice text has no email address");
+  });
+  test("takedown form error lines use safety@; reporter emails keep the Gmail", () => {
+    const t = read("src/takedown.js");
+    assert.ok(t.includes('const SAFETY_EMAIL = "safety@raveheart.app";'));
+    assert.equal(count(t, '" + SAFETY_EMAIL + "'), 3);
+    assert.ok(t.includes('"Questions or more details: reply to raveheart.app@gmail.com and include request #"'));
+  });
+  test("/security and security.txt contact is legal@; /accessibility stays on the Gmail", () => {
+    assert.ok(page("security.html").includes('<a href="mailto:legal@raveheart.app?subject=Security%20issue">legal@raveheart.app</a>'));
+    assert.ok(!page("security.html").includes(GMAIL));
+    assert.ok(read("src/server.js").includes('"Contact: mailto:legal@raveheart.app",'));
+    assert.ok(page("accessibility.html").includes(GMAIL));
+    assert.ok(!/(safety|legal|copyright)@raveheart\.app/.test(page("accessibility.html")));
   });
 });
