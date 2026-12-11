@@ -185,7 +185,7 @@ describe("X. /.well-known/security.txt (RFC 9116)", () => {
       assert.strictEqual(res.status, 200, p);
       assert.match(res.headers.get("content-type") || "", /^text\/plain/);
       const txt = await res.text();
-      assert.match(txt, /^Contact: mailto:raveheart\.app@gmail\.com$/m);
+      assert.match(txt, /^Contact: mailto:legal@raveheart\.app$/m);
       assert.match(txt, /^Policy: https:\/\/raveheart\.app\/security$/m);
       assert.match(txt, /^Canonical: https:\/\/raveheart\.app\/\.well-known\/security\.txt$/m);
       const exp = Date.parse(/^Expires: (.+)$/m.exec(txt)[1]);

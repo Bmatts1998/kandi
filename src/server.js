@@ -2756,7 +2756,7 @@ app.get("/api/health/deep", async (_req, res) => {
 });
 // RFC 9116 security contact (Dec 10 2026). Expires must be under a year out; renew it before then.
 const SECURITY_TXT = [
-  "Contact: mailto:raveheart.app@gmail.com",
+  "Contact: mailto:legal@raveheart.app",
   "Expires: 2027-12-01T00:00:00.000Z",
   "Preferred-Languages: en",
   "Canonical: https://raveheart.app/.well-known/security.txt",
