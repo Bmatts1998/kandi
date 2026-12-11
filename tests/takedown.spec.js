@@ -34,7 +34,7 @@ async function signup(ctx, username, name) {
   } });
   expect(res.ok(), await res.text()).toBeTruthy();
   await ctx.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], bio: "Bass in my bones", prompts: [{ id: "p1", q: "My go-to set is...", a: "Warehouse nights" }] } });
-  await ctx.request.post("/api/me/notices", { data: { safety: true, screening: true } });
+  await ctx.request.post("/api/me/notices", { data: { safety: true, screening: true, screeningVersion: "v2" } });
   return (await (await ctx.request.get("/api/me")).json()).user;
 }
 async function upload(ctx, buf) {
@@ -162,7 +162,7 @@ test("admin queue shows the takedown request first with its countdown", async ({
   const li = await page.request.post("/api/login", { data: { username: ADMIN, password: process.env.TAKEDOWN_ADMIN_PASS || "qa-pass-1234" } });
   expect(li.ok(), await li.text()).toBeTruthy();
   await page.request.put("/api/me", { data: { vibes: ["house"], looking: ["friends"], prompts: [{ id: "p1", q: "My go-to set is...", a: "Warehouse nights" }] } });
-  await page.request.post("/api/me/notices", { data: { safety: true, screening: true } });
+  await page.request.post("/api/me/notices", { data: { safety: true, screening: true, screeningVersion: "v2" } });
   const me0 = await (await page.request.get("/api/me")).json();
   if (!(me0.user.photos || []).length) await upload(page, await demoImage(21));
   await page.goto("/admin/reports");

@@ -304,3 +304,16 @@ describe("Z. Signup checkbox links the AUP and safety notice; Terms DMCA cross-r
     assert.ok(readPublic("terms.html").includes('Copyright complaints are handled under our <a href="/copyright">Copyright &amp; DMCA Policy</a> at raveheart.app/copyright.'));
   });
 });
+
+describe("(a) In-app screening notice v2 matches /safety item C", () => {
+  test("v2 is the Utah disclosure sentence plus the /safety item C text, and is the live client text", () => {
+    const SN = require("../src/screening-notice");
+    const safety = readPublic("safety.html");
+    const c = "We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report.";
+    assert.ok(safety.includes(c));
+    assert.equal(SN.BASE_VERSION, "v2");
+    assert.equal(SN.TEXTS.v2, "Raveheart does not conduct criminal background screening of its members. " + c);
+    assert.match(readPublic("app.js"), new RegExp('const NO_SCREENING_NOTICE = "' + SN.TEXTS.v2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '";'));
+    assert.ok(SN.TEXTS.v1.includes("We don't run criminal record or sex offender registry checks on anyone"), "v1 kept for old audit hashes");
+  });
+});

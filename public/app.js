@@ -5135,7 +5135,7 @@
 
   const CONTACT_EMAIL = "raveheart.app@gmail.com";
   // Utah Online Dating Safety Act (Utah Code 13-67-103/104). Same text as /safety.
-  const NO_SCREENING_NOTICE = "Raveheart does not conduct criminal background screening of its members. We don't run criminal record or sex offender registry checks on anyone, so a selfie badge is not a background check.";
+  const NO_SCREENING_NOTICE = "Raveheart does not conduct criminal background screening of its members. We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report.";
   const SAFETY_SECTIONS = [
     { h: "Online Dating Safety Awareness", items: [
       NO_SCREENING_NOTICE,

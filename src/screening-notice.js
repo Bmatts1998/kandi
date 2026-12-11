@@ -22,16 +22,20 @@
 
 const crypto = require("crypto");
 
-// v1 is today's live text (public/app.js NO_SCREENING_NOTICE). Hold: do not change
-// until Boston picks the wording (decisions P10/P11).
+// v1 is the text members acknowledged before Dec 10 2026; kept so old acks and audit hashes still verify.
+// v2 (Dec 10 2026, Boston approved) is the Utah 13-67-103 disclosure sentence followed by /safety item C
+// word for word: no routine screening, but public records and registries may be checked at any time.
+// Same text as public/app.js NO_SCREENING_NOTICE. Members who acknowledged v1 are asked again.
 const TEXTS = {
   v1: "Raveheart does not conduct criminal background screening of its members. We don't run criminal record or sex offender registry checks on anyone, so a selfie badge is not a background check.",
+  v2: "Raveheart does not conduct criminal background screening of its members. We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report.",
 };
 // sha256 of each version's text; T34 fails the build if TEXT changes without a new VERSION.
 const TEXT_SHA256 = {
   v1: "5b6a459ccf2223050fed08a356def498b3c4233e876145c5f5d2cac62b443ee9",
+  v2: "fdbd2ee0928394f606b38623234b0fdfb15ee373aa852e5fb8c4cbdfabfbcdbf",
 };
-const BASE_VERSION = "v1";
+const BASE_VERSION = "v2";
 const LEGACY_VERSION = "v1"; // unversioned acks from old builds count as v1
 const TITLE = "Before you message anyone";
 const SAFETY_URL = "/safety";

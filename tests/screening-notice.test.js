@@ -139,8 +139,8 @@ async function guarded(srv, actor, call, snapshot) {
   let r = await call();
   assert.equal(r.status, 403, "expected 403 before the ack: " + JSON.stringify(r.data));
   assert.equal(r.data.code, "screening_notice_required");
-  assert.equal(r.data.notice.version, "v1");
-  assert.equal(r.data.notice.text, SN.TEXTS.v1);
+  assert.equal(r.data.notice.version, "v2");
+  assert.equal(r.data.notice.text, SN.TEXTS.v2);
   assert.match(r.data.error, /criminal background screening/);
   assert.deepEqual(snapshot(), before, "a refused request must not change anything");
   await ack(actor);
@@ -431,23 +431,23 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
     const u = await signup(srv.base, "ack");
     let r = await u.c("POST", "/api/me/notices", { screening: true, screeningVersion: "v0" });
     assert.equal(r.status, 409);
-    assert.equal(r.data.notice.version, "v1");
-    assert.equal(r.data.notice.text, SN.TEXTS.v1);
+    assert.equal(r.data.notice.version, "v2");
+    assert.equal(r.data.notice.text, SN.TEXTS.v2);
     assert.equal(one(srv, `SELECT screening_notice_at AS at FROM users WHERE id=?`, u.id).at, null, "nothing stored on a mismatch");
     assert.equal(count(srv, `SELECT COUNT(*) AS c FROM screening_notice_acks WHERE user_id=?`, u.id), 0);
-    r = await u.c("POST", "/api/me/notices", { screening: true, screeningVersion: "v1", clientBuild: "web test" });
+    r = await u.c("POST", "/api/me/notices", { screening: true, screeningVersion: "v2", clientBuild: "web test" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const row = one(srv, `SELECT screening_notice_at AS at, screening_notice_version AS v FROM users WHERE id=?`, u.id);
     assert.ok(row.at);
-    assert.equal(row.v, "v1");
+    assert.equal(row.v, "v2");
     const audit = one(srv, `SELECT * FROM screening_notice_acks WHERE user_id=?`, u.id);
-    assert.equal(audit.version, "v1");
-    assert.equal(audit.text_sha256, SN.sha256(SN.TEXTS.v1));
+    assert.equal(audit.version, "v2");
+    assert.equal(audit.text_sha256, SN.sha256(SN.TEXTS.v2));
     assert.equal(audit.client_build, "web test");
     assert.ok(audit.acked_at);
   });
 
-  test("T32 legacy ack ({screening:true}, no version) is stored as v1 and satisfies the guard", async () => {
+  test("T32 legacy ack ({screening:true}, no version) is stored as v1 and no longer satisfies the guard (v2 is current)", async () => {
     const a = await signup(srv.base, "lga"); const b = await signup(srv.base, "lgb");
     const m = match(srv, a, b);
     assert.equal((await a.c("POST", "/api/chats/" + b.id, { text: "hi" })).status, 403);
@@ -455,6 +455,11 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
     assert.equal(r.status, 200);
     assert.equal(one(srv, `SELECT screening_notice_version AS v FROM users WHERE id=?`, a.id).v, "v1");
     assert.match(one(srv, `SELECT client_build AS b FROM screening_notice_acks WHERE user_id=?`, a.id).b, /^legacy/);
+    const again = await a.c("POST", "/api/chats/" + b.id, { text: "hi" });
+    assert.equal(again.status, 403);
+    assert.equal(again.data.code, "screening_notice_required");
+    assert.equal(count(srv, `SELECT COUNT(*) AS c FROM messages WHERE match_id=?`, m), 0);
+    assert.equal((await a.c("POST", "/api/me/notices", { screening: true, screeningVersion: "v2" })).status, 200);
     assert.equal((await a.c("POST", "/api/chats/" + b.id, { text: "hi" })).status, 200);
     assert.equal(count(srv, `SELECT COUNT(*) AS c FROM messages WHERE match_id=?`, m), 1);
   });
@@ -471,27 +476,27 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
         assert.notEqual(r.data.code, "screening_notice_required", url + " passes with a v1 ack under v1");
       }
     } finally { await own.halt(); }
-    const v2 = startServer({ SCREENING_NOTICE_TEST_VERSION: "v2" }, { dir: own.dir });
+    const v2 = startServer({ SCREENING_NOTICE_TEST_VERSION: "v3" }, { dir: own.dir });
     await v2.ready;
     try {
       const c = client(v2.base);
       assert.equal((await c("POST", "/api/login", { username: a.username, password: "test-pass-123" })).status, 200);
       const me = await c("GET", "/api/me");
-      assert.equal(me.data.user.notices.screeningNotice.version, "v2");
+      assert.equal(me.data.user.notices.screeningNotice.version, "v3");
       assert.equal(me.data.user.notices.screeningNotice.required, true);
       for (const [m, url, body] of ROUTE_CALLS) {
         const r = await c(m, url, body);
         assert.equal(r.status, 403, url);
         assert.equal(r.data.code, "screening_notice_required", url);
-        assert.equal(r.data.notice.version, "v2", url);
+        assert.equal(r.data.notice.version, "v3", url);
       }
       assert.equal((await c("POST", "/api/me/notices", { screening: true })).status, 200, "legacy ack accepted");
-      assert.equal((await c("POST", "/api/chats/999999", { text: "x" })).data.code, "screening_notice_required", "legacy ack is v1, not v2");
-      assert.equal((await c("POST", "/api/me/notices", { screening: true, screeningVersion: "v1" })).status, 409, "stale version refused");
-      assert.equal((await c("POST", "/api/me/notices", { screening: true, screeningVersion: "v2" })).status, 200);
+      assert.equal((await c("POST", "/api/chats/999999", { text: "x" })).data.code, "screening_notice_required", "legacy ack is v1, not v3");
+      assert.equal((await c("POST", "/api/me/notices", { screening: true, screeningVersion: "v2" })).status, 409, "stale version refused");
+      assert.equal((await c("POST", "/api/me/notices", { screening: true, screeningVersion: "v3" })).status, 200);
       for (const [m, url, body] of ROUTE_CALLS) {
         const r = await c(m, url, body);
-        assert.notEqual(r.data.code, "screening_notice_required", url + " passes after the v2 ack");
+        assert.notEqual(r.data.code, "screening_notice_required", url + " passes after the v3 ack");
       }
     } finally { v2.stop(); }
   });
@@ -502,7 +507,7 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
       assert.equal(SN.sha256(text), SN.TEXT_SHA256[v], "the text for " + v + " changed; give it a new VERSION and hash");
     }
     assert.equal(SN.sha256(SN.TEXT), SN.TEXT_SHA256[SN.BASE_VERSION]);
-    assert.equal(SN.BASE_VERSION, "v1");
+    assert.equal(SN.BASE_VERSION, "v2");
   });
 
   test("T35 migration: existing acks become v1 with one backfill audit row; no ack stays empty; re-run is a no-op", async () => {
@@ -559,8 +564,8 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
   test("T37 /api/me, login and signup carry notices.screeningNotice with the server's text and required flag", async () => {
     const u = await signup(srv.base, "nt");
     const check = (n, required) => {
-      assert.equal(n.screeningNotice.version, "v1");
-      assert.equal(n.screeningNotice.text, SN.TEXTS.v1);
+      assert.equal(n.screeningNotice.version, "v2");
+      assert.equal(n.screeningNotice.text, SN.TEXTS.v2);
       assert.equal(n.screeningNotice.required, required);
     };
     check(u.signup.user.notices, true);
@@ -665,11 +670,12 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
     const key = "Raveheart does not conduct criminal background screening of its members";
     const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
     assert.ok(SN.TEXTS.v1.startsWith(key));
+    assert.ok(SN.TEXTS.v2.startsWith(key), "v2 keeps the Utah 13-67-103 disclosure sentence first");
     assert.ok(read("public/safety.html").includes(key.toUpperCase() + "."), "safety page shows it in bold capitals (Dec 10 2026)");
     assert.ok(read("public/terms.html").includes(key));
     const live = /const NO_SCREENING_NOTICE = "([^"]+)";/.exec(read("public/app.js"));
     assert.ok(live, "client fallback constant present");
-    assert.equal(live[1], SN.TEXTS.v1, "v1 is exactly the live client text");
+    assert.equal(live[1], SN.TEXTS.v2, "v2 is exactly the live client text");
     assert.equal(SN.TEXTS.v1, "Raveheart does not conduct criminal background screening of its members. We don't run criminal record or sex offender registry checks on anyone, so a selfie badge is not a background check.");
   });
 });

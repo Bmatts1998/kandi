@@ -214,7 +214,7 @@ describe("moderation and safety fixes", () => {
     let me = await u.c("GET", "/api/me");
     assert.equal(me.data.user.notices.safetyNoticeAt, null);
     assert.equal(me.data.user.notices.screeningNoticeAt, null);
-    let r = await u.c("POST", "/api/me/notices", { safety: true, screening: true });
+    let r = await u.c("POST", "/api/me/notices", { safety: true, screening: true, screeningVersion: "v2" });
     assert.ok(r.data.notices.safetyNoticeAt);
     assert.ok(r.data.notices.screeningNoticeAt);
     r = await u.c("POST", "/api/report/misconduct", { username: "@someone_offapp", details: "Assaulted me after a show we met through Raveheart.", reason: "Sexual or dating violence" });

@@ -76,7 +76,7 @@ test("Before you message opens on top of the chat, is tappable, and sends the ty
   const notice = page.getByTestId("before-you-message");
   await expect(notice).toBeVisible();
   await expect(notice.getByRole("heading", { name: "Before you message" })).toBeVisible();
-  await expect(notice).toContainText("Raveheart does not conduct criminal background screening of its members. We don't run criminal record or sex offender registry checks on anyone, so a selfie badge is not a background check.");
+  await expect(notice).toContainText("Raveheart does not conduct criminal background screening of its members. We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report.");
   await expect(notice).toContainText("Keep personal details private at first, never send money, and meet in public. Block and report anyone who makes you uncomfortable.");
   // Nothing sent yet.
   expect(sql("SELECT id FROM messages WHERE text=?", msg).length).toBe(0);
@@ -111,7 +111,7 @@ test("Before you message opens on top of the chat, is tappable, and sends the ty
 test("A send that needs the updated Terms shows a box over the chat and sends after I agree", async ({ page, browser }) => {
   const tag = String(Date.now() % 100000);
   const { sally, friend } = await makeFriends(page, browser, "t" + tag);
-  await page.request.post("/api/me/notices", { data: { screening: true } });
+  await page.request.post("/api/me/notices", { data: { screening: true, screeningVersion: "v2" } });
   await openChat(page, friend.id);
 
   // Terms version goes stale while she is in the chat.
