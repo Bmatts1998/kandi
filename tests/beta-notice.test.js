@@ -84,7 +84,7 @@ describe("Terms: Feedback and Beta testers sections", () => {
   });
   test("no forced re-acceptance: the re-accept gate is off unless TERMS_REACCEPT_GATE is set", () => {
     const t = require("../src/terms");
-    assert.equal(t.TERMS_VERSION, "2026-12-09");
+    assert.equal(t.TERMS_VERSION, "2026-12-10");
     assert.equal(t.gateEnabled({}), false);
   });
   test("service worker version is at least kandi-v93 (never the held kandi-v89)", () => {

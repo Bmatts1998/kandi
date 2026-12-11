@@ -78,8 +78,8 @@ const makeStale = (sqlite, id, v) => run(sqlite, "UPDATE users SET terms_version
 const logRows = (sqlite, id) => q(sqlite, "SELECT user_id, terms_version, accepted_at FROM terms_acceptances WHERE user_id=? ORDER BY id", id);
 
 describe("version and flag", () => {
-  test("Terms version is 2026-12-09 and the gate is off unless TERMS_REACCEPT_GATE is set", () => {
-    assert.equal(terms.TERMS_VERSION, "2026-12-09");
+  test("Terms version is 2026-12-10 and the gate is off unless TERMS_REACCEPT_GATE is set", () => {
+    assert.equal(terms.TERMS_VERSION, "2026-12-10");
     assert.equal(terms.gateEnabled({}), false);
     assert.equal(terms.gateEnabled({ TERMS_REACCEPT_GATE: "" }), false);
     assert.equal(terms.gateEnabled({ TERMS_REACCEPT_GATE: "0" }), false);
@@ -170,12 +170,12 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     const me = await stale.c("GET", "/api/me");
     assert.equal(me.status, 200);
     assert.equal(me.data.user.needsTerms, true);
-    assert.equal(me.data.user.currentTermsVersion, "2026-12-09");
+    assert.equal(me.data.user.currentTermsVersion, "2026-12-10");
     assert.equal(me.data.user.termsVersion, "2026-12-05");
     const f = await fresh.c("GET", "/api/me");
     assert.equal(f.data.user.needsTerms, false);
     assert.equal(fresh.signup.user.needsTerms, false);
-    assert.equal(fresh.signup.user.termsVersion, "2026-12-09");
+    assert.equal(fresh.signup.user.termsVersion, "2026-12-10");
     const r = await fresh.c("GET", "/api/discover");
     assert.notEqual((r.data && r.data.code) || "", "terms_required");
   });
@@ -353,16 +353,16 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     const acc = await stale.c("POST", "/api/terms/accept", {});
     assert.equal(acc.status, 200, JSON.stringify(acc.data));
     assert.equal(acc.data.user.needsTerms, false);
-    assert.equal(acc.data.user.termsVersion, "2026-12-09");
+    assert.equal(acc.data.user.termsVersion, "2026-12-10");
     const rows = logRows(srv.sqlite, stale.id);
     assert.equal(rows.length, 2);
     const last = rows[1];
     assert.equal(last.user_id, stale.id);
-    assert.equal(last.terms_version, "2026-12-09");
+    assert.equal(last.terms_version, "2026-12-10");
     assert.match(last.accepted_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
     assert.ok(Date.parse(last.accepted_at) >= before && Date.parse(last.accepted_at) <= Date.now() + 1000);
     const u = q(srv.sqlite, "SELECT terms_version, terms_accepted_at FROM users WHERE id=?", stale.id)[0];
-    assert.equal(u.terms_version, "2026-12-09");
+    assert.equal(u.terms_version, "2026-12-10");
     assert.equal(u.terms_accepted_at, last.accepted_at);
     const after = await stale.c("POST", "/api/like", { userId: target.id, type: "photo", targetId: "0" });
     assert.notEqual(after.data.code, "terms_required");
@@ -378,17 +378,17 @@ describe("flag ON: gate, blocked routes, accept and log", () => {
     const r = await c("POST", "/api/claim", { token, password: "test-pass-123", age: 21, dateOfBirth: "2005-01-15", zip: "84601", acceptedTerms: true });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const me = await c("GET", "/api/me");
-    assert.equal(me.data.user.termsVersion, "2026-12-09");
+    assert.equal(me.data.user.termsVersion, "2026-12-10");
     assert.equal(me.data.user.needsTerms, false);
     const rows = logRows(srv.sqlite, Number(info.lastInsertRowid));
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].terms_version, "2026-12-09");
+    assert.equal(rows[0].terms_version, "2026-12-10");
   });
 
   test("new signups are never gated: they accept at signup and can act at once", async () => {
     const n = await signup(srv.base, "tgbrandnew");
     assert.equal(n.signup.user.needsTerms, false);
-    assert.equal(n.signup.user.termsVersion, "2026-12-09");
+    assert.equal(n.signup.user.termsVersion, "2026-12-10");
     assert.equal(logRows(srv.sqlite, n.id).length, 1);
     for (const [m, u, body] of [["GET", "/api/discover"], ["POST", "/api/like", { userId: target.id, type: "photo", targetId: "0" }], ["POST", "/api/chats/" + target.id, { text: "hi" }], ["POST", "/api/groups/1/messages", { text: "hi" }]]) {
       const r = await n.c(m, u, body);
@@ -420,10 +420,10 @@ describe("acceptance log: append-only, kept on deletion, covered by legal holds"
       assert.throws(() => db.prepare("DELETE FROM terms_acceptances WHERE user_id=?").run(bob.id), /append-only/);
       assert.throws(() => db.prepare("DELETE FROM terms_acceptances").run(), /append-only/);
       // appending is allowed
-      db.prepare("INSERT INTO terms_acceptances (user_id, terms_version, accepted_at) VALUES (?,?,?)").run(bob.id, "2026-12-09", new Date().toISOString());
+      db.prepare("INSERT INTO terms_acceptances (user_id, terms_version, accepted_at) VALUES (?,?,?)").run(bob.id, "2026-12-10", new Date().toISOString());
     } finally { db.close(); }
     assert.equal(logRows(srv.sqlite, bob.id).length, 2);
-    assert.equal(logRows(srv.sqlite, bob.id)[0].terms_version, "2026-12-09");
+    assert.equal(logRows(srv.sqlite, bob.id)[0].terms_version, "2026-12-10");
     // Postgres: same BEFORE UPDATE OR DELETE row trigger and BEFORE TRUNCATE statement trigger as evidence_audit
     const src = fs.readFileSync(path.join(__dirname, "..", "src", "terms.js"), "utf8");
     assert.match(src, /CREATE TRIGGER terms_acceptances_no_change BEFORE UPDATE OR DELETE ON terms_acceptances FOR EACH ROW/);
@@ -478,7 +478,7 @@ describe("acceptance log: append-only, kept on deletion, covered by legal holds"
     assert.equal(bundle.status, 200);
     const acct = bundle.data.items.find((i) => i.kind === "account").content;
     assert.equal(acct.termsAcceptances.length, 2);
-    assert.deepEqual(acct.termsAcceptances.map((t) => t.version), ["2026-12-09", "2026-12-09"]);
+    assert.deepEqual(acct.termsAcceptances.map((t) => t.version), ["2026-12-10", "2026-12-10"]);
     const view = q(srv.sqlite, "SELECT COUNT(*) AS n FROM evidence_links WHERE case_id=? AND table_name='terms_acceptances'", caseId);
     assert.equal(Number(view[0].n), 0, "CSAM capture embeds the log in the case record; it does not need row flags");
   });

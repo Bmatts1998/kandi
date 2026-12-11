@@ -374,6 +374,6 @@ describe("website checkout switch and Apple refunds (Boston, Dec 7 10:11 PM MT)"
     assert.match(terms, /If you bought through Apple In-App Purchase, Apple handles the refund/);
     const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
     assert.match(app, /b\.store === "apple"/);
-    assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-09", "terms version covers the child-safety policy and legal holds");
+    assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-10", "terms version covers the child-safety policy and legal holds");
   });
 });

@@ -40,9 +40,9 @@ describe("Privacy 'Age data' (Option A)", () => {
     assert.ok(!html.includes("We don't ask Apple again more than the law allows"));
   });
 
-  test("Privacy 'Last updated' is December 10, 2026; the Terms version is unchanged", () => {
+  test("Privacy 'Last updated' is December 10, 2026; the Terms version is 2026-12-10 (legal re-check bump)", () => {
     assert.match(html, /<p>Last updated December 10, 2026\. Raveheart is an 18\+ app/);
-    assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-09");
+    assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-10");
   });
 });
 

@@ -145,7 +145,7 @@ test("A send that needs the updated Terms shows a box over the chat and sends af
   await expect(page.locator(".chat-overlay")).toBeVisible();
   await expect(page.locator(".chat-log")).toContainText(msg, { timeout: 15_000 });
   expect(sql("SELECT id FROM messages WHERE text=?", msg).length).toBe(1);
-  expect(sql("SELECT terms_version FROM users WHERE id=?", sally.id)[0].terms_version).toBe("2026-12-09");
+  expect(sql("SELECT terms_version FROM users WHERE id=?", sally.id)[0].terms_version).toBe("2026-12-10");
   await expect(page.locator('[data-field="chat"]')).toHaveValue("");
   await shot(page, "05-sent-after-terms.png");
 });

@@ -1,7 +1,10 @@
 "use strict";
 
-// 2026-12-09 covers the Terms with the child-safety policy (dedcd23) and legal holds.
-const TERMS_VERSION = "2026-12-09";
+// 2026-12-09 covered the Terms with the child-safety policy (dedcd23) and legal holds.
+// 2026-12-10: legal re-check fixes (Boston approved Dec 10 2026): sexual assault/harassment arbitration
+// carve-out, eligibility, record review, false-report warning, no-screening disclosure, refund and
+// founding free-period wording, plus the parity items (license, Terms sections, Privacy rights).
+const TERMS_VERSION = "2026-12-10";
 
 // One-time Terms re-acceptance gate. OFF unless TERMS_REACCEPT_GATE is set to 1/true/on/yes.
 // While it is off nothing reacts to TERMS_VERSION for existing members: no blocking screen, no
