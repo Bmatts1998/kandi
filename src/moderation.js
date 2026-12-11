@@ -28,7 +28,7 @@ const banBlocklist = require("./ban-blocklist");
 
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
 // Help line in the fraud-ban (safety) notices, in the app, by email and by push-opened notice (Dec 10 2026).
-const SAFETY_NOTICE_EMAIL = "safety@raveheart.app";
+const SAFETY_NOTICE_EMAIL = contact.SAFETY_EMAIL;
 const FRAUD_HELP_URL = "https://consumer.ftc.gov/articles/what-know-about-romance-scams";
 const MAX_EVIDENCE_MESSAGES = 200;
 const KINDS = new Set(["profile", "post", "message", "photo", "misconduct"]);

@@ -390,7 +390,7 @@ function allowedWhileBanned(req) {
 // Takedown suspensions get a neutral message that never says who reported. Known non-rules ban
 // reasons (e.g. Utah-only) show that reason; everything else keeps the community-rules wording.
 function bannedError(user) {
-  return banMessage.bannedError(user, { takedownSuspendedError: takedownLib.SUSPENDED_ERROR + "raveheart.app@gmail.com." });
+  return banMessage.bannedError(user, { takedownSuspendedError: takedownLib.SUSPENDED_ERROR + require("./contact").SAFETY_EMAIL + "." });
 }
 
 async function auth(req, res, next) {

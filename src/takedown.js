@@ -37,7 +37,7 @@ const DHASH_MAX_DISTANCE = 4;
 const DEFAULT_RETENTION_DAYS = 365;
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
 // Error lines on the /report-image form point to safety@ (Boston approved Dec 10 2026). Outgoing reporter emails keep contact.contactEmail().
-const SAFETY_EMAIL = "safety@raveheart.app";
+const SAFETY_EMAIL = contact.SAFETY_EMAIL;
 const SUSPEND_REASON = "Suspended pending review of a content report";
 const SUSPENDED_ERROR = "This account is suspended while our safety team reviews a report about content shared on it. If you think this is a mistake, email ";
 

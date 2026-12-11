@@ -131,7 +131,7 @@ function responderNames(E = process.env) {
   return new Set(String(E.FRAUD_RESPONDER_USERNAMES || "").split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean));
 }
 
-function holdMessage(E = process.env) { return HOLD_MESSAGE_PREFIX + contact.contactEmail(E) + "."; }
+function holdMessage() { return HOLD_MESSAGE_PREFIX + contact.SAFETY_EMAIL + "."; }
 function isHeld(user) { return Boolean(user && user.hold_at); }
 function holdBlocks(req) {
   if (String(req.method || "").toUpperCase() !== "POST") return false;
