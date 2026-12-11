@@ -75,7 +75,7 @@ describe("Terms: Feedback and Beta testers sections", () => {
     assert.ok(yc < fb && fb < bt && bt < sv);
   });
   test("Terms 'last updated' is December 10, 2026", () => {
-    assert.ok(html.includes("<p>Last updated December 10, 2026.</p>"));
+    assert.ok(html.includes("<p>Last updated December 10, 2026. "));
     assert.ok(!html.includes("Last updated December 8, 2026"));
   });
   test("the in-app notice uses the same Beta testers text", () => {

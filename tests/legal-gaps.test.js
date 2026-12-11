@@ -177,3 +177,14 @@ describe("M. Termination, effect and survival", () => {
     assert.ok(html.includes("Your account cannot be transferred and ends if you die, unless the law says otherwise."));
   });
 });
+
+describe("N. Changes to the Terms, tied to TERMS_VERSION", () => {
+  test("Changes section and the version shown at the top match TERMS_VERSION", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes("<strong>Changes to these Terms.</strong> We may update these Terms. If a change is material, we will email you or show a notice in the app before it takes effect"));
+    const v = /<span id="terms-version">Version ([0-9-]+)\.<\/span>/.exec(html);
+    assert.ok(v);
+    assert.equal(v[1], require("../src/terms").TERMS_VERSION);
+    assert.ok(html.indexOf('id="terms-version"') < html.indexOf("<h2"));
+  });
+});
