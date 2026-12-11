@@ -5271,12 +5271,19 @@
         <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-mod-warning">I understand</button>
       </div></div></div>`;
   }
-  const MISCONDUCT_REASONS = ["Human trafficking / exploitation", "Sexual or dating violence", "Scam or asking for money", "Harassment or threats", "Under 18", "Fake or impersonation", "Something else"];
+  const MISCONDUCT_REASONS = ["Human trafficking / exploitation", "Sexual or dating violence", "Someone may be in danger or hurting themselves", "Behavior at or after a meetup", "Scam or asking for money", "Harassment or threats", "Under 18", "Fake or impersonation", "Something else"];
+  // Report reasons added Dec 10 2026. Picking the danger reason shows the 911/988 line before sending.
+  const DANGER_REASON = "Someone may be in danger or hurting themselves";
+  const MEETUP_REASON = "Behavior at or after a meetup";
+  function dangerLineHtml(reason) {
+    return reason === DANGER_REASON ? `<p class="notice danger-line" data-testid="danger-line" style="margin-top:10px">If someone is in immediate danger, call <a href="tel:911">911</a>. For suicide or crisis support, call or text <a href="tel:988">988</a> (U.S.). We'll review your report within 24 hours, but this inbox is not monitored around the clock.</p>` : "";
+  }
   function viewMisconduct(o) {
     return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
       <h2 class="h2" style="font-size:22px">Report misconduct</h2>
       <p class="sub">Tell us about a member who hurt you or someone else, scammed or asked for money, or broke the rules, even if you can't find their profile anymore. We review every report within 24 hours. In an emergency, call 911.</p>
       <div class="chips" style="margin-top:12px">${MISCONDUCT_REASONS.map((r) => `<button type="button" class="chip${o.reason === r ? " on" : ""}" data-act="misconduct-reason" data-id="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+      ${dangerLineHtml(o.reason)}
       <input data-field="misconductUser" aria-label="Their username (optional)" placeholder="Their username (optional)" value="${esc(state.drafts.misconductUser || "")}" style="margin-top:12px" />
       <textarea data-field="misconductDetails" aria-label="What happened" placeholder="What happened? When and where?" rows="4" style="margin-top:8px;width:100%">${esc(state.drafts.misconductDetails || "")}</textarea>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
@@ -8395,7 +8402,7 @@
     if (o.type === "report") {
       const reasons = o.context === "photo"
         ? ["Human trafficking / exploitation", "Nudity or sexual content", "Not them / fake", "Under 18", "Violence or hate", "Something else"]
-        : ["Human trafficking / exploitation", "Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", "Under 18", "Feels unsafe", "Something else"];
+        : ["Human trafficking / exploitation", "Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", DANGER_REASON, MEETUP_REASON, "Under 18", "Feels unsafe", "Something else"];
       const title = o.context === "message" ? "Report this message" : (o.context === "photo" ? "Report this photo" : "Report misconduct or block");
       const ncRef = o.context === "message" && o.messageId ? "message:" + o.messageId : (o.context === "photo" && o.photoUrl ? o.photoUrl : "profile:" + o.id);
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
@@ -8403,6 +8410,7 @@
         ${ncImageLink(ncRef)}
         <p class="sub">Reporting also blocks them. They'll disappear from Discover, Likes, Events, and chat. We keep a copy of ${o.context === "photo" ? "the photo and " : ""}your chat for our safety team, who review every report within 24 hours.</p>
         <div class="chips" style="margin-top:12px">${reasons.map((r) => `<button class="chip${o.reason === r ? " on" : ""}" data-act="report-reason" data-id="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+        ${o.context === "photo" ? "" : dangerLineHtml(o.reason)}
         <textarea data-field="reportDetails" aria-label="Anything else we should know (optional)" placeholder="Anything else we should know? (optional)" rows="3" style="margin-top:10px;width:100%">${esc(state.drafts.reportDetails || "")}</textarea>
         <p class="tiny" style="margin-top:6px">In an emergency, call 911. <a href="/safety">Safety tips and hotlines</a></p>
         <button class="btn danger" style="margin-top:12px" data-act="confirm-block">Block and report</button>

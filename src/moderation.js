@@ -38,6 +38,8 @@ function isHighPriorityReason(reason) {
   const r = String(reason || "").toLowerCase();
   if (/traffick|exploitation/.test(r)) return true;
   if (/\bunder\s*18\b|\bunderage\b|\bminor\b/.test(r)) return true;
+  // "Someone may be in danger or hurting themselves" goes to the top of the queue (Dec 10 2026).
+  if (/in danger|hurting themselves|self-harm/.test(r)) return true;
   return false;
 }
 function parseJson(raw, fallback) {
