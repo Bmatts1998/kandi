@@ -69,7 +69,7 @@ test("fraud-ban notice shows the banned username, ID, last message time, and how
   await expect(page.getByText(/\(profile ID 999999\)/)).toBeVisible();
   await expect(page.getByText(/You last exchanged messages with them on Dec 6, 2026, 8:15 PM MT\./)).toBeVisible();
   await expect(page.getByText(/may have been using a false identity/)).toBeVisible();
-  await expect(page.getByText(/contact us at raveheart\.app@gmail\.com and consider reporting it to the FTC at reportfraud\.ftc\.gov/)).toBeVisible();
+  await expect(page.getByText(/contact us at safety@raveheart\.app and consider reporting it to the FTC at reportfraud\.ftc\.gov/)).toBeVisible();
   await expect(page.getByText(/— Raveheart LLC, 227 N 250 E, Salem, UT 84653/)).toBeVisible();
   await shot(page, "02-fraud-notice.png");
   await page.locator('[data-act="ack-fraud-notice"]').click();

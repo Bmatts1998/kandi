@@ -27,6 +27,8 @@ const screeningNotice = require("./screening-notice");
 const banBlocklist = require("./ban-blocklist");
 
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
+// Help line in the fraud-ban (safety) notices, in the app, by email and by push-opened notice (Dec 10 2026).
+const SAFETY_NOTICE_EMAIL = "safety@raveheart.app";
 const FRAUD_HELP_URL = "https://consumer.ftc.gov/articles/what-know-about-romance-scams";
 const MAX_EVIDENCE_MESSAGES = 200;
 const KINDS = new Set(["profile", "post", "message", "photo", "misconduct"]);
@@ -491,7 +493,8 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
   // sentence is left out because there is no message time). The proposed Spec A.7
   // variants A/B stay a stub until Boston approves them (fraudNoticeVariant).
   function noticeMessageFor(notice, banned, base) {
-    const opts = { lastMessageAt: notice.last_message_at, matchedAt: notice.matched_at || null, contactEmail: contact.contactEmail(E) };
+    // Safety notices' help line uses safety@ (Boston approved Dec 10 2026); other emails keep CONTACT_EMAIL.
+    const opts = { lastMessageAt: notice.last_message_at, matchedAt: notice.matched_at || null, contactEmail: SAFETY_NOTICE_EMAIL };
     if (noticeWordingMode(E) === "v2") return fraudNoticeVariant(notice.source === "match" ? "B" : "A", banned, opts);
     return fraudNoticeText(banned, base, opts);
   }
@@ -638,9 +641,9 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
 
   async function fraudNoticesFor(userId) {
     const rows = await db().prepare(`SELECT * FROM fraud_notices WHERE user_id=? AND seen_at IS NULL ORDER BY id ASC`).all(userId);
-    return (rows || []).map((r) => ({ id: Number(r.id), bannedUsername: r.banned_username || "", bannedId: Number(r.banned_id), at: r.created_at, lastMessageAt: toIsoLoose(r.last_message_at), helpUrl: FRAUD_HELP_URL, contactEmail: contact.contactEmail(E),
+    return (rows || []).map((r) => ({ id: Number(r.id), bannedUsername: r.banned_username || "", bannedId: Number(r.banned_id), at: r.created_at, lastMessageAt: toIsoLoose(r.last_message_at), helpUrl: FRAUD_HELP_URL, contactEmail: SAFETY_NOTICE_EMAIL,
       subject: FRAUD_NOTICE_SUBJECT,
-      paragraphs: fraudNoticeParagraphs({ id: Number(r.banned_id), username: r.banned_username || "" }, { lastMessageAt: r.last_message_at, contactEmail: contact.contactEmail(E) }) }));
+      paragraphs: fraudNoticeParagraphs({ id: Number(r.banned_id), username: r.banned_username || "" }, { lastMessageAt: r.last_message_at, contactEmail: SAFETY_NOTICE_EMAIL }) }));
   }
 
   function emailRetryDue(n, email, now) {

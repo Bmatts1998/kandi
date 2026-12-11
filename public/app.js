@@ -5094,7 +5094,7 @@
       <h1 class="wordmark grad">Raveheart</h1>
       <h2 class="h2" style="margin-top:18px">Raveheart is 18+</h2>
       <p class="sub">${me.ageCheck && me.ageCheck.provider === "google_play" ? "Google Play's age check shows this Google account is under 18" : "Apple's age check shows this Apple ID is under 18"}, so this account can't be used on Raveheart.</p>
-      <p class="tiny" style="margin-top:8px">If you think that's a mistake, email <a href="mailto:raveheart.app@gmail.com?subject=Age%20check%20review%20%40${encodeURIComponent(me.username || "")}" style="color:var(--muted)">raveheart.app@gmail.com</a> from the email on this account and our team will review it.</p>
+      <p class="tiny" style="margin-top:8px">If you think that's a mistake, email <a href="mailto:safety@raveheart.app?subject=Age%20check%20review%20%40${encodeURIComponent(me.username || "")}" style="color:var(--muted)">safety@raveheart.app</a> from the email on this account and our team will review it.</p>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
       <button class="btn ghost" data-act="logout" style="margin-top:16px">Log out</button>
@@ -5134,6 +5134,8 @@
   }
 
   const CONTACT_EMAIL = "raveheart.app@gmail.com";
+  // Safety reports (Boston approved Dec 10 2026): forwards into the same inbox as CONTACT_EMAIL.
+  const SAFETY_EMAIL = "safety@raveheart.app";
   // Utah Online Dating Safety Act (Utah Code 13-67-103/104). Same text as /safety.
   const NO_SCREENING_NOTICE = "Raveheart does not conduct criminal background screening of its members. We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report.";
   const SAFETY_SECTIONS = [
@@ -5175,7 +5177,7 @@
     ] },
     { h: "Report misconduct", items: [
       "In the app: tap ⋯ on a profile or chat and choose Report. You can also report a single message, photo, or post.",
-      "Can't find them anymore? You → Settings → Report misconduct, or email raveheart.app@gmail.com. We review every report within 24 hours.",
+      "Can't find them anymore? You → Settings → Report misconduct, or email safety@raveheart.app. We review every report within 24 hours.",
     ] },
   ];
   function safetySectionsHtml() {
@@ -5240,7 +5242,7 @@
       "Raveheart has banned the member " + username + " (profile ID " + (n.bannedId || "") + ")." + (when ? " You last exchanged messages with them on " + when + "." : ""),
       "This member may have been using a false identity or trying to defraud members. Never send cash, gift cards, crypto or any other form of money, or personal financial information (bank, card or account details), to anyone you meet on Raveheart, no matter what reason they give.",
       "Learn how to spot and avoid romance scams: raveheart.app/safety.",
-      "If you sent this member money or information, or have questions, contact us at " + (n.contactEmail || CONTACT_EMAIL) + " and consider reporting it to the FTC at reportfraud.ftc.gov.",
+      "If you sent this member money or information, or have questions, contact us at " + SAFETY_EMAIL + " and consider reporting it to the FTC at reportfraud.ftc.gov.",
       "\u2014 Raveheart LLC, 227 N 250 E, Salem, UT 84653",
     ];
   }
@@ -5304,7 +5306,7 @@
       <textarea data-field="misconductDetails" aria-label="What happened" placeholder="What happened? When and where?" rows="4" style="margin-top:8px;width:100%">${esc(state.drafts.misconductDetails || "")}</textarea>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       <button type="button" class="btn danger" style="margin-top:12px;width:100%" data-act="submit-misconduct">Send report</button>
-      <p class="tiny" style="margin-top:8px">Or email <a href="mailto:raveheart.app@gmail.com?subject=Report%20misconduct">raveheart.app@gmail.com</a>.</p>
+      <p class="tiny" style="margin-top:8px">Or email <a href="mailto:safety@raveheart.app?subject=Report%20misconduct">safety@raveheart.app</a>.</p>
       <button type="button" class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
   }
   function screeningSheetHtml() {
@@ -8842,7 +8844,7 @@
       state.err = "";
       try {
         await api("/api/report/misconduct", { method: "POST", body: { username: state.drafts.misconductUser || "", details, reason: (state.overlay && state.overlay.reason) || "Misconduct" } });
-      } catch (err) { state.err = (err && err.message) || "Couldn't send that. Try again or email raveheart.app@gmail.com."; render(); return; }
+      } catch (err) { state.err = (err && err.message) || "Couldn't send that. Try again or email safety@raveheart.app."; render(); return; }
       state.drafts.misconductUser = ""; state.drafts.misconductDetails = "";
       state.overlay = null; render();
       toast("Report sent. Our team reviews every report within 24 hours. In an emergency, call 911.");
