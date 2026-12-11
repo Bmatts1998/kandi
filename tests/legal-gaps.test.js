@@ -133,3 +133,19 @@ describe("I. Refund policy and founding free-period wording", () => {
     assert.match(t.text, /We'll remind you before a founding members' free Raveheart\+ period ends/);
   });
 });
+
+describe("U. Privacy lists the technical data the server stores", () => {
+  test("IP, cookie device ID with last seen, last active, push token, invite signup IP, Terms/notice/subscription consent records", () => {
+    const html = readPublic("privacy.html");
+    assert.ok(html.includes("<strong>Technical data.</strong> When you use Raveheart we also collect your IP address; a random device identifier that we store in a cookie on your browser or device (not your phone’s advertising identifier), with the IP address and time it was last used;"));
+    for (const s of ["when you were last active", "a notification token if you turn notifications on", "the IP address and device identifier at signup if you joined with an invite link", "when you agreed to subscription terms (with the IP address and browser details at that moment)"]) assert.ok(html.includes(s), s);
+  });
+  test("the code really stores these", () => {
+    const ref = fs.readFileSync(path.join(__dirname, "..", "src", "referrals.js"), "utf8");
+    assert.match(ref, /INSERT INTO user_devices \(user_id, device_id, ip, last_seen\)/);
+    assert.match(ref, /signup_ip/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "subscription-compliance.js"), "utf8"), /ip TEXT,/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "push.js"), "utf8"), /CREATE TABLE IF NOT EXISTS device_tokens/);
+    assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "engagement.js"), "utf8"), /last_active_at/);
+  });
+});
