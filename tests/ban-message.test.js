@@ -15,8 +15,8 @@ const { DatabaseSync } = require("node:sqlite");
 const banMessage = require("../src/ban-message");
 const takedownLib = require("../src/takedown");
 
-const RULES = "This account was removed for breaking the Raveheart community rules. If you think this is a mistake, email raveheart.app@gmail.com.";
-const UTAH = "Raveheart is Utah-only for now. If you think this is a mistake, email raveheart.app@gmail.com.";
+const RULES = "This account was removed for breaking the Raveheart community rules. If you think this is a mistake, email safety@raveheart.app.";
+const UTAH = "Raveheart is Utah-only for now. If you think this is a mistake, email safety@raveheart.app.";
 const SUSPENDED = takedownLib.SUSPENDED_ERROR + "raveheart.app@gmail.com.";
 
 describe("unit: banned message", () => {

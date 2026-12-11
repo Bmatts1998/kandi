@@ -41,7 +41,7 @@ const TITLE = "Before you message anyone";
 const SAFETY_URL = "/safety";
 const CODE = "screening_notice_required";
 const HOLD_CODE = "account_on_hold";
-const HOLD_ERROR = "Your account is paused while our safety team reviews a report. You can still see your account. If you think this is a mistake, email raveheart.app@gmail.com.";
+const HOLD_ERROR = "Your account is paused while our safety team reviews a report. You can still see your account. If you think this is a mistake, email safety@raveheart.app.";
 
 function sha256(s) { return crypto.createHash("sha256").update(String(s), "utf8").digest("hex"); }
 function nowIso() { return new Date().toISOString(); }

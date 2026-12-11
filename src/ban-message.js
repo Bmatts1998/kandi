@@ -10,7 +10,7 @@
 // exposing those, only known member-facing reasons are shown, mapped to approved text.
 // Anything else (rules bans, fraud bans, unknown or empty reasons) keeps the existing wording.
 
-const BANNED_CONTACT = " If you think this is a mistake, email raveheart.app@gmail.com.";
+const BANNED_CONTACT = " If you think this is a mistake, email safety@raveheart.app.";
 const BANNED_ERROR = "This account was removed for breaking the Raveheart community rules." + BANNED_CONTACT;
 
 // Known non-rules ban reasons. `match` tests the stored ban_reason; `text` is what the member sees.
