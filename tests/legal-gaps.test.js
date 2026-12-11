@@ -149,3 +149,12 @@ describe("U. Privacy lists the technical data the server stores", () => {
     assert.match(fs.readFileSync(path.join(__dirname, "..", "src", "engagement.js"), "utf8"), /last_active_at/);
   });
 });
+
+describe("K. Content license (narrow, no AI training)", () => {
+  test("Terms grant a narrow license in Your content", () => {
+    const html = readPublic("terms.html");
+    assert.ok(html.includes("<strong>License to Raveheart.</strong> You own what you post. By posting it you give Raveheart LLC a worldwide, non-exclusive, royalty-free license to host, store, copy, resize, reformat, display and send it so we can run, secure and improve Raveheart and show it to the members you chose to share it with."));
+    const lic = html.slice(html.indexOf('id="content-license"'), html.indexOf("</p>", html.indexOf('id="content-license"')));
+    assert.doesNotMatch(lic, /perpetual|sublicens|train|machine learning|advertis/i);
+  });
+});
