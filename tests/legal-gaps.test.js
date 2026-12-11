@@ -236,3 +236,12 @@ describe("S. /safety tips: Before you meet, At the show or the date", () => {
     for (const t of ["<strong>Take your time.</strong> A phone or video call first can help you spot red flags.", "<strong>Meet in public and stay in public.</strong>", "<strong>Plan your night.</strong> Charge your phone.", "<strong>Know your limits.</strong> Alcohol and drugs change your judgment and your ability to say no.", "Many drugs used to facilitate assault have no taste, color or smell.", "<strong>If you feel uncomfortable, leave.</strong>", "<strong>Consent.</strong> Every sexual act needs clear, ongoing consent.", "<strong>Watch for scams.</strong>", "<strong>Under 18.</strong> If you think someone is under 18, report them in the app right away (reason: Under 18)."]) assert.ok(html.includes(t), t);
   });
 });
+
+describe("T. Sextortion guidance on /safety", () => {
+  test("subsection with the approved copy", () => {
+    const html = readPublic("safety.html");
+    assert.ok(html.includes('<h2 id="sextortion">Sextortion</h2>'));
+    assert.ok(html.includes("<strong>Someone is threatening to share your private photos?</strong> Don’t pay and don’t send more. Stop replying, screenshot the messages and profile, and report them in the app."));
+    assert.ok(html.includes('report to NCMEC at <a href="https://report.cybertip.org">CyberTipline.org</a>'));
+  });
+});
