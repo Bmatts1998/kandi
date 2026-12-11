@@ -351,3 +351,10 @@ describe("(d) Subscription terms version", () => {
     assert.equal(require("../src/subscription-compliance").SUBSCRIPTION_TERMS_VERSION, "2026-12-10");
   });
 });
+
+describe("(e) Privacy describes the signup zip", () => {
+  test("what, why, how long", () => {
+    const html = readPublic("privacy.html");
+    assert.ok(html.includes("<strong>Zip code.</strong> When you sign up we ask for your zip code. We use it only to check that you are in Utah, because Raveheart is Utah-only for now, and we don’t use it for ads or share it. We keep it with your account for as long as the account exists and delete it when your account is deleted."));
+  });
+});

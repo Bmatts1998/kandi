@@ -271,4 +271,14 @@ describe("Utah-only zip gate at signup (Dec 10 2026)", () => {
     r = await call("PUT", "/api/me", { name: "Legacy Zip", bio: "no zip" });
     assert.equal(r.status, 200, JSON.stringify(r.data));
   });
+
+  test("deleting the account removes the stored signup zip (the users row goes with it)", async () => {
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("zip_gone", { zip: "84606" }));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(zipOf("zip_gone").signup_zip, "84606");
+    r = await call("DELETE", "/api/account", { username: "zip_gone", confirm: "DELETE" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(zipOf("zip_gone"), undefined, "no users row, so no signup_zip, remains");
+  });
 });
