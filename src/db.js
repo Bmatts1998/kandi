@@ -1179,6 +1179,8 @@ async function migrate(db) {
   await require("./email-prefs").migrateEmailPrefs(db);
   // CSAM evidence hold tables, held flags and the append-only audit trigger (src/evidence-hold.js).
   await require("./evidence-hold").migrateEvidence(db);
+  // Append-only log of staff views of member data, reports, selfies and evidence (src/staff-access-log.js).
+  await require("./staff-access-log").migrateStaffAccessLog(db);
   await vibe_drop_show_vibe(db);
 }
 

@@ -209,6 +209,9 @@ app.use((req, res, next) => {
 // Stripe webhooks need the raw body for signature verification. Mount before express.json.
 billing.mountStripeWebhook(app, () => db);
 app.use(express.json({ limit: "1mb" }));
+// Staff access log (Dec 10 2026): records admin and responder views of member data, reports, selfies and evidence.
+const staffAccessLog = require("./staff-access-log").create({ getDb: () => db, isAdminUser, isResponder: isFraudResponder });
+app.use(staffAccessLog.middleware);
 // Invite-only gate (Boston, Dec 8 2026): until launch only approved accounts get any data. INVITE_ONLY=0 turns it off.
 app.use(inviteOnly.gate({ getUser: (req) => getUserFromReq(req) }));
 app.get("/uploads/:id", async (req, res, next) => {
@@ -224,6 +227,7 @@ app.get("/uploads/:id", async (req, res, next) => {
       // Intimate-image takedown: hidden from everyone but admins, the uploader included.
       if (row && row.takedown_at && !admin) { res.setHeader("Cache-Control", "no-store"); return res.status(404).end(); }
       if (!owner && !admin) return res.status(404).end();
+      if (admin && !owner) staffAccessLog.record({ user: viewer, role: "admin", category: "held_media", route: "/uploads/:id", target: vid, ip: req.ip });
       res.setHeader("Cache-Control", "private, no-store");
     }
     if (await sendUploadedMedia(req, res, db)) return;
