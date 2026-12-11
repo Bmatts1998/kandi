@@ -111,3 +111,25 @@ describe("G. /consumer-health-data for Washington and Nevada", () => {
     }
   });
 });
+
+describe("I. Refund policy and founding free-period wording", () => {
+  test("/refund-policy: Option A trial line, death and disability, complaint notices, date", () => {
+    const html = readPublic("refund-policy.html");
+    assert.ok(html.includes("If you are a founding member or beta tester who added a card during your free Raveheart+ period, we email you before that free period ends. We also email you before a 3-month, 6-month, or yearly plan renews, at least once a year, and 7 to 30 days before any price change, each time with how to cancel."));
+    assert.ok(!html.includes("before a free trial ends"));
+    assert.ok(html.includes("If you die before the end of a paid Raveheart+ period, your estate can get a refund"));
+    assert.ok(html.includes("1625 North Market Blvd., Suite N 112, Sacramento, CA 95834, or by phone at (800) 952-5210."));
+    assert.ok(html.includes("If we deny a request you make about your personal information, you can contact the attorney general of your state."));
+    assert.ok(html.includes("Last updated December 10, 2026."));
+  });
+  test("/terms and the checkout box say founding members' free Raveheart+ period, not free trial", () => {
+    const html = readPublic("terms.html");
+    assert.ok(!/free trial/i.test(html));
+    assert.equal((html.match(/founding members’ free Raveheart\+ period/g) || []).length, 3);
+    const sub = require("../src/subscription-compliance");
+    const t = sub.termsFor("founding_monthly", { trialEnd: Date.now() + 30 * 864e5 });
+    assert.ok(!/free trial|the trial ends/i.test(t.text));
+    assert.match(t.text, /unless you cancel before the founding members' free Raveheart\+ period ends\./);
+    assert.match(t.text, /We'll remind you before a founding members' free Raveheart\+ period ends/);
+  });
+});

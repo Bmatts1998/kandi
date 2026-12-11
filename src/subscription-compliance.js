@@ -168,12 +168,12 @@ function termsFor(planKey, { trialDays = 0, trialEnd = null, now = Date.now(), s
   if (ends) {
     const days = Math.max(1, Math.ceil((ends - now) / DAY));
     trial = { days, endsAt: nowIso(ends), endsOn: fmtDate(ends) };
-    lines.push("Free until " + trial.endsOn + " (" + days + " days). Then " + price + " " + p.every + " unless you cancel before the trial ends.");
+    lines.push("Free until " + trial.endsOn + " (" + days + " days). Then " + price + " " + p.every + " unless you cancel before the founding members' free Raveheart+ period ends.");
   } else {
     lines.push(price + " charged today, then " + price + " " + p.every + ".");
   }
   lines.push("Your Raveheart+ membership renews automatically " + p.every + " at " + price + " (plus any sales tax) until you cancel.");
-  lines.push("We'll remind you before a free trial ends and before any 3-month, 6-month, or yearly renewal, and we'll tell you at least 7 days before any price change.");
+  lines.push("We'll remind you before a founding members' free Raveheart+ period ends and before any 3-month, 6-month, or yearly renewal, and we'll tell you at least 7 days before any price change.");
   lines.push(cancelSteps(store) + " After the first 3 business days, canceling stops renewal and you keep Raveheart+ until the end of the period you paid for.");
   // The words next to the unticked consent box. Stored with the consent record.
   const perMonth = plan.interval === "monthly" ? price + "/mo" : price + " " + p.every;

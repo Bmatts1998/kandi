@@ -4346,7 +4346,7 @@
         ${blocked ? `<div class="notice" data-testid="sub-blocked" style="margin-top:12px;text-align:left">${esc(blocked.error || "")}</div>` : ""}
         <label class="sub-consent" style="display:flex;gap:10px;align-items:flex-start;margin-top:12px;text-align:left">
           <input type="checkbox" data-act="sub-consent" data-id="${esc(pending)}" data-testid="sub-consent" ${agreed ? "checked" : ""} ${t && !blocked ? "" : "disabled"} style="margin-top:3px;width:20px;height:20px;accent-color:var(--orange)" />
-          <span class="tiny" style="color:var(--text)">${t && t.consent ? esc(t.consent) : `I agree to these terms, including automatic renewal${t && t.trial ? " after the free trial" : ""} at ${t ? esc(t.price) + " " + esc(t.period) : "the price shown"} until I cancel.`}${t && t.trial ? ` <span data-testid="sub-consent-links">${policyLinks}</span>` : ""}</span>
+          <span class="tiny" style="color:var(--text)">${t && t.consent ? esc(t.consent) : `I agree to these terms, including automatic renewal${t && t.trial ? " after the founding members' free Raveheart+ period" : ""} at ${t ? esc(t.price) + " " + esc(t.period) : "the price shown"} until I cancel.`}${t && t.trial ? ` <span data-testid="sub-consent-links">${policyLinks}</span>` : ""}</span>
         </label>
         <button type="button" class="btn primary" style="margin-top:14px" data-act="buy" data-testid="buy" ${agreed ? "" : "disabled aria-disabled=\"true\""}>${label}</button>
         ${me.billing && me.billing.managed ? `<button type="button" class="btn ghost" style="margin-top:8px" data-act="manage-billing">Manage membership</button>` : ""}
