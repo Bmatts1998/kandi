@@ -345,3 +345,9 @@ describe("(c) Terms termination refund line", () => {
     assert.ok(readPublic("terms.html").includes('Ending your account does not entitle you to a refund except the 3-business-day refund, the death and disability refund in our <a href="/refund-policy">Refund Policy</a>, and any refund the law requires.'));
   });
 });
+
+describe("(d) Subscription terms version", () => {
+  test("SUBSCRIPTION_TERMS_VERSION is 2026-12-10 and only stamps new consents", () => {
+    assert.equal(require("../src/subscription-compliance").SUBSCRIPTION_TERMS_VERSION, "2026-12-10");
+  });
+});

@@ -48,7 +48,7 @@ const FEE_NOTICE = { min: 7, max: 30 };
 // always has at least a day of hourly sweeps to go out on time (Stripe also needs 48h for trial_end).
 const CARD_ADD_MIN_DAYS = 4;
 const CARD_ADD_MAX_DAYS = 730; // Stripe's trial_end limit
-const SUBSCRIPTION_TERMS_VERSION = "2026-12-09";
+const SUBSCRIPTION_TERMS_VERSION = "2026-12-10";
 
 function isPg(db) { return db && db.driver === "postgres"; }
 function nowIso(now) { return new Date(now == null ? Date.now() : now).toISOString(); }
