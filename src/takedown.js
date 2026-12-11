@@ -36,6 +36,8 @@ const ALERT_HOURS = [24, 40];
 const DHASH_MAX_DISTANCE = 4;
 const DEFAULT_RETENTION_DAYS = 365;
 const DEFAULT_ALERT_EMAIL = "raveheart.app@gmail.com";
+// Error lines on the /report-image form point to safety@ (Boston approved Dec 10 2026). Outgoing reporter emails keep contact.contactEmail().
+const SAFETY_EMAIL = "safety@raveheart.app";
 const SUSPEND_REASON = "Suspended pending review of a content report";
 const SUSPENDED_ERROR = "This account is suspended while our safety team reviews a report about content shared on it. If you think this is a mistake, email ";
 
@@ -805,7 +807,7 @@ function installTakedown({ app, auth, getDb, getUserFromReq, isAdminUser, takedo
       if (clip(b.website, 200)) return res.json({ ok: true });
       for (const [key, max, win] of [["td-ip-h:" + ip, 5, 3600000], ["td-ip-d:" + ip, 20, 86400000]]) {
         const rl = mailer.rateLimit(key, max, win);
-        if (!rl.ok) return res.status(429).json({ error: "Too many requests from this connection. Try again later, or email " + contact.contactEmail() + "." });
+        if (!rl.ok) return res.status(429).json({ error: "Too many requests from this connection. Try again later, or email " + SAFETY_EMAIL + "." });
       }
       const name = clip(b.fullName, 120);
       const emailCheck = mailer.validateEmail(b.email);
@@ -819,7 +821,7 @@ function installTakedown({ app, auth, getDb, getUserFromReq, isAdminUser, takedo
       if (!attest) return res.status(400).json({ error: "Check the box to sign your request.", field: "attest" });
       if (!reference && !file) return res.status(400).json({ error: "Add a link or ID for the image, or upload a screenshot.", field: "reference" });
       const rlEmail = mailer.rateLimit("td-email:" + emailCheck.value, 5, 86400000);
-      if (!rlEmail.ok) return res.status(429).json({ error: "Too many requests for this email today. Email " + contact.contactEmail() + " and we'll help." });
+      if (!rlEmail.ok) return res.status(429).json({ error: "Too many requests for this email today. Email " + SAFETY_EMAIL + " and we'll help." });
       if (file) {
         const { sniffImageMime } = require("./photo");
         const mime = sniffImageMime(file.buffer);
@@ -836,7 +838,7 @@ function installTakedown({ app, auth, getDb, getUserFromReq, isAdminUser, takedo
       res.json({ ok: true, requestId: Number(out.row.id), receivedAt: out.row.received_at, deadlineAt: out.row.deadline_at });
     } catch (err) {
       console.error("[takedown] submit failed:", err && err.message);
-      res.status(500).json({ error: "We couldn't save that. Try again, or email " + contact.contactEmail() + "." });
+      res.status(500).json({ error: "We couldn't save that. Try again, or email " + SAFETY_EMAIL + "." });
     }
   });
 
