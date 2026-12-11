@@ -278,7 +278,7 @@ describe("X. /security page", () => {
     assert.ok(html.includes("<h1>Security</h1>"));
     assert.ok(html.includes("If you believe you’ve found a security issue, email"));
     assert.ok(html.includes("Please don’t access other members’ data, run denial-of-service tests or use automated scanners, and give us a reasonable time to fix before you share details."));
-    assert.doesNotMatch(html, /legal action|at rest/i);
+    assert.doesNotMatch(html, /legal action/i);
     assert.equal(require("../src/policy-pages").PAGES["/security"], "security.html");
   });
 });
@@ -358,5 +358,16 @@ describe("(e) Privacy describes the signup zip", () => {
   test("what, why, how long", () => {
     const html = readPublic("privacy.html");
     assert.ok(html.includes("<strong>Zip code.</strong> When you sign up we ask for your zip code. We use it only to check that you are in Utah, because Raveheart is Utah-only for now, and we don’t use it for ads or share it. We keep it with your account for as long as the account exists and delete it when your account is deleted."));
+  });
+});
+
+describe("/security: file encryption and staff access log (Dec 10 2026)", () => {
+  test("mirrors the /privacy Security paragraph", () => {
+    const sec = readPublic("security.html");
+    assert.ok(sec.includes("<li>The photos, videos and other files you upload are kept in our database or in cloud storage, and both are encrypted at rest (AES-256) by our providers.</li>"));
+    assert.ok(sec.includes("<li>Each time our team opens member data, reports or selfies in our admin tools, we record who, what and when in an append-only log that can’t be edited or deleted.</li>"));
+    assert.ok(sec.includes("<li>Only team staff accounts can open member data, reports and selfies.</li>"));
+    assert.match(sec, /<p>Last updated December 10, 2026\./);
+    assert.ok(readPublic("privacy.html").includes("both are encrypted at rest (AES-256) by our providers"));
   });
 });
