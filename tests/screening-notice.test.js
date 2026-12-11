@@ -665,7 +665,7 @@ describe("Utah 13-67-103 screening notice: rules (T30-T41)", () => {
     const key = "Raveheart does not conduct criminal background screening of its members";
     const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
     assert.ok(SN.TEXTS.v1.startsWith(key));
-    assert.ok(read("public/safety.html").includes(key));
+    assert.ok(read("public/safety.html").includes(key.toUpperCase() + "."), "safety page shows it in bold capitals (Dec 10 2026)");
     assert.ok(read("public/terms.html").includes(key));
     const live = /const NO_SCREENING_NOTICE = "([^"]+)";/.exec(read("public/app.js"));
     assert.ok(live, "client fallback constant present");

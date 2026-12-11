@@ -36,7 +36,7 @@ describe("B. Eligibility in Terms and the exclusion line on /safety", () => {
 describe("C. Record review: no routine screening, reserved right to check records", () => {
   test("/safety keeps the no-screening disclosure and reserves public record and registry checks", () => {
     const html = readPublic("safety.html");
-    assert.ok(html.includes("Raveheart does not conduct criminal background screening of its members."));
+    assert.ok(html.includes("RAVEHEART DOES NOT CONDUCT CRIMINAL BACKGROUND SCREENING OF ITS MEMBERS."));
     assert.ok(html.includes("We don’t routinely run criminal record or sex offender registry checks on members, so a selfie badge or a verified email is not a background check. Raveheart may check public records and sex offender registries at any time, including after a report."));
     assert.ok(!html.includes("checks on anyone"));
   });
@@ -54,5 +54,19 @@ describe("D. False-report warning", () => {
     const aup = readPublic("acceptable-use.html");
     assert.ok(aup.includes(S));
     assert.ok(aup.includes("<p>Last updated December 10, 2026. This Acceptable Use Policy"));
+  });
+});
+
+describe("E. Bold-capitals disclosure on /safety and at signup; picked-up-at-home tip", () => {
+  test("/safety shows the disclosure in bold capitals at 16px (12pt) and the new tip", () => {
+    const html = readPublic("safety.html");
+    assert.match(html, /<strong class="no-screening-disclosure" style="[^"]*font-size:16px;font-weight:800[^"]*">RAVEHEART DOES NOT CONDUCT CRIMINAL BACKGROUND SCREENING OF ITS MEMBERS\.<\/strong>/);
+    assert.ok(html.includes("<li>Never agree to be picked up at your home.</li>"));
+  });
+  test("signup and account setup show the disclosure next to the Terms checkbox, linking /safety", () => {
+    const js = readPublic("app.js");
+    assert.match(js, /function signupScreeningDisclosureHtml\(\) \{\s*return `<p class="signup-screening-disclosure"[^`]*font-size:16px[^`]*<strong style="font-weight:800">RAVEHEART DOES NOT CONDUCT CRIMINAL BACKGROUND SCREENING OF ITS MEMBERS\.<\/strong> <a href="\/safety"/);
+    const uses = js.match(/<\/label>\s*\$\{signupScreeningDisclosureHtml\(\)\}/g) || [];
+    assert.equal(uses.length, 2);
   });
 });

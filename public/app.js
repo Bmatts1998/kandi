@@ -4966,9 +4966,16 @@
         <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
         <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
       </label>
+      ${signupScreeningDisclosureHtml()}
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       <button class="btn primary" data-act="claim-finish" style="margin-top:16px">Save and enter Raveheart</button>
     </div></div>`;
+  }
+
+  // No-screening disclosure at registration, next to the Terms checkbox, in bold capitals at 16px (12pt) with a
+  // link to /safety (Texas ch. 106, Illinois 815 ILCS 518 second form, New Jersey 56:8-171, New York GBL 394-cc).
+  function signupScreeningDisclosureHtml() {
+    return `<p class="signup-screening-disclosure" data-testid="signup-screening-disclosure" style="margin-top:10px;font-size:16px;line-height:1.35;color:var(--text)"><strong style="font-weight:800">RAVEHEART DOES NOT CONDUCT CRIMINAL BACKGROUND SCREENING OF ITS MEMBERS.</strong> <a href="/safety" target="_blank" rel="noopener" style="font-size:14px">Read our safety notice</a></p>`;
   }
 
   function viewShareLanding() {
@@ -6095,6 +6102,7 @@
           <input type="checkbox" data-act="toggle-agree-terms" ${state.drafts.agreeTerms ? "checked" : ""} />
           <span>I'm 18+ and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
         </label>
+        ${signupScreeningDisclosureHtml()}
         <details class="signup-safety-card" data-testid="signup-safety-card"${state.signupSafetyOpen ? " open" : ""}>
           <summary>Online Dating Safety Awareness<span class="signup-safety-chev" aria-hidden="true">›</span></summary>
           <div class="signup-safety-body">
