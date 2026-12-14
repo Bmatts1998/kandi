@@ -73,7 +73,7 @@ function rateOk(key, max, windowMs) {
   return true;
 }
 
-function installShowInvites({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, getUserFromReq }) {
+function installShowInvites({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, getUserFromReq, messageSelfieGate }) {
   const db = () => getDb();
 
   app.get("/api/shows/:id", async (req, res) => {
@@ -91,7 +91,8 @@ function installShowInvites({ app, getDb, auth, publicUser, blockedSet, broadcas
     res.json({ show: publicShowCard(ev), signedIn });
   });
 
-  app.post("/api/events/:id/invite", auth, screeningNotice.memberComms(), async (req, res) => {
+  app.post("/api/events/:id/invite", auth, screeningNotice.memberComms({ selfieGate: messageSelfieGate }), async (req, res) => {
+    if (typeof messageSelfieGate === "function" && messageSelfieGate(req, res)) return;
     if (!rateOk("inv:" + req.user.id, 30, 3600000)) {
       return res.status(429).json({ error: "That's a lot of invites. Try again in a bit." });
     }

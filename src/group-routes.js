@@ -76,7 +76,7 @@ function cleanJoinMode(raw) {
 const deletionHolds = require("./deletion-holds");
 const chatMedia = require("./chat-media");
 
-function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broadcastToUser, createReport }) {
+function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broadcastToUser, createReport, messageSelfieGate }) {
   function db() {
     return getDb();
   }
@@ -699,7 +699,8 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     res.json({ messages });
   });
 
-  app.post("/api/groups/:id/messages", auth, screeningNotice.memberComms(), async (req, res) => {
+  app.post("/api/groups/:id/messages", auth, screeningNotice.memberComms({ selfieGate: messageSelfieGate }), async (req, res) => {
+    if (typeof messageSelfieGate === "function" && messageSelfieGate(req, res)) return;
     const id = Number(req.params.id);
     const mem = await memberRow(id, req.user.id);
     if (!mem) return res.status(403).json({ error: "Join this crew to chat." });

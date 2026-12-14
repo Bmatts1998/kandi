@@ -76,6 +76,14 @@ function selfieGateActive(env) {
   return Boolean(e.DATABASE_URL);
 }
 
+// SELFIE_BEFORE_MESSAGING: when on, every member who isn't verified (including accounts from before the
+// new-account gate) must have an approved selfie to send messages. Off unless 1/true/on/yes, read per request.
+// Off = exactly today's behavior.
+function messagingSelfieEnabled(env) {
+  const e = env || process.env;
+  return ["1", "true", "on", "yes"].includes(String(e.SELFIE_BEFORE_MESSAGING == null ? "" : e.SELFIE_BEFORE_MESSAGING).trim().toLowerCase());
+}
+
 function selfieExempt(user) {
   return !user || Boolean(Number(user.is_demo)) || isAdminUser(user);
 }
@@ -92,6 +100,7 @@ function selfieState(user) {
     required,
     mustVerify: gated,
     blocked: required && state !== "pending",
+    messagingLocked: messagingLocked(user),
     showBanner: !exempt && !verified,
     submittedAt: (user && user.verification_submitted_at) || null,
     reviewedAt: (user && user.verification_reviewed_at) || null,
@@ -109,6 +118,31 @@ function blockIfSelfieRequired(req, res) {
     code: "selfie_required",
     selfie: s,
   });
+  return true;
+}
+
+// Locked out of sending messages by SELFIE_BEFORE_MESSAGING: not exempt (demo, admin) and not verified.
+// "stale" (main photo changed) reads as unverified, so it counts as not verified.
+function messagingLocked(user, env) {
+  if (!messagingSelfieEnabled(env)) return false;
+  if (selfieExempt(user)) return false;
+  return verificationState(user) !== "verified";
+}
+
+function messagingSelfieError(state) {
+  if (state === "pending") return "Your selfie is in review. You can send messages as soon as it's approved.";
+  if (state === "rejected") return "Your last selfie didn't match your profile photos. Take a new one to send messages.";
+  return "Verify with a quick selfie to send messages. You can still read messages, and you can reply once you're approved.";
+}
+
+// Gate for the routes that send a message to another member (DMs, story replies, show invites, crew chat).
+// Already-gated accounts get exactly today's answer; with the flag on, any other unverified member gets
+// selfie_required with reason "messaging".
+function blockIfSelfieRequiredToMessage(req, res) {
+  if (blockIfSelfieRequired(req, res)) return true;
+  if (!messagingLocked(req.user)) return false;
+  const s = selfieState(req.user);
+  res.status(403).json({ error: messagingSelfieError(s.state), code: "selfie_required", selfie: s, reason: "messaging" });
   return true;
 }
 
@@ -378,7 +412,7 @@ function installVerification({ app, getDb, auth, upload, deleteAccount, cancelBi
     const base = `SELECT ${LIST_COLS} FROM verification_requests v JOIN users u ON u.id=v.user_id LEFT JOIN users r ON r.id=v.reviewer_id`;
     const rows = want === "all"
       ? await db().prepare(`${base} WHERE v.status<>'superseded' ORDER BY v.id DESC LIMIT 80`).all()
-      : await db().prepare(`${base} WHERE v.status=? ORDER BY v.id DESC LIMIT 80`).all(want);
+      : await db().prepare(`${base} WHERE v.status=? ORDER BY v.id ${want === "pending" && messagingSelfieEnabled() ? "ASC" : "DESC"} LIMIT 80`).all(want);
     res.json({
       requests: (rows || []).map((r) => Object.assign(adminUserFields(r), {
         id: Number(r.id),
@@ -506,5 +540,8 @@ module.exports = {
   selfieState,
   selfieGateActive,
   blockIfSelfieRequired,
+  blockIfSelfieRequiredToMessage,
+  messagingSelfieEnabled,
+  messagingLocked,
   installVerification,
 };

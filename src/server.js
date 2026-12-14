@@ -15,7 +15,7 @@ const { open, ping: pingDb } = require("./db");
 const { installFeed } = require("./feed-routes");
 const { installChat, startDisappearSweeper, previewText } = require("./chat-routes");
 const { installShowInvites } = require("./show-invites");
-const { installVerification, isAdminUser, isFraudResponder, maybeStaleVerification, publicStatus, selfieState, selfieGateActive, blockIfSelfieRequired } = require("./verification");
+const { installVerification, isAdminUser, isFraudResponder, maybeStaleVerification, publicStatus, selfieState, selfieGateActive, blockIfSelfieRequired, blockIfSelfieRequiredToMessage } = require("./verification");
 const referrals = require("./referrals");
 const { normalizeMeetIntent, canConnect, visibleInMode, resolveMode, allowedModes, matchKindFromMode, backfillMatchKinds } = require("./meet-intent");
 const { installGroups } = require("./group-routes");
@@ -2578,6 +2578,7 @@ function broadcastToUser(userId, payload) {
 installObjectStoreRoutes({ app, auth });
 installStories({
   app,
+  messageSelfieGate: blockIfSelfieRequiredToMessage,
   createReport: (args) => moderation.createReport(args),
   getDb: () => db,
   auth,
@@ -2638,11 +2639,13 @@ installChat({
   broadcastToUser,
   sharedShows,
   getDemoChat: () => demoChat,
-  selfieGate: blockIfSelfieRequired,
+  // Existing new-account gate, plus SELFIE_BEFORE_MESSAGING (off by default) for everyone else.
+  selfieGate: blockIfSelfieRequiredToMessage,
 });
 
 installShowInvites({
   app,
+  messageSelfieGate: blockIfSelfieRequiredToMessage,
   getDb: () => db,
   auth,
   publicUser,
@@ -2713,6 +2716,7 @@ sets.installSets({
 
 installGroups({
   app,
+  messageSelfieGate: blockIfSelfieRequiredToMessage,
   createReport: (args) => moderation.createReport(args),
   getDb: () => db,
   auth,

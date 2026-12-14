@@ -3682,9 +3682,19 @@
     const line = s.mustVerify
       ? "Take a quick selfie to get a verified badge and start liking and messaging."
       : "Take a quick selfie to get a verified badge.";
-    return `<div class="nudge selfie-nudge"><span class="selfie-nudge-ic">${kIcon("check")}</span><div class="grow"><strong>Verify you're real</strong><p>${esc(s.state === "rejected" ? "Your last selfie didn't match. Try another quick one." : line)}</p></div>
+    // SELFIE_BEFORE_MESSAGING (server flag, off by default): messagingLocked is only ever true while it's on.
+    const bannerLine = s.messagingLocked ? "Take a quick selfie to send messages." : (s.state === "rejected" ? "Your last selfie didn't match. Try another quick one." : line);
+    return `<div class="nudge selfie-nudge"><span class="selfie-nudge-ic">${kIcon("check")}</span><div class="grow"><strong>Verify you're real</strong><p>${esc(bannerLine)}</p></div>
       <button type="button" class="btn sm primary" data-act="open-get-verified">Verify</button>
       ${s.mustVerify ? "" : `<button type="button" class="icon-btn" data-act="dismiss-selfie-banner" aria-label="Dismiss">✕</button>`}</div>`;
+  }
+  // One line above the composer when SELFIE_BEFORE_MESSAGING locks sending (never shown while the flag is off).
+  // The input stays enabled; the server is the gate.
+  function messagingSelfieHintHtml() {
+    const s = selfieInfo();
+    if (!s || !s.messagingLocked) return "";
+    if (s.state === "pending") return `<div class="selfie-msg-hint"><span class="grow">Selfie in review. You can send messages once it's approved.</span></div>`;
+    return `<div class="selfie-msg-hint"><span class="grow">Verify with a selfie to send messages.</span><button type="button" class="btn sm primary" data-act="open-get-verified">Verify</button></div>`;
   }
   function dobBannerHtml() {
     const me = state.me || {};
@@ -8245,6 +8255,7 @@
         </div>`;
       } else {
         bar = `<div class="chat-composer-wrap">
+          ${messagingSelfieHintHtml()}
           ${attach ? `<div class="attach-menu">
             <button type="button" data-act="pick-chat-photo">Photo library</button>
             <button type="button" data-act="pick-chat-camera">Take a photo</button>
@@ -8641,6 +8652,7 @@
         const msgs = state.groupMessages || [];
         body += `<div class="label" style="margin-top:8px">Crew chat</div>
           <div class="crew-chat">${msgs.length ? msgs.map(crewMsgHtml).join("") : `<div class="muted">Say hi to the crew.</div>`}</div>
+          ${messagingSelfieHintHtml()}
           <div class="row" style="margin-top:10px"><input data-field="crewChat" aria-label="Message the crew" enterkeyhint="send" autocomplete="off" placeholder="Message the crew..." value="${esc(state.drafts.crewChat || "")}" />
             <button class="btn sm primary" data-act="send-crew-chat" data-id="${g.id}">Send</button></div>`;
       }

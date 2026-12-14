@@ -34,7 +34,7 @@ function firstAvatar(photosJson) {
   }
 }
 
-function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, uploadDir, createReport }) {
+function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToUser, uploadDir, createReport, messageSelfieGate }) {
   function db() {
     return getDb();
   }
@@ -399,7 +399,8 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     res.json({ ok: true });
   });
 
-  app.post("/api/stories/:id/reply", auth, screeningNotice.memberComms(), async (req, res) => {
+  app.post("/api/stories/:id/reply", auth, screeningNotice.memberComms({ selfieGate: messageSelfieGate }), async (req, res) => {
+    if (typeof messageSelfieGate === "function" && messageSelfieGate(req, res)) return;
     const id = Number(req.params.id);
     const text = String((req.body && req.body.text) || "").trim().slice(0, 1000);
     const replyBad = contentRejected(text);

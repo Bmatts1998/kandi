@@ -218,3 +218,237 @@ describe("selfie verification v2", () => {
     assert.equal((await admin("DELETE", "/api/admin/users/" + other.id, { confirm: "sv_other" })).status, 404);
   });
 });
+
+
+// SELFIE_BEFORE_MESSAGING (off by default): selfie before messaging for every unverified member.
+describe("selfie before messaging (SELFIE_BEFORE_MESSAGING)", () => {
+  const login = async (srv, username) => {
+    const res = await fetch(srv.base + "/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password: "test-pass-123" }) });
+    const raw = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [res.headers.get("set-cookie")].filter(Boolean);
+    const sid = raw.map((l) => String(l).split(";")[0]).find((p) => p.startsWith("kandi_sid="));
+    assert.ok(sid, "login cookie");
+    return sid;
+  };
+  const as = (srv, sid) => {
+    const f = async (method, url, body) => {
+      const res = await fetch(srv.base + url, { method, headers: { "Content-Type": "application/json", Cookie: sid }, body: body ? JSON.stringify(body) : undefined });
+      return { status: res.status, data: await res.json().catch(() => ({})) };
+    };
+    f.sid = sid;
+    return f;
+  };
+  const selfie = async (srv, sid, pose) => {
+    const jpg = await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 255, g: 92, b: 0 } } }).jpeg().toBuffer();
+    const fd = new FormData();
+    fd.append("selfie", new Blob([jpg], { type: "image/jpeg" }), "selfie.jpg");
+    fd.append("pose", pose || "thumbs_up");
+    const res = await fetch(srv.base + "/api/verification", { method: "POST", headers: { Cookie: sid }, body: fd });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  };
+  // A world of pre-gate members (KANDI_SELFIE_GATE off, so verification_gate=0): boston (admin), a and b matched,
+  // b has a story, a crew with a and b, and a show.
+  async function world(extraEnv) {
+    const srv = startServer(Object.assign({ NODE_ENV: "production", EMAIL_VERIFICATION: "off", EMAIL_PROVIDER: "none", KANDI_SELFIE_GATE: "off" }, extraEnv));
+    await srv.ready;
+    for (const [u, n] of [["boston", "Boston"], ["sbm_a", "Ada"], ["sbm_b", "Bea"]]) {
+      const r = await client(srv.base)("POST", "/api/signup", signupBody(u, n));
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+    }
+    const w = { srv };
+    w.admin = as(srv, await login(srv, "boston"));
+    w.a = as(srv, await login(srv, "sbm_a"));
+    w.b = as(srv, await login(srv, "sbm_b"));
+    for (const k of ["admin", "a", "b"]) w[k].id = (await w[k]("GET", "/api/me")).data.user.id;
+    const db = await openDb(srv.dir + "/k.sqlite");
+    const pair = (x, y) => [Math.min(x, y), Math.max(x, y)];
+    await db.prepare("INSERT INTO matches (a_id, b_id) VALUES (?,?)").run(...pair(w.a.id, w.b.id));
+    await db.prepare("INSERT INTO matches (a_id, b_id) VALUES (?,?)").run(...pair(w.a.id, w.admin.id));
+    const st = await db.prepare("INSERT INTO stories (user_id, media_id, kind) VALUES (?,?,?)").run(w.b.id, "sbm-media", "photo");
+    w.storyId = Number(st.lastInsertRowid);
+    const cr = await db.prepare("INSERT INTO crews (name, created_by, join_mode) VALUES (?,?,?)").run("SBM crew", w.a.id, "open");
+    w.crewId = Number(cr.lastInsertRowid);
+    await db.prepare("INSERT INTO crew_members (crew_id, user_id, role) VALUES (?,?,?)").run(w.crewId, w.a.id, "owner");
+    await db.prepare("INSERT INTO crew_members (crew_id, user_id, role) VALUES (?,?,?)").run(w.crewId, w.b.id, "member");
+    for (const id of ["sbm-show-1", "sbm-show-2", "sbm-show-3"]) {
+      await db.prepare("INSERT INTO events (id, name, city, date_label, venue) VALUES (?,?,?,?,?)").run(id, "SBM Show " + id, "Salt Lake City", "Sat, Jan 9", "The Great Saltair");
+    }
+    if (typeof db.close === "function") await db.close();
+    // The four routes that send a message to another member.
+    w.send = async (who, n) => [
+      await who("POST", "/api/chats/" + w.b.id, { text: "hi there" }),
+      await who("POST", "/api/stories/" + w.storyId + "/reply", { text: "love it" }),
+      await who("POST", "/api/events/sbm-show-" + (n || 1) + "/invite", { userId: w.b.id }),
+      await who("POST", "/api/groups/" + w.crewId + "/messages", { text: "crew hi" }),
+    ];
+    return w;
+  }
+  const ROUTES = ["DM", "story reply", "show invite", "crew chat"];
+  const MSG_UNVERIFIED = "Verify with a quick selfie to send messages. You can still read messages, and you can reply once you're approved.";
+  const MSG_PENDING = "Your selfie is in review. You can send messages as soon as it's approved.";
+  const MSG_REJECTED = "Your last selfie didn't match your profile photos. Take a new one to send messages.";
+
+  test("helpers: flag parsing and who is locked", () => {
+    const v = require("../src/verification");
+    assert.equal(v.messagingSelfieEnabled({}), false);
+    for (const on of ["1", "true", "on", "yes", "ON"]) assert.equal(v.messagingSelfieEnabled({ SELFIE_BEFORE_MESSAGING: on }), true, on);
+    for (const off of ["0", "off", "no", ""]) assert.equal(v.messagingSelfieEnabled({ SELFIE_BEFORE_MESSAGING: off }), false, off);
+    const on = { SELFIE_BEFORE_MESSAGING: "1" };
+    const base = { username: "x", verification_gate: 0 };
+    assert.equal(v.messagingLocked(base, {}), false, "flag off: never locked");
+    assert.equal(v.messagingLocked(base, on), true);
+    assert.equal(v.messagingLocked(Object.assign({}, base, { verification_status: "pending" }), on), true);
+    assert.equal(v.messagingLocked(Object.assign({}, base, { verification_status: "rejected" }), on), true);
+    assert.equal(v.messagingLocked(Object.assign({}, base, { verification_status: "stale" }), on), true, "stale counts as not verified");
+    assert.equal(v.messagingLocked(Object.assign({}, base, { verification_status: "approved", verified_at: "2026-11-01" }), on), false);
+    // The 30-day selfie auto-delete removes the image only; status stays approved, so the member stays unlocked.
+    assert.equal(v.messagingLocked(Object.assign({}, base, { verification_status: "approved", verified_at: "2026-11-01", verification_selfie_deleted_at: "2026-12-01" }), on), false);
+    assert.equal(v.messagingLocked({ username: "demo", is_demo: 1 }, on), false, "demo exempt");
+    assert.equal(v.messagingLocked({ username: "x", is_admin: 1 }, on), false, "admin exempt");
+    assert.equal(v.selfieState(base).messagingLocked, false, "process env has the flag off");
+  });
+
+  test("flag off: a pre-gate member can DM, reply to a story, send a show invite and post in crew chat; Pending is newest first", async () => {
+    const w = await world({});
+    try {
+      const me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.messagingLocked, false);
+      assert.equal(me.selfie.mustVerify, false);
+      const rs = await w.send(w.a);
+      rs.forEach((r, i) => assert.equal(r.status, 200, ROUTES[i] + ": " + JSON.stringify(r.data)));
+      assert.equal((await selfie(w.srv, w.a.sid)).status, 200);
+      assert.equal((await selfie(w.srv, w.b.sid)).status, 200);
+      const pend = (await w.admin("GET", "/api/admin/verifications?status=pending")).data.requests;
+      assert.equal(pend.length, 2);
+      assert.equal(pend[0].userId, w.b.id, "newest first");
+    } finally { w.srv.stop(); }
+  });
+
+  test("flag on: unverified -> pending -> rejected -> approved on all four routes; reading, likes and invite answers still work", async () => {
+    const w = await world({ SELFIE_BEFORE_MESSAGING: "1" });
+    try {
+      let me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.messagingLocked, true);
+      assert.equal(me.selfie.mustVerify, false, "pre-gate member, not the new-account gate");
+      assert.equal((await w.admin("GET", "/api/me")).data.user.selfie.messagingLocked, false, "admin never locked");
+
+      let rs = await w.send(w.a);
+      rs.forEach((r, i) => {
+        assert.equal(r.status, 403, ROUTES[i]);
+        assert.equal(r.data.code, "selfie_required", ROUTES[i]);
+        assert.equal(r.data.reason, "messaging", ROUTES[i]);
+        assert.equal(r.data.error, MSG_UNVERIFIED, ROUTES[i]);
+        assert.equal(r.data.selfie.messagingLocked, true, ROUTES[i]);
+      });
+
+      // Still allowed: reading the chat, receiving (admin is exempt and can send), answering a show invite, liking.
+      const inv = await w.admin("POST", "/api/events/sbm-show-2/invite", { userId: w.a.id });
+      assert.equal(inv.status, 200, JSON.stringify(inv.data));
+      const read = await w.a("GET", "/api/chats/" + w.admin.id);
+      assert.equal(read.status, 200, JSON.stringify(read.data));
+      assert.ok((read.data.messages || []).some((m) => Number(m.id) === Number(inv.data.message.id)), "received the admin's message");
+      const ans = await w.a("POST", "/api/events/invites/" + inv.data.message.id + "/respond", { response: "out" });
+      assert.equal(ans.status, 200, JSON.stringify(ans.data));
+      const like = await w.a("POST", "/api/like", { userId: w.b.id, type: "photo", targetId: "0" });
+      assert.notEqual(like.data.code, "selfie_required");
+
+      // Upload: pending message.
+      assert.equal((await selfie(w.srv, w.a.sid)).status, 200);
+      assert.equal((await selfie(w.srv, w.b.sid)).status, 200);
+      me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.messagingLocked, true);
+      rs = await w.send(w.a);
+      rs.forEach((r, i) => { assert.equal(r.status, 403, ROUTES[i]); assert.equal(r.data.error, MSG_PENDING, ROUTES[i]); });
+
+      // Admin Pending tab is oldest first while the flag is on.
+      const pend = (await w.admin("GET", "/api/admin/verifications?status=pending")).data.requests;
+      assert.equal(pend[0].userId, w.a.id, "oldest first");
+      const reqA = pend.find((x) => x.userId === w.a.id);
+
+      // Reject: rejected message.
+      assert.equal((await w.admin("POST", "/api/admin/verifications/" + reqA.id, { action: "reject", reason: "Face not visible" })).status, 200);
+      me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.messagingLocked, true);
+      assert.equal(me.selfie.blocked, false, "not the blocking screen");
+      rs = await w.send(w.a);
+      rs.forEach((r, i) => { assert.equal(r.status, 403, ROUTES[i]); assert.equal(r.data.error, MSG_REJECTED, ROUTES[i]); });
+
+      // Approve: all four succeed.
+      assert.equal((await selfie(w.srv, w.a.sid, "peace")).status, 200);
+      const again = (await w.admin("GET", "/api/admin/verifications?status=pending")).data.requests.find((x) => x.userId === w.a.id);
+      assert.equal((await w.admin("POST", "/api/admin/verifications/" + again.id, { action: "approve" })).status, 200);
+      me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.messagingLocked, false);
+      rs = await w.send(w.a, 3);
+      rs.forEach((r, i) => assert.equal(r.status, 200, ROUTES[i] + ": " + JSON.stringify(r.data)));
+
+      // The 30-day auto-delete removes the selfie image; the approved member stays unlocked.
+      const retention = require("../src/selfie-retention");
+      const db = await openDb(w.srv.dir + "/k.sqlite");
+      await retention.runOnce({ db, now: Date.now() + 31 * 86400000, log: () => {} });
+      if (typeof db.close === "function") await db.close();
+      me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.state, "verified");
+      assert.equal(me.selfie.messagingLocked, false);
+      assert.equal((await w.a("POST", "/api/chats/" + w.b.id, { text: "still here" })).status, 200);
+
+      // Main photo changed (stale): DMs stop until re-approved.
+      const db2 = await openDb(w.srv.dir + "/k.sqlite");
+      await db2.prepare("UPDATE users SET verification_status='stale', verified_at=NULL WHERE id=?").run(w.a.id);
+      if (typeof db2.close === "function") await db2.close();
+      me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.messagingLocked, true);
+      const dm = await w.a("POST", "/api/chats/" + w.b.id, { text: "hello again" });
+      assert.equal(dm.status, 403);
+      assert.equal(dm.data.reason, "messaging");
+    } finally { w.srv.stop(); }
+  });
+
+  test("flag on: accounts held by verification_required keep today's message and blocking screen", async () => {
+    const w = await world({ SELFIE_BEFORE_MESSAGING: "1" });
+    try {
+      assert.equal((await w.admin("POST", "/api/admin/users/" + w.a.id + "/verification", { action: "require" })).status, 200);
+      const me = (await w.a("GET", "/api/me")).data.user;
+      assert.equal(me.selfie.blocked, true);
+      const r = await w.a("POST", "/api/chats/" + w.b.id, { text: "hi" });
+      assert.equal(r.status, 403);
+      assert.equal(r.data.code, "selfie_required");
+      assert.equal(r.data.error, "Verify you're real with a quick selfie to start liking and messaging.");
+      assert.equal(r.data.reason, undefined);
+    } finally { w.srv.stop(); }
+  });
+
+  test("flag on with TERMS_REACCEPT_GATE: Terms first, then the selfie", async () => {
+    const w = await world({ SELFIE_BEFORE_MESSAGING: "1", TERMS_REACCEPT_GATE: "1" });
+    try {
+      const db = await openDb(w.srv.dir + "/k.sqlite");
+      await db.prepare("UPDATE users SET terms_version=?, terms_accepted_at=? WHERE id=?").run("2026-12-03", "2026-12-03T00:00:00.000Z", w.a.id);
+      if (typeof db.close === "function") await db.close();
+      let r = await w.a("POST", "/api/chats/" + w.b.id, { text: "hi" });
+      assert.equal(r.status, 403);
+      assert.equal(r.data.code, "terms_required");
+      assert.equal((await w.a("POST", "/api/terms/accept", {})).status, 200);
+      r = await w.a("POST", "/api/chats/" + w.b.id, { text: "hi" });
+      assert.equal(r.status, 403);
+      assert.equal(r.data.code, "selfie_required");
+      assert.equal(r.data.reason, "messaging");
+    } finally { w.srv.stop(); }
+  });
+
+  test("client: composer hint and banner only show when messagingLocked (never while the flag is off)", () => {
+    const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+    const i = app.indexOf("function messagingSelfieHintHtml()");
+    assert.ok(i > 0);
+    const fn = app.slice(i, app.indexOf("function dobBannerHtml", i));
+    assert.match(fn, /if \(!s \|\| !s\.messagingLocked\) return "";/);
+    assert.match(fn, /Selfie in review\. You can send messages once it's approved\./);
+    assert.match(fn, /Verify with a selfie to send messages\./);
+    assert.match(fn, /data-act="open-get-verified">Verify</);
+    assert.doesNotMatch(fn, /disabled/);
+    const composer = app.indexOf('<div class="chat-composer-wrap">');
+    assert.ok(app.slice(composer, composer + 120).includes("messagingSelfieHintHtml()"), "one-on-one composer");
+    const crew = app.indexOf('<div class="crew-chat">');
+    assert.ok(app.slice(crew, crew + 300).includes("messagingSelfieHintHtml()"), "crew composer");
+    assert.match(app, /s\.messagingLocked \? "Take a quick selfie to send messages\."/);
+  });
+});
+
