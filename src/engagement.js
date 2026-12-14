@@ -67,7 +67,9 @@ function combinedRankScore(row) {
 }
 
 function assignBadges(rows) {
-  const eligible = (rows || []).filter((r) => !Number(r.engagement_hidden) && Number(r.engagement_score) > 0);
+  // Sample (is_demo) profiles never take part in the raver-badge ranking, so adding them can't
+  // change which real members get a badge.
+  const eligible = (rows || []).filter((r) => !Number(r.engagement_hidden) && Number(r.engagement_score) > 0 && !Number(r.is_demo));
   eligible.sort((a, b) => {
     const d = combinedRankScore(b) - combinedRankScore(a);
     if (d) return d;
@@ -269,7 +271,7 @@ async function refreshScores(db, now = new Date()) {
     );
   }
   const rows = await db.prepare(
-    `SELECT u.id, u.engagement_score, u.engagement_hidden,
+    `SELECT u.id, u.engagement_score, u.engagement_hidden, u.is_demo,
        (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count
      FROM users u`
   ).all();

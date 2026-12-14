@@ -284,3 +284,20 @@ describe("the fresh applereview account gets the same review treatment as apprev
     assert.equal(row.founding_number, null);
   });
 });
+
+describe("sample profiles don't change real members' raver badges", () => {
+  test("assignBadges ignores is_demo rows, so the tiers match the ranking without them", () => {
+    const engagement = require("../src/engagement");
+    const real = [
+      { id: 1, engagement_score: 31.67, engagement_hidden: 0, follower_count: 0 },
+      { id: 2, engagement_score: 20, engagement_hidden: 0, follower_count: 0 },
+      { id: 3, engagement_score: 2.67, engagement_hidden: 0, follower_count: 0 },
+      { id: 4, engagement_score: 1.66, engagement_hidden: 0, follower_count: 0 },
+    ];
+    const demos = [90, 91, 92, 93].map((id) => ({ id, engagement_score: 8, engagement_hidden: 0, follower_count: 0, is_demo: 1 }));
+    const before = engagement.assignBadges(real);
+    const after = engagement.assignBadges([...real, ...demos]);
+    for (const r of real) assert.equal(after.get(r.id), before.get(r.id), "badge for real user " + r.id + " changed");
+    for (const d of demos) assert.equal(after.has(d.id), false, "sample profile got a badge");
+  });
+});
