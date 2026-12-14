@@ -60,7 +60,37 @@ describe("age-check helpers", () => {
     assert.equal(ageCheck.resolveSubmission({ status: "sharing", lowerBound: 18, upperBound: null }).lower, 18);
     assert.equal(ageCheck.resolveSubmission({ status: "sharing" }).status, "under18");
     assert.equal(ageCheck.resolveSubmission({ status: "sharing", upperBound: 17 }).status, "under18");
-    assert.equal(ageCheck.resolveSubmission({ status: "over18" }).error, "An 18+ result must include the age range Apple returned.");
+    // The app now sends the status it derived on the phone, with no bounds.
+    assert.equal(ageCheck.resolveSubmission({ status: "over18" }).status, "over18");
+  });
+
+  test("a derived over18 (no bounds) is accepted from Apple and Google Play; a low bound still means under18", () => {
+    for (const provider of ["apple", "google_play"]) {
+      const r = ageCheck.resolveSubmission({ status: "over18", provider });
+      assert.equal(r.status, "over18", provider);
+      assert.equal(r.lower, null);
+      assert.equal(r.upper, null);
+      assert.equal(r.declaration, "");
+      assert.equal(r.provider, provider);
+    }
+    assert.equal(ageCheck.resolveSubmission({ status: "over18", lowerBound: 15 }).status, "under18");
+    assert.equal(ageCheck.resolveSubmission({ status: "over18", lowerBound: 15, provider: "google_play" }).status, "under18");
+    // Older cached clients still send sharing plus bounds.
+    assert.equal(ageCheck.resolveSubmission({ status: "sharing", lowerBound: 18 }).status, "over18");
+  });
+
+  test("a reason never keeps range bounds or digit runs; known reason codes are unchanged", () => {
+    assert.equal(ageCheck.resolveSubmission({ status: "unavailable", reason: "plugin_error lower=17 upper=20" }).reason, "plugin_error");
+    assert.equal(ageCheck.resolveSubmission({ status: "declined", reason: "lower=17 upper=20" }).reason, "");
+    assert.equal(ageCheck.resolveSubmission({ status: "unavailable", reason: "age 17" }).reason, "age");
+    for (const code of ["ios_version", "sdk", "plugin_missing", "web", "plugin_timeout", "plugin_error", "not_available", "network", "error", "unavailable", "review", "range_not_18_plus", "empty", "unknown_response"]) {
+      assert.equal(ageCheck.cleanReason(code), code);
+    }
+  });
+
+  test("publicAgeCheck has no declaration key", () => {
+    assert.ok(!("declaration" in ageCheck.publicAgeCheck({ age_check_status: "over18", age_check_declaration: "selfDeclared" })));
+    assert.ok(!("declaration" in ageCheck.publicAgeCheck({})));
   });
 
   test("accepts declined and unavailable without blocking", () => {
@@ -149,8 +179,8 @@ describe("age-check API", () => {
     const me = await call("GET", "/api/me");
     assert.equal(me.status, 200);
     assert.equal(me.data.user.ageCheck.status, "over18");
-    // The declaration text is no longer kept; the field is still there, empty.
-    assert.equal(me.data.user.ageCheck.declaration, "");
+    // The declaration text is no longer kept, and there is no declaration field.
+    assert.ok(!("declaration" in me.data.user.ageCheck));
     assert.equal(me.data.user.ageCheck.needsCheck, false);
   });
 
@@ -171,7 +201,7 @@ describe("age-check API", () => {
     // Same keys at the top of the user object and inside ageCheck as before any age result existed.
     assert.deepEqual(shapeBefore(meAfter.data.user), userKeysBefore);
     assert.deepEqual(shapeBefore(meAfter.data.user.ageCheck), ageKeysBefore);
-    assert.deepEqual(ageKeysBefore, ["at", "declaration", "locked", "needsCheck", "provider", "status"]);
+    assert.deepEqual(ageKeysBefore, ["at", "locked", "needsCheck", "provider", "status"]);
     assert.equal(meAfter.data.user.ageCheck.provider, "apple");
     assert.ok(meAfter.data.user.ageCheck.at);
     assert.equal(meAfter.data.user.ageCheck.locked, false);
@@ -190,6 +220,37 @@ describe("age-check API", () => {
     assert.equal(row.age_check_lower, null);
     assert.equal(row.age_check_upper, null);
     assert.equal(row.age_check_declaration, null);
+  });
+
+  test("a derived over18 from the app (no bounds) is stored as over18 with NULL bounds and declaration", async () => {
+    const { DatabaseSync } = require("node:sqlite");
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("agederived1"));
+    assert.equal(r.status, 200, r.data.error);
+    r = await call("POST", "/api/age-check", { status: "over18", provider: "apple" });
+    assert.equal(r.status, 200, r.data.error);
+    assert.equal(r.data.ageCheck.status, "over18");
+    const raw = new DatabaseSync(srv.dbFile());
+    const row = raw.prepare("SELECT age_check_status, age_check_lower, age_check_upper, age_check_declaration FROM users WHERE username=?").get("agederived1");
+    raw.close();
+    assert.equal(row.age_check_status, "over18");
+    assert.equal(row.age_check_lower, null);
+    assert.equal(row.age_check_upper, null);
+    assert.equal(row.age_check_declaration, null);
+  });
+
+  test("a posted reason holding bounds is stored without them", async () => {
+    const { DatabaseSync } = require("node:sqlite");
+    const call = client(srv.base);
+    let r = await call("POST", "/api/signup", signupBody("agereason1"));
+    assert.equal(r.status, 200, r.data.error);
+    r = await call("POST", "/api/age-check", { status: "unavailable", reason: "plugin_error lower=17 upper=20", provider: "apple" });
+    assert.equal(r.status, 200, r.data.error);
+    const raw = new DatabaseSync(srv.dbFile());
+    const row = raw.prepare("SELECT age_check_reason FROM users WHERE username=?").get("agereason1");
+    raw.close();
+    assert.equal(row.age_check_reason, "plugin_error");
+    assert.doesNotMatch(row.age_check_reason, /lower|upper|\d/);
   });
 
   test("an under-18 result is stored without its bounds, the sticky lock still works, and the admin clear is unchanged", async () => {

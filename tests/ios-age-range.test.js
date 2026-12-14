@@ -160,22 +160,41 @@ describe("stored age details", () => {
       assert.deepEqual(await snap(), before);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+
+  test("old notes holding range bounds are scrubbed to the note without them; a second run changes 0 rows; nothing else changes", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kandi-age-note-"));
+    try {
+      const db = await openDb(path.join(dir, "k.sqlite"));
+      const ageCheck = require("../src/age-check");
+      const ins = db.prepare("INSERT INTO users (username, password_hash, name, age, age_check_status, age_check_at, age_check_reason, age_check_provider, age_check_minor_at) VALUES (?,?,?,?,?,?,?,?,?)");
+      await ins.run("note_a", "x", "A", 25, "under18", "2026-12-01T00:00:00.000Z", "ignored over18 lower=18 at 2026-12-01T00:00:00.000Z", "apple", "2026-11-30T00:00:00.000Z");
+      await ins.run("note_b", "x", "B", 25, "under18", "2026-12-02T00:00:00.000Z", "x upper=17", "google_play", "2026-12-02T00:00:00.000Z");
+      await ins.run("note_c", "x", "C", 25, "unavailable", "2026-12-03T00:00:00.000Z", "ios_version", "apple", null);
+      const snap = async () => db.prepare("SELECT id, username, age, age_check_status, age_check_at, age_check_provider, age_check_minor_at, age_check_lower, age_check_upper, age_check_declaration FROM users ORDER BY id").all();
+      const before = await snap();
+      assert.equal(await ageCheck.clearStoredAgeDetails(db), 2);
+      const reasons = (await db.prepare("SELECT username, age_check_reason FROM users ORDER BY id").all()).map((r) => r.age_check_reason);
+      assert.deepEqual(reasons, ["ignored over18 at 2026-12-01T00:00:00.000Z", "x", "ios_version"]);
+      assert.deepEqual(await snap(), before, "no other column changes");
+      assert.equal(await ageCheck.clearStoredAgeDetails(db), 0, "a second run changes 0 rows");
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
 });
 
 // Load public/app.js in a stub browser and expose the age helpers.
-function loadClient({ stored = {}, native = "ios" } = {}) {
+function loadClient({ stored = {}, native = "ios", fetchImpl = null, plugins = {} } = {}) {
   const noop = () => {};
   const el = () => ({ style: { setProperty: noop }, classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, dataset: {}, children: [], childNodes: [], setAttribute: noop, getAttribute: () => null, removeAttribute: noop, appendChild: noop, addEventListener: noop, removeEventListener: noop, querySelector: () => null, querySelectorAll: () => [], contains: () => false, insertAdjacentHTML: noop, remove: noop, focus: noop, innerHTML: "" });
   const document = { getElementById: () => el(), querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, removeEventListener: noop, createElement: () => el(), body: el(), documentElement: el(), head: el(), hidden: false, cookie: "" };
   const data = { ...stored };
   const storage = { getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); }, removeItem: (k) => { delete data[k]; } };
   const nav = { userAgent: native === "ios" ? "Mozilla/5.0 (iPhone) KandiApp" : "node", serviceWorker: { register: () => Promise.resolve({}), addEventListener: noop, getRegistrations: () => Promise.resolve([]) }, language: "en-US" };
-  const sandbox = { document, navigator: nav, location: { href: "http://localhost/", search: "", pathname: "/", hash: "", origin: "http://localhost" }, localStorage: storage, sessionStorage: storage, history: { pushState: noop, replaceState: noop, state: null }, fetch: () => new Promise(noop), setTimeout, clearTimeout, setInterval: () => 0, clearInterval: noop, console, URL, URLSearchParams, Intl, matchMedia: () => ({ matches: false, addEventListener: noop }), requestAnimationFrame: noop, IntersectionObserver: function () { return { observe: noop, disconnect: noop }; }, MutationObserver: function () { return { observe: noop, disconnect: noop }; }, CustomEvent: function () {}, Event: function () {}, Image: function () {}, performance: { now: () => Date.now() } };
-  sandbox.window = Object.assign({}, sandbox, { addEventListener: noop, removeEventListener: noop, innerWidth: 390, innerHeight: 844, scrollTo: noop, Capacitor: { getPlatform: () => native, isNativePlatform: () => true, Plugins: {} } });
+  const sandbox = { document, navigator: nav, location: { href: "http://localhost/", search: "", pathname: "/", hash: "", origin: "http://localhost" }, localStorage: storage, sessionStorage: storage, history: { pushState: noop, replaceState: noop, state: null }, fetch: fetchImpl || (() => new Promise(noop)), setTimeout, clearTimeout, setInterval: () => 0, clearInterval: noop, console, URL, URLSearchParams, Intl, matchMedia: () => ({ matches: false, addEventListener: noop }), requestAnimationFrame: noop, IntersectionObserver: function () { return { observe: noop, disconnect: noop }; }, MutationObserver: function () { return { observe: noop, disconnect: noop }; }, CustomEvent: function () {}, Event: function () {}, Image: function () {}, performance: { now: () => Date.now() } };
+  sandbox.window = Object.assign({}, sandbox, { addEventListener: noop, removeEventListener: noop, innerWidth: 390, innerHeight: 844, scrollTo: noop, Capacitor: { getPlatform: () => native, isNativePlatform: () => true, Plugins: plugins } });
   sandbox.self = sandbox.window;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  const injected = APP_JS.replace(/\n\}\)\(\);\s*$/, "\n  globalThis.__client = { state, launchSignalUnder18, ageAskLimited, ageAskedThisVersion, rememberAgeAsked, shouldRequestAppleAge, storedLaunchAge, AGE_VERSION_REASONS, isNativeAgeApp: () => true };\n})();\n");
+  const injected = APP_JS.replace(/\n\}\)\(\);\s*$/, "\n  globalThis.__client = { state, deriveAgeStatus, syncAppleAgeCheck, launchSignalUnder18, ageAskLimited, ageAskedThisVersion, rememberAgeAsked, shouldRequestAppleAge, storedLaunchAge, AGE_VERSION_REASONS, isNativeAgeApp: () => true };\n})();\n");
   vm.runInContext(injected, sandbox, { timeout: 10000 });
   assert.ok(sandbox.__client, "could not expose the age helpers");
   return { c: sandbox.__client, data };
@@ -212,7 +231,7 @@ describe("client: sign-up pre-check and re-ask limits", () => {
   test("a launch signal is only kept (and read) when it is fresh; an under-18 one stays for 30 days", () => {
     const fresh = { status: "sharing", lowerBound: 13, upperBound: 17, at: Date.now() - 86400000 };
     const old = { status: "sharing", lowerBound: 13, upperBound: 17, at: Date.now() - 40 * 86400000 };
-    assert.equal(loadClient({ stored: { rh_age_launch: JSON.stringify(fresh) } }).c.storedLaunchAge().status, "sharing");
+    assert.equal(loadClient({ stored: { rh_age_launch: JSON.stringify(fresh) } }).c.storedLaunchAge().status, "under18");
     assert.equal(loadClient({ stored: { rh_age_launch: JSON.stringify(old) } }).c.storedLaunchAge(), null);
   });
 
@@ -243,6 +262,79 @@ describe("client: sign-up pre-check and re-ask limits", () => {
     assert.equal(lim({ status: "unavailable", reason: "plugin_timeout", version: "unknown", at: Date.now() - 31 * day }), false);
     assert.equal(lim({ status: "unavailable", reason: "ios_version", version: "unknown", at: Date.now() - 200 * day }), true);
     assert.equal(lim({ status: "unavailable", reason: "ios_version", version: "0.9+1", at: Date.now() - 1 * day }), false);
+  });
+
+  test("deriveAgeStatus mirrors the server rules", () => {
+    const { c } = loadClient();
+    assert.equal(c.deriveAgeStatus({ status: "sharing", lowerBound: 18, provider: "apple" }), "over18");
+    assert.equal(c.deriveAgeStatus({ status: "sharing", lowerBound: 13, upperBound: 17, provider: "apple" }), "under18");
+    assert.equal(c.deriveAgeStatus({ status: "sharing", provider: "apple" }), "under18");
+    assert.equal(c.deriveAgeStatus({ status: "sharing", lowerBound: 13, upperBound: 17, provider: "google_play" }), "under18");
+    assert.equal(c.deriveAgeStatus({ status: "sharing", provider: "google_play" }), "review");
+    assert.equal(c.deriveAgeStatus({ status: "declined" }), "declined");
+    assert.equal(c.deriveAgeStatus({ status: "declined_sharing" }), "declined");
+    assert.equal(c.deriveAgeStatus({ status: "unavailable", reason: "ios_version" }), "unavailable");
+    assert.equal(c.deriveAgeStatus({ status: "review", provider: "google_play" }), "review");
+    assert.equal(c.deriveAgeStatus({ status: "over18" }), "under18", "an over18 with no bounds is read as under18 on the phone");
+    assert.equal(c.deriveAgeStatus({ status: "over18", lowerBound: 21 }), "over18");
+    assert.equal(c.deriveAgeStatus({ status: "nope" }), "unavailable");
+  });
+
+  test("an old-shape launch entry is converted to the derived status and saved back without bounds or declaration", () => {
+    const old = { status: "sharing", lowerBound: 13, upperBound: 17, declaration: "x", provider: "apple", at: Date.now() - 86400000, source: "launch" };
+    const { c, data } = loadClient({ stored: { rh_age_launch: JSON.stringify(old) } });
+    const v = c.storedLaunchAge();
+    assert.equal(v.status, "under18");
+    for (const k of ["lowerBound", "upperBound", "declaration"]) assert.ok(!(k in v), k);
+    const saved = JSON.parse(data.rh_age_launch);
+    assert.equal(saved.status, "under18");
+    for (const k of ["lowerBound", "upperBound", "declaration"]) assert.ok(!(k in saved), k + " in storage");
+    assert.equal(saved.at, old.at, "keeps its time, so it still expires after 30 days");
+    assert.equal(c.launchSignalUnder18(v), true);
+  });
+
+  test("the launch request saves only the derived status on the device", async () => {
+    const plugin = { requestAgeRange: () => Promise.resolve({ status: "sharing", lowerBound: 18, upperBound: null, declaration: "selfDeclared" }) };
+    const { data } = loadClient({ plugins: { DeclaredAgeRange: plugin } });
+    // requestLaunchAgeSignal runs on boot with nobody signed in; wait for it.
+    for (let i = 0; i < 50 && !data.rh_age_launch; i++) await new Promise((r) => setTimeout(r, 10));
+    if (data.rh_age_launch) {
+      const saved = JSON.parse(data.rh_age_launch);
+      assert.equal(saved.status, "over18");
+      for (const k of ["lowerBound", "upperBound", "declaration"]) assert.ok(!(k in saved), k);
+    }
+    assert.match(APP_JS, /const keep = \{ status: deriveAgeStatus\(/);
+    assert.doesNotMatch(APP_JS, /lowerBound: r\.lowerBound/);
+  });
+
+  test("the body posted by syncAppleAgeCheck never has lowerBound, upperBound or declaration", async () => {
+    const bodies = [];
+    const fetchImpl = (url, opts) => {
+      if (String(url).includes("/api/age-check")) bodies.push(JSON.parse(opts.body));
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ageCheck: { status: "over18" } }), text: () => Promise.resolve("{}") });
+    };
+    // Fresh native result.
+    const plugin = { requestAgeRange: () => Promise.resolve({ status: "sharing", lowerBound: 18, upperBound: null, declaration: "selfDeclared", provider: "apple" }) };
+    let { c } = loadClient({ fetchImpl, plugins: { DeclaredAgeRange: plugin } });
+    c.state.me = { id: 1, ageCheck: { status: null, needsCheck: true } };
+    await c.syncAppleAgeCheck({ force: true });
+    // Stored launch result (old shape and new shape).
+    const oldShape = { status: "sharing", lowerBound: 13, upperBound: 17, declaration: "x", provider: "apple", at: Date.now(), source: "launch" };
+    ({ c } = loadClient({ fetchImpl, stored: { rh_age_launch: JSON.stringify(oldShape) } }));
+    c.state.me = { id: 2, ageCheck: { status: null, needsCheck: true } };
+    await c.syncAppleAgeCheck();
+    const newShape = { status: "over18", provider: "apple", at: Date.now(), source: "launch" };
+    ({ c } = loadClient({ fetchImpl, stored: { rh_age_launch: JSON.stringify(newShape) } }));
+    c.state.me = { id: 3, ageCheck: { status: null, needsCheck: true } };
+    await c.syncAppleAgeCheck();
+    const mine = bodies.filter((b) => b.status !== undefined);
+    assert.ok(mine.length >= 3, "captured " + mine.length + " bodies");
+    for (const b of mine) for (const k of ["lowerBound", "upperBound", "declaration"]) assert.ok(!(k in b), k + " in " + JSON.stringify(b));
+    assert.ok(mine.some((b) => b.status === "over18" && b.provider === "apple"), "fresh 18+ result sent as over18");
+    assert.ok(mine.some((b) => b.status === "under18"), "old-shape launch entry sent as under18");
+    assert.equal(mine.filter((b) => b.status === "over18").length >= 2, true, "a stored derived over18 is sent as over18, not re-derived");
+    // The late native answer (after the 6s timeout) goes through the same body builder.
+    assert.match(APP_JS, /body: ageCheckBody\(late\)/);
   });
 
   test("an 18+ or sharing answer clears the local note", () => {

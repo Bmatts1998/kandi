@@ -72,6 +72,18 @@ function clipReason(raw) {
   return String(raw || "").trim().slice(0, 80);
 }
 
+// Reason codes come from the client. Keep them short codes only: drop any "lower=N" / "upper=N"
+// piece and any run of 2+ digits, so a reason can never carry the range bounds or an age
+// (Texas Bus. & Com. Code 121.055(b)). Known codes (ios_version, plugin_timeout, ...) have no digits.
+// Fixed codes the apps send are kept as they are (range_not_18_plus, from the Play plugin, has digits but no age).
+const KNOWN_REASONS = new Set(["ios_version", "sdk", "plugin_missing", "web", "plugin_timeout", "plugin_error", "not_available", "network", "error", "unavailable", "review", "range_not_18_plus", "empty", "unknown_response"]);
+
+function cleanReason(raw) {
+  const code = String(raw || "").trim();
+  if (KNOWN_REASONS.has(code)) return clipReason(code);
+  return clipReason(String(raw || "").replace(/\s*\b(lower|upper)\s*=\s*\d+/gi, "").replace(/\d{2,}/g, "").trim());
+}
+
 function clipDeclaration(raw) {
   return String(raw || "").trim().slice(0, 80);
 }
@@ -113,7 +125,6 @@ function publicAgeCheck(user, now) {
   return {
     status,
     at: (user && user.age_check_at) || null,
-    declaration: (user && user.age_check_declaration) || "",
     provider: (user && user.age_check_provider) || (status ? "apple" : ""),
     locked,
     // Ask again when never checked, 12 months after a decline, or after an "unavailable"
@@ -133,10 +144,9 @@ function resolveSubmission(body) {
   const provider = normalizeProvider(body && body.provider);
   if (!provider) return { error: "Send a valid age check provider." };
   const declaration = clipDeclaration(body && (body.declaration || body.declarationSource || body.ageRangeDeclaration));
-  const reason = clipReason(body && body.reason);
+  const reason = cleanReason(body && body.reason);
   const lower = parseBound(body && (body.lowerBound != null ? body.lowerBound : (body.ageLower != null ? body.ageLower : body.lower)));
   const upper = parseBound(body && (body.upperBound != null ? body.upperBound : (body.ageUpper != null ? body.ageUpper : body.upper)));
-  const storeName = provider === "google_play" ? "Google Play" : "Apple";
 
   if (raw === "declined" || raw === "declined_sharing" || raw === "declinedsharing") {
     return { status: "declined", lower: null, upper: null, declaration: "", reason: reason || "", provider };
@@ -152,8 +162,10 @@ function resolveSubmission(body) {
     if (lower != null && lower >= 18) {
       return { status: "over18", lower, upper, declaration, reason: "", provider };
     }
-    if (raw === "over18") {
-      return { error: "An 18+ result must include the age range " + storeName + " returned." };
+    if (raw === "over18" && lower == null) {
+      // The app now sends only the status it derived on the phone (no bounds). An over18 with a
+      // lower bound below 18 still falls through to under18 (the safe direction).
+      return { status: "over18", lower: null, upper: null, declaration: "", reason, provider };
     }
     if (provider === "google_play" && raw === "sharing" && !(upper != null && upper < 18)) {
       // Google Play: only a closed range under 18 is a clear minor. Anything else that isn't
@@ -222,7 +234,18 @@ async function clearStoredAgeDetails(db) {
   try {
     const r = await db.prepare(`UPDATE users SET age_check_lower=NULL, age_check_upper=NULL, age_check_declaration=NULL
       WHERE age_check_lower IS NOT NULL OR age_check_upper IS NOT NULL OR (age_check_declaration IS NOT NULL AND age_check_declaration<>'')`).run();
-    return Number((r && (r.changes != null ? r.changes : r.rowCount)) || 0);
+    let changed = Number((r && (r.changes != null ? r.changes : r.rowCount)) || 0);
+    // Older notes could hold the bounds (for example "ignored over18 lower=18 at <iso>"). Strip just
+    // those pieces from age_check_reason; nothing else on the row changes. Done in JS so SQLite and
+    // Postgres behave the same. Idempotent: once scrubbed, the LIKE matches nothing.
+    const rows = await db.prepare("SELECT id, age_check_reason FROM users WHERE age_check_reason LIKE '%lower=%' OR age_check_reason LIKE '%upper=%'").all();
+    for (const row of rows || []) {
+      const next = String(row.age_check_reason).replace(/\s*\b(lower|upper)\s*=\s*\d+/gi, "");
+      if (next === row.age_check_reason) continue;
+      const u = await db.prepare("UPDATE users SET age_check_reason=? WHERE id=?").run(next, row.id);
+      changed += Number((u && (u.changes != null ? u.changes : u.rowCount)) || 0);
+    }
+    return changed;
   } catch (err) {
     console.error("clearStoredAgeDetails:", err.message || err);
     return 0;
@@ -274,5 +297,6 @@ module.exports = {
   migrateAgeCheck,
   clearStoredAgeDetails,
   needsCheckNow,
+  cleanReason,
   VERSION_REASONS,
 };

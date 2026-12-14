@@ -3043,6 +3043,40 @@
     if ((v.provider || "apple") === "google_play") return upper != null && upper < 18;
     return true;
   }
+  // Texas Bus. & Com. Code 121.055(b): the phone keeps (and sends) only the status derived from the store's answer,
+  // never the range bounds or the declaration. Mirrors resolveSubmission in src/age-check.js. An "over18" that
+  // comes with no bounds is read as under18 here (the safe direction).
+  function ageBound(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 0 && n <= 130 ? n : null;
+  }
+  function deriveAgeStatus(r) {
+    if (!r) return "unavailable";
+    const raw = String(r.status || "").trim().toLowerCase().replace(/[\s-]/g, "_");
+    const p = String(r.provider || "").trim().toLowerCase().replace(/[\s-]/g, "_");
+    const provider = (p === "google" || p === "googleplay" || p === "play" || p === "google_play") ? "google_play" : "apple";
+    const lower = ageBound(r.lowerBound != null ? r.lowerBound : (r.ageLower != null ? r.ageLower : r.lower));
+    const upper = ageBound(r.upperBound != null ? r.upperBound : (r.ageUpper != null ? r.ageUpper : r.upper));
+    if (raw === "declined" || raw === "declined_sharing" || raw === "declinedsharing") return "declined";
+    if (raw === "unavailable" || raw === "not_available" || raw === "error") return "unavailable";
+    if (raw === "review" && provider === "google_play") return "review";
+    if (raw === "under18") return "under18";
+    if (raw === "sharing" || raw === "over18") {
+      if (lower != null && lower >= 18) return "over18";
+      if (raw === "over18") return "under18";
+      if (provider === "google_play") return upper != null && upper < 18 ? "under18" : "review";
+      return "under18";
+    }
+    return "unavailable";
+  }
+  // What POST /api/age-check gets: the derived status, the short reason code and the provider. No bounds.
+  function ageCheckBody(r, status) {
+    const body = { status: status || deriveAgeStatus(r) };
+    if (r && r.reason) body.reason = r.reason;
+    if (r && r.provider) body.provider = r.provider;
+    return body;
+  }
   // The native sheet can hang on some devices. If it does, skip it for the rest of
   // this launch only, and still submit its answer if it arrives late.
   let agePluginHungThisLaunch = false;
@@ -3088,7 +3122,13 @@
   const AGE_LAUNCH_KEY = "rh_age_launch";
   function storedLaunchAge() {
     try {
-      const v = JSON.parse(localStorage.getItem(AGE_LAUNCH_KEY) || "null");
+      let v = JSON.parse(localStorage.getItem(AGE_LAUNCH_KEY) || "null");
+      // An entry saved by an older app version may hold the range bounds and declaration. Convert it to the
+      // derived status, drop those fields and save it back (it keeps its time, so it still expires after 30 days).
+      if (v && typeof v === "object" && (v.status === "sharing" || "lowerBound" in v || "upperBound" in v || "declaration" in v)) {
+        v = { status: deriveAgeStatus(v), reason: v.reason, provider: v.provider, at: v.at, source: v.source || "launch" };
+        try { localStorage.setItem(AGE_LAUNCH_KEY, JSON.stringify(v)); } catch (_) {}
+      }
       if (v && v.status && v.status !== "unavailable" && Date.now() - Number(v.at || 0) < 30 * 86400000) return v;
     } catch (_) {}
     return null;
@@ -3103,7 +3143,7 @@
       const r = await native.finally(() => { agePluginPending = null; });
       if (r && r.status) {
         rememberAgeAsked(r);
-        const keep = { status: r.status, lowerBound: r.lowerBound, upperBound: r.upperBound, declaration: r.declaration, reason: r.reason, provider: r.provider || ageProvider(), at: Date.now(), source: "launch" };
+        const keep = { status: deriveAgeStatus(Object.assign({}, r, { provider: r.provider || ageProvider() })), reason: r.reason, provider: r.provider || ageProvider(), at: Date.now(), source: "launch" };
         try { localStorage.setItem(AGE_LAUNCH_KEY, JSON.stringify(keep)); } catch (_) {}
       }
     } catch (_) { /* never block the sign-in screen */ }
@@ -3136,7 +3176,7 @@
         native.then((late) => {
           agePluginPending = null;
           if (!timedOut || !late || !late.status) return;
-          api("/api/age-check", { method: "POST", body: late }).then(applyAgeCheckResult).catch((err) => {
+          api("/api/age-check", { method: "POST", body: ageCheckBody(late) }).then(applyAgeCheckResult).catch((err) => {
             if (err && err.data && err.data.code === "age_blocked") applyAgeCheckResult(err.data);
           });
         }, () => { agePluginPending = null; });
@@ -3156,7 +3196,10 @@
     }
     if (!launch) rememberAgeAsked(result || { status: "unavailable", reason: "empty" });
     try {
-      const data = await api("/api/age-check", { method: "POST", body: result || { status: "unavailable", reason: "empty", provider: ageProvider() } });
+      // The stored launch entry already holds the derived status (deriveAgeStatus ran when it was saved or
+      // converted), so it is sent as is; deriving it again would read a bound-less over18 as under18.
+      const sent = result || { status: "unavailable", reason: "empty", provider: ageProvider() };
+      const data = await api("/api/age-check", { method: "POST", body: ageCheckBody(sent, launch ? launch.status : null) });
       applyAgeCheckResult(data);
     } catch (err) {
       if (err && err.data && err.data.code === "age_blocked") applyAgeCheckResult(err.data);
