@@ -145,7 +145,7 @@ function cancelSteps(store) {
 // Cal. Civ. 1694.1/1694.2(b)-(c): a stand-alone first paragraph with the operator name and
 // cancellation email. Offered to every buyer (checklist decision D8).
 function refundRight(email) {
-  return "Raveheart LLC, cancellations: " + email + ". You, the buyer, may cancel this agreement, without any penalty or obligation, at any time prior to midnight of the third business day following the date of this contract, excluding Sundays and holidays, and all money you paid will be refunded within 10 days. To cancel, use Settings > Membership > Cancel membership or email " + email + ".";
+  return "Raveheart LLC, cancellations: " + email + ". You, the buyer, may cancel this agreement, without any penalty or obligation, at any time prior to midnight of the original contract seller’s third business day following the date of this contract, excluding Sundays and holidays, and all money you paid will be refunded within 10 days. To cancel, use Settings > Membership > Cancel membership or email " + email + ".";
 }
 
 // Full terms for one plan. trialDays > 0 means a free trial converts to paid.
@@ -240,12 +240,12 @@ function confirmationMessage({ terms, base, env = process.env }) {
 function trialEndingMessage({ plan, trialEnd, base, env = process.env }) {
   const p = periodWords(plan);
   const paragraphs = [
-    "Your free Raveheart+ trial ends on " + fmtDate(trialEnd) + ".",
+    "Your free Raveheart+ ends on " + fmtDate(trialEnd) + ".",
     "Unless you cancel before then, your membership will automatically renew and you'll be charged " + money(plan.amount) + " " + p.every + " (plus any sales tax) until you cancel.",
     cancelSteps("stripe") + " Cancel before " + fmtDate(trialEnd) + " and you won't be charged.",
     "Questions? Email " + contact.contactEmail(env) + " or visit " + base + "/support.",
   ];
-  return { subject: "Your Raveheart+ free trial ends " + fmtDate(trialEnd), ...emailLayout("Your free trial is ending", paragraphs, { text: "Cancel or manage membership", url: cancelUrl(base) }, base) };
+  return { subject: "Your free Raveheart+ ends " + fmtDate(trialEnd), ...emailLayout("Your free Raveheart+ is ending", paragraphs, { text: "Cancel or manage membership", url: cancelUrl(base) }, base) };
 }
 
 function rateWords(plan) {

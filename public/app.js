@@ -4390,7 +4390,7 @@
         <button type="button" class="btn primary" style="margin-top:16px" data-act="close">Done</button>`;
     } else if (o.confirm) {
       body = `<h2 class="h2" style="margin:8px 0">Cancel Raveheart+?</h2>
-        <p class="sub">${b.inRefundWindow ? "You're within 3 business days of subscribing, so this ends Raveheart+ now and refunds your payment in full." : (b.status === "trialing" ? "Your free trial ends now and you won't be charged." : "Renewal turns off now. You keep Raveheart+ until " + esc(fmt(b.periodEnd) || "the end of your paid period") + ".")}</p>
+        <p class="sub">${b.inRefundWindow ? "You're within 3 business days of subscribing, so this ends Raveheart+ now and refunds your payment in full." : (b.status === "trialing" ? "Your free Raveheart+ ends now and you won't be charged." : "Renewal turns off now. You keep Raveheart+ until " + esc(fmt(b.periodEnd) || "the end of your paid period") + ".")}</p>
         <button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="cancel-membership-confirm" data-testid="cancel-confirm">Cancel membership</button>
         <button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="close">Go back</button>`;
     } else if (b.store === "apple") {
@@ -4409,7 +4409,7 @@
         </div>
         <p class="tiny" style="margin-top:12px"><a href="/refund-policy#apple-refunds">Refund policy</a></p>`;
     } else {
-      const status = b.cancelAtPeriodEnd ? "Canceled. Access ends " + esc(fmt(b.periodEnd)) + "." : (b.status === "trialing" ? "Free trial until " + esc(fmt(b.trialEnd)) + ", then it renews automatically." : (b.periodEnd ? "Renews automatically on " + esc(fmt(b.periodEnd)) + "." : "Active."));
+      const status = b.cancelAtPeriodEnd ? "Canceled. Access ends " + esc(fmt(b.periodEnd)) + "." : (b.status === "trialing" ? "Free Raveheart+ until " + esc(fmt(b.trialEnd)) + ", then it renews automatically." : (b.periodEnd ? "Renews automatically on " + esc(fmt(b.periodEnd)) + "." : "Active."));
       body = `<h2 class="h2" style="margin:8px 0">Your membership</h2>
         <p class="sub">${status}</p>
         ${b.cancelable ? `<button type="button" class="btn danger" style="margin-top:16px;width:100%" data-act="cancel-membership" data-testid="cancel-membership">Cancel membership</button>` : ""}

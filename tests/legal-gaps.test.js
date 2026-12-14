@@ -119,8 +119,9 @@ describe("I. Refund policy and founding free-period wording", () => {
     assert.ok(!html.includes("before a free trial ends"));
     assert.ok(html.includes("If you die before the end of a paid Raveheart+ period, your estate can get a refund"));
     assert.ok(html.includes("1625 North Market Blvd., Suite N 112, Sacramento, CA 95834, or by phone at (800) 952-5210."));
-    assert.ok(html.includes("If we deny a request you make about your personal information, you can contact the attorney general of your state."));
-    assert.ok(html.includes("Last updated December 10, 2026."));
+    assert.ok(!html.includes("If we deny a request you make about your personal information, you can contact the attorney general of your state."));
+    assert.ok(html.includes("Last updated December 14, 2026."));
+    assert.ok(!html.includes("Last updated December 10, 2026."));
   });
   test("/terms and the checkout box say founding members' free Raveheart+ period, not free trial", () => {
     const html = readPublic("terms.html");
@@ -369,5 +370,55 @@ describe("/security: file encryption and staff access log (Dec 10 2026)", () => 
     assert.ok(sec.includes("<li>Only team staff accounts can open member data, reports and selfies.</li>"));
     assert.match(sec, /<p>Last updated December 10, 2026\./);
     assert.ok(readPublic("privacy.html").includes("both are encrypted at rest (AES-256) by our providers"));
+  });
+});
+
+describe("Dec 14 2026 wording fixes (Boston approved Dec 14 2026 4:13 AM MT)", () => {
+  const fs2 = require("fs");
+  const path2 = require("path");
+  const readSrc = (p) => fs2.readFileSync(path2.join(__dirname, "..", p), "utf8");
+  const sub = require("../src/subscription-compliance");
+  const pages = require("../src/policy-pages");
+
+  test("Membership screen and cancel confirmation say free Raveheart+, never free trial", () => {
+    const js = readSrc("public/app.js");
+    assert.ok(js.includes('"Free Raveheart+ until " + esc(fmt(b.trialEnd)) + ", then it renews automatically."'));
+    assert.ok(js.includes('"Your free Raveheart+ ends now and you won\'t be charged."'));
+    assert.ok(!/free trial/i.test(js));
+  });
+
+  test("trialEndingMessage subject, heading and body say free Raveheart+, never trial", () => {
+    const m = sub.trialEndingMessage({ plan: { key: "founding_monthly", amount: 999, interval: "month" }, trialEnd: Date.now() + 7 * 864e5, base: "https://raveheart.app" });
+    assert.match(m.subject, /^Your free Raveheart\+ ends /);
+    const all = JSON.stringify(m);
+    assert.ok(!/trial/i.test(all), all);
+    assert.ok(all.includes("Your free Raveheart+ ends on "));
+    assert.ok(all.includes("Your free Raveheart+ is ending"));
+  });
+
+  test("/refund-policy Complaints no longer has the stray privacy sentence", () => {
+    for (const native of [false, true]) {
+      const html = pages.render("refund-policy.html", native);
+      assert.ok(!html.includes("attorney general of your state"));
+      assert.ok(html.includes("1625 North Market Blvd., Suite N 112, Sacramento, CA 95834, or by phone at (800) 952-5210."));
+      assert.match(html, /Last updated December 14, 2026\./);
+    }
+    assert.ok(readSrc("public/privacy.html").includes("you can contact your state attorney general"), "/privacy still says it");
+  });
+
+  test("/privacy billing sentence: Stripe on the website, payment processor in the store apps", () => {
+    const web = pages.render("privacy.html", false);
+    const native = pages.render("privacy.html", true);
+    assert.ok(web.includes("Billing records held by Stripe stay with Stripe under its own policy."));
+    assert.ok(!web.includes("payment processor stay with that processor"));
+    assert.ok(native.includes("Billing records held by our payment processor stay with that processor under its own policy."));
+    assert.ok(!native.includes("Billing records held by Stripe"));
+    assert.ok(!/<!--/.test(web) && !/<!--/.test(native));
+  });
+
+  test("checkout refundRight matches the statute wording on /terms and /refund-policy", () => {
+    const t = sub.termsFor("founding_monthly", { trialEnd: Date.now() + 30 * 864e5 });
+    assert.ok(t.refund.includes("prior to midnight of the original contract seller\u2019s third business day following the date of this contract"));
+    assert.ok(!t.refund.includes("midnight of the third business day"));
   });
 });

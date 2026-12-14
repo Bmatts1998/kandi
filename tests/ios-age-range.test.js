@@ -40,8 +40,14 @@ describe("Privacy 'Age data' (Option A)", () => {
     assert.ok(!html.includes("We don't ask Apple again more than the law allows"));
   });
 
-  test("Privacy 'Last updated' is December 10, 2026; the Terms version is 2026-12-10 (legal re-check bump)", () => {
-    assert.match(html, /<p>Last updated December 10, 2026\. Raveheart is an 18\+ app/);
+  test("the Age data section no longer mentions \"Apple’s result\" (Privacy P1, Dec 14 2026)", () => {
+    assert.ok(!html.includes("Apple’s result"));
+    assert.ok(!html.includes("Apple's result"));
+    assert.ok(section.includes("Other members see the age you show on your profile, never your date of birth.</li>"));
+  });
+
+  test("Privacy 'Last updated' is December 14, 2026; the Terms version is 2026-12-10 (legal re-check bump)", () => {
+    assert.match(html, /<p>Last updated December 14, 2026\. Raveheart is an 18\+ app/);
     assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-10");
   });
 });

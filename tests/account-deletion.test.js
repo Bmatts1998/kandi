@@ -128,7 +128,7 @@ describe("/delete-account page", () => {
   });
 
   test("privacy Retention and deletion carries the approved sentences and links the page", () => {
-    const h = readPublic("privacy.html");
+    const h = policyPages.render("privacy.html", false); // website view: the Stripe billing sentence shows on the web (Dec 14 2026)
     const sec = h.slice(h.indexOf("<h2>Retention and deletion</h2>"), h.indexOf("<h2>Cookies</h2>"));
     const plain = sec.replace(/<!--\/?web-->/g, "").replace(/<a [^>]*>([^<]*)<\/a>/g, "$1");
     for (const t of [
@@ -142,13 +142,14 @@ describe("/delete-account page", () => {
       "If an account is banned, we keep a one-way coded copy of its email and username so it can't rejoin.",
     ]) assert.ok(plain.includes(t), "missing: " + t);
     assert.match(sec, /<a href="\/delete-account">raveheart\.app\/delete-account<\/a>/);
-    assert.match(h, /Last updated December 10, 2026\./);
+    assert.match(h, /Last updated December 14, 2026\./);
   });
 
-  test("store apps get the same privacy deletion text, including the Stripe and website-subscription sentences", () => {
+  test("store apps get the same privacy deletion text, with the website-subscription sentence and no Stripe (Dec 14 2026)", () => {
     const native = policyPages.render("privacy.html", true);
     const sec = native.slice(native.indexOf("<h2>Retention and deletion</h2>"), native.indexOf("<h2>Cookies</h2>"));
-    assert.match(sec, /We keep records of your subscription consent for legal and tax purposes\. Billing records held by Stripe stay with Stripe under its own policy\./);
+    assert.match(sec, /We keep records of your subscription consent for legal and tax purposes\. Billing records held by our payment processor stay with that processor under its own policy\./);
+    assert.doesNotMatch(sec, /Stripe/);
     assert.match(sec, /If you have a website subscription, we cancel it when your account is deleted\. Deleting your account doesn't cancel an App Store subscription\./);
     assert.doesNotMatch(sec, /<!--/);
     assert.doesNotMatch(sec, /payment notices/);

@@ -40,7 +40,6 @@ const PAY_WORDS = /stripe|checkout|manage membership|\$\d+\.\d\d|website plans?|
 // are exempt; every other outside-payment mention on the store-app pages is still a failure.
 const APPROVED_IN_APPS = {
   privacy: [
-    "Billing records held by Stripe stay with Stripe under its own policy.",
     "If you have a website subscription, we cancel it when your account is deleted.",
   ],
 };
