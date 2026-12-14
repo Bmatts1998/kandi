@@ -102,6 +102,12 @@ describe("sample profiles are hidden from real members, visible to the review ac
   test("review account is identified by username, and only that account", () => {
     assert.equal(demoHide.canSeeDemos({ username: "appreview" }), true);
     assert.equal(demoHide.canSeeDemos({ username: "AppReview" }), true);
+    // The fresh iOS 1.3 review account gets the same treatment; look-alikes do not.
+    assert.equal(demoHide.canSeeDemos({ username: "applereview" }), true);
+    assert.equal(demoHide.canSeeDemos({ username: "AppleReview" }), true);
+    assert.equal(demoHide.canSeeDemos({ username: "applereview2" }), false);
+    assert.equal(demoHide.canSeeDemos({ username: "apple_review" }), false);
+    assert.equal(demoHide.demoHiddenFrom({ username: "applereview" }, { is_demo: 1 }), false);
     assert.equal(demoHide.canSeeDemos({ username: "someone" }), false);
     assert.equal(demoHide.canSeeDemos(null), false);
     assert.equal(demoHide.demoHiddenFrom({ username: "someone" }, { is_demo: 1 }), true);
@@ -217,5 +223,64 @@ describe("sample profiles are hidden from real members, visible to the review ac
   test("sample profile rows are untouched", () => {
     const after = rawDb(srv, (raw) => JSON.stringify(raw.prepare(`SELECT * FROM users WHERE is_demo=1 ORDER BY id`).all()));
     assert.equal(after, demoRowsBefore);
+  });
+});
+
+describe("the fresh applereview account gets the same review treatment as appreview", () => {
+  let srv, member, review, fresh, liker, matched;
+
+  before(async () => {
+    srv = startServer();
+    await srv.ready;
+    member = await signup(srv.base, "ar_member", "Real Member");
+    review = await signup(srv.base, "appreview", "Riley Park");
+    fresh = await signup(srv.base, "applereview", "Apple Review");
+    liker = await signup(srv.base, "ar_liker", "Demo Liker");
+    matched = await signup(srv.base, "ar_matched", "Demo Matched");
+    rawDb(srv, (raw) => {
+      raw.prepare("UPDATE users SET is_demo=1 WHERE id IN (?,?)").run(liker.id, matched.id);
+      for (const viewer of [member.id, review.id, fresh.id]) {
+        raw.prepare("INSERT INTO likes (from_id, to_id, target_type, target_id, comment) VALUES (?,?,?,?,?)").run(liker.id, viewer, "photo", "0", "Welcome to the floor.");
+        const [a, b] = viewer < matched.id ? [viewer, matched.id] : [matched.id, viewer];
+        const info = raw.prepare("INSERT INTO matches (a_id, b_id) VALUES (?,?)").run(a, b);
+        raw.prepare("INSERT INTO messages (match_id, from_id, text) VALUES (?,?,?)").run(Number(info.lastInsertRowid), matched.id, "hey from a sample profile");
+      }
+    });
+  });
+  after(() => { srv && srv.stop(); });
+
+  test("applereview sees sample profiles in Discover, likes, matches and chat; appreview still does; members don't", async () => {
+    for (const acct of [review, fresh]) {
+      const d = await acct.c("GET", "/api/discover");
+      assert.equal(d.status, 200);
+      assert.ok(ids(d.data.people).includes(liker.id), acct.username + " must see sample profiles in Discover");
+      const l = await acct.c("GET", "/api/likes-received");
+      assert.equal(l.data.count, 1, acct.username + " sees the sample like");
+      const m = await acct.c("GET", "/api/matches");
+      assert.equal((m.data.matches || []).filter((x) => Number(x.user.id) === matched.id).length, 1, acct.username + " sees the sample match");
+      assert.equal((await acct.c("GET", "/api/chats/" + matched.id)).status, 200);
+      assert.equal((await acct.c("GET", "/api/users/" + liker.id)).status, 200);
+    }
+    const d = await member.c("GET", "/api/discover");
+    assert.ok(!ids(d.data.people).includes(liker.id) && !ids(d.data.people).includes(matched.id));
+    assert.equal((await member.c("GET", "/api/likes-received")).data.count, 0);
+    assert.equal((await member.c("GET", "/api/chats/" + matched.id)).status, 403);
+  });
+
+  test("applereview can like a sample profile and it matches", async () => {
+    const r = await fresh.c("POST", "/api/like", { userId: liker.id, type: "photo", targetId: "0" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const m = await fresh.c("GET", "/api/matches");
+    assert.equal((m.data.matches || []).filter((x) => Number(x.user.id) === liker.id).length, 1, "liking back the sample liker makes a match");
+  });
+
+  test("applereview is a review account for founding: excluded, never a founder", () => {
+    const founding = require("../src/founding");
+    assert.equal(founding.isReviewAccount({ username: "applereview" }), true);
+    assert.equal(founding.isReviewAccount({ username: "appreview" }), true);
+    assert.equal(founding.isFoundingExcluded({ username: "applereview" }), true);
+    const row = rawDb(srv, (raw) => raw.prepare("SELECT is_founder, founding_number FROM users WHERE id=?").get(fresh.id));
+    assert.equal(Number(row.is_founder) || 0, 0);
+    assert.equal(row.founding_number, null);
   });
 });

@@ -1,6 +1,7 @@
 "use strict";
 
-// Sample (is_demo=1) profiles are visible ONLY to Apple's App Review account (see founding.isReviewAccount).
+// Sample (is_demo=1) profiles are visible ONLY to Apple's App Review accounts (see founding.isReviewAccount:
+// "appreview" and "applereview").
 // Every other member, signed in or not, never sees them: not in Discover, likes, matches, chats, shows,
 // feeds, stories, crews, trades or notifications. Nothing is deleted; the rows stay as they are.
 

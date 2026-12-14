@@ -106,8 +106,13 @@ function hasActiveComp(user, now = new Date()) {
   return Number.isFinite(t) && t > now.getTime();
 }
 
+// Apple's App Review accounts: the original "appreview" and the fresh "applereview" made for iOS 1.3
+// (Boston approved Dec 14 2026). Both get the same review treatment: they see the labeled sample
+// (is_demo) profiles and never take a founding slot.
+const REVIEW_USERNAMES = Object.freeze(["appreview", "applereview"]);
+
 function isReviewAccount(user) {
-  return String((user && user.username) || "").toLowerCase() === "appreview";
+  return REVIEW_USERNAMES.includes(String((user && user.username) || "").toLowerCase());
 }
 
 function isFoundingExcluded(user) {
@@ -253,7 +258,7 @@ async function backfillFounders(db, opts = {}) {
   await ensureMeta(db, cap);
   await syncClaimed(db, env);
   const rows = await db.prepare(
-    `SELECT * FROM users WHERE (is_demo IS NULL OR is_demo=0) AND lower(username) != 'appreview' ORDER BY created_at ASC, id ASC`
+    `SELECT * FROM users WHERE (is_demo IS NULL OR is_demo=0) AND lower(username) NOT IN ('appreview', 'applereview') ORDER BY created_at ASC, id ASC`
   ).all();
   const first = (rows || []).slice(0, cap);
   let granted = 0;
@@ -397,6 +402,7 @@ module.exports = {
   hasActiveComp,
   isEligible,
   isReviewAccount,
+  REVIEW_USERNAMES,
   isFoundingExcluded,
   isPayingStripe,
   spots,
