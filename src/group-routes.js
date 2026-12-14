@@ -1,4 +1,5 @@
 "use strict";
+const safetyNudge = require("./safety-nudge");
 
 const crypto = require("crypto");
 const screeningNotice = require("./screening-notice");
@@ -671,8 +672,9 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     const mem = await memberRow(id, req.user.id);
     if (!mem) return res.status(403).json({ error: "Join this crew to see the chat." });
     const blocked = await blockedSet(req.user.id);
+    const nudgesOn = safetyNudge.enabled();
     const rows = await db().prepare(`
-      SELECT m.id, m.from_id AS fromId, m.text, m.created_at AS at, m.abuse_flag AS abuseFlag, m.takedown_at AS takedownAt, u.name, u.username, u.photos
+      SELECT m.id, m.from_id AS fromId, m.text, m.created_at AS at, m.abuse_flag AS abuseFlag, m.nudge_kind AS nudgeKind, m.takedown_at AS takedownAt, u.name, u.username, u.photos
       FROM crew_messages m JOIN users u ON u.id=m.from_id
       WHERE m.crew_id=?
       ORDER BY m.id ASC
@@ -694,6 +696,8 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         text: m.text,
         at: m.at,
         flagged: Number(m.abuseFlag) === 1 || undefined,
+        // Safety nudge: only while CHAT_SAFETY_NUDGES is on, and never on the caller's own messages.
+        nudge: (nudgesOn && Number(m.fromId) !== Number(req.user.id) && m.nudgeKind) || undefined,
         from: { id: Number(m.fromId), name: m.name, username: m.username, avatar: firstAvatar(m.photos) },
       }));
     res.json({ messages });
@@ -711,14 +715,17 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
     // Harassment word list: "Are you sure?" unless the sender confirms (prompt only).
     const abuse = abuseFilter.needsConfirm(req, res, text);
     if (abuse.stop) return;
-    const info = await db().prepare(`INSERT INTO crew_messages (crew_id, from_id, text, created_at, abuse_flag) VALUES (?,?,?,datetime('now'),?)`)
-      .run(id, req.user.id, text, abuse.flag ? 1 : 0);
+    // Safety nudge (CHAT_SAFETY_NUDGES, off by default).
+    const nudgeKind = safetyNudge.label(text);
+    const info = await db().prepare(`INSERT INTO crew_messages (crew_id, from_id, text, created_at, abuse_flag, nudge_kind) VALUES (?,?,?,datetime('now'),?,?)`)
+      .run(id, req.user.id, text, abuse.flag ? 1 : 0, nudgeKind);
     const msg = await db().prepare(`SELECT id, from_id AS fromId, text, created_at AS at FROM crew_messages WHERE id=?`)
       .get(Number(info.lastInsertRowid));
     const payload = {
       type: "crew-message",
       crewId: id,
-      message: { id: Number(msg.id), fromId: Number(msg.fromId), text: msg.text, at: msg.at, flagged: abuse.flag || undefined },
+      // The socket payload only goes to the other members (the sender is skipped), so it may carry the nudge.
+      message: { id: Number(msg.id), fromId: Number(msg.fromId), text: msg.text, at: msg.at, flagged: abuse.flag || undefined, nudge: nudgeKind || undefined },
       from: { id: Number(req.user.id), name: req.user.name, username: req.user.username, avatar: firstAvatar(req.user.photos) },
     };
     const members = await db().prepare(`SELECT user_id FROM crew_members WHERE crew_id=?`).all(id);
@@ -730,7 +737,9 @@ function installGroups({ app, getDb, auth, upload, publicUser, blockedSet, broad
         broadcastToUser(m.user_id, payload);
       }
     }
-    res.json({ message: payload.message, from: payload.from });
+    const own = Object.assign({}, payload.message);
+    delete own.nudge;
+    res.json({ message: own, from: payload.from });
   });
 }
 

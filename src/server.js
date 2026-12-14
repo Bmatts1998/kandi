@@ -2961,6 +2961,7 @@ async function boot() {
     if (bf && bf.users) console.log("ban blocklist: " + bf.users + " banned account(s) checked.");
   } catch (err) { console.error("ban blocklist backfill failed:", err && err.message); }
   try { await abuseFilter.migrateAbuse(db); } catch (err) { console.error("abuse-filter migrate failed:", err && err.message); }
+  try { await require("./safety-nudge").migrateNudge(db); } catch (err) { console.error("migrateNudge failed:", err && err.message); }
   try { screeningNotice.logBoot(); } catch (_) {}
   server.listen(PORT, HOST, () => {
     console.log(`Raveheart v1 listening on http://${HOST}:${PORT}`);

@@ -209,6 +209,7 @@ function messageSnapshot(row) {
     mediaId: row.media_id || null,
     posterId: row.poster_id || null,
     linkUrl: row.link_url || null,
+    nudgeKind: row.nudge_kind || null,
   };
 }
 

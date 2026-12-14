@@ -1,4 +1,5 @@
 "use strict";
+const safetyNudge = require("./safety-nudge");
 
 const { isRowHeld } = require("./deletion-holds");
 
@@ -227,6 +228,14 @@ async function markDisappearRead(db, { match, readerId, messageIds, broadcastToU
   return { readIds: newly, readAt: newly.length ? now : null };
 }
 
+// The sender never sees the safety nudge on their own message.
+function withoutNudge(m) {
+  if (!m || m.nudge === undefined) return m;
+  const copy = Object.assign({}, m);
+  delete copy.nudge;
+  return copy;
+}
+
 function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadcastToUser, sharedShows, getDemoChat, selfieGate, createReport }) {
   const db = () => getDb();
 
@@ -300,7 +309,8 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     const shared = sharedShows ? await sharedShows(db(), req.user.id, otherId) : [];
     res.json({
       matchId: match.id,
-      messages: rows.map(publicMessage),
+      // Safety nudges are for recipients only: never on the caller's own messages.
+      messages: rows.map(publicMessage).map((m) => (m && m.nudge && Number(m.fromId) === Number(req.user.id) ? withoutNudge(m) : m)),
       disappear: Boolean(Number(match.disappear)),
       sharedEvents: shared,
       meetPlan: (match.meet_spot || match.meet_time) ? {
@@ -437,11 +447,14 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     }
 
     const caption = typ === "music" && parseMusicLink(text) ? "" : text;
+    // Safety nudge (CHAT_SAFETY_NUDGES, off by default): label the final text; media with no caption, system,
+    // show invite and music messages get none.
+    const nudgeKind = caption && !["system", "show_invite", "music"].includes(typ) ? safetyNudge.label(caption) : null;
     const disappear = typ === "system" ? 0 : (Number(match.disappear) ? 1 : 0);
     const info = await db().prepare(
-      `INSERT INTO messages (match_id, from_id, text, attach_type, media_id, duration, mime, link_url, waveform, poster_id, disappear, read_at, abuse_flag)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(match.id, req.user.id, caption, typ, mediaId, duration, mime, linkUrl, waveform, posterId, disappear, "", abuse.flag ? 1 : 0);
+      `INSERT INTO messages (match_id, from_id, text, attach_type, media_id, duration, mime, link_url, waveform, poster_id, disappear, read_at, abuse_flag, nudge_kind)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).run(match.id, req.user.id, caption, typ, mediaId, duration, mime, linkUrl, waveform, posterId, disappear, "", abuse.flag ? 1 : 0, nudgeKind);
     const row = await db().prepare(`SELECT * FROM messages WHERE id=?`).get(Number(info.lastInsertRowid));
     const msg = publicMessage(row);
     broadcastToUser(otherId, { type: "message", matchId: match.id, message: msg, from: publicUser(req.user) });
@@ -450,7 +463,7 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     if (demo && typeof demo.maybeReply === "function") {
       demo.maybeReply({ matchId: match.id, fromUser: req.user, toUser: other });
     }
-    res.json({ message: msg });
+    res.json({ message: withoutNudge(msg) });
   });
 
   app.post("/api/chats/:userId/leave", auth, async (req, res) => {

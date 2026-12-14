@@ -1,4 +1,5 @@
 "use strict";
+const safetyNudge = require("./safety-nudge");
 
 const { notHeldSql, isRowHeld } = require("./deletion-holds");
 
@@ -419,12 +420,16 @@ function installStories({ app, getDb, auth, publicUser, blockedSet, broadcastToU
     const b = Math.max(Number(req.user.id), otherId);
     const match = await db().prepare(`SELECT * FROM matches WHERE a_id=? AND b_id=?`).get(a, b);
     if (!match) return res.status(403).json({ error: "Match with them first to reply to their story.", code: "need_match" });
+    // Safety nudge (CHAT_SAFETY_NUDGES, off by default): classify the reply before the prefix is added.
+    const nudgeKind = safetyNudge.label(text);
     const body = "Replied to your story: " + text;
-    const info = await db().prepare(`INSERT INTO messages (match_id, from_id, text, abuse_flag) VALUES (?,?,?,?)`).run(match.id, req.user.id, body, abuse.flag ? 1 : 0);
+    const info = await db().prepare(`INSERT INTO messages (match_id, from_id, text, abuse_flag, nudge_kind) VALUES (?,?,?,?,?)`).run(match.id, req.user.id, body, abuse.flag ? 1 : 0, nudgeKind);
     const msg = await db().prepare(`SELECT id, from_id as fromId, text, created_at as at FROM messages WHERE id=?`).get(Number(info.lastInsertRowid));
     if (abuse.flag && msg) msg.flagged = true;
     if (typeof broadcastToUser === "function") {
-      broadcastToUser(otherId, { type: "message", matchId: match.id, message: msg, from: publicUser(req.user) });
+      // Only the story owner (the recipient) gets the nudge; the sender's response below doesn't.
+      const toOwner = msg && nudgeKind ? Object.assign({}, msg, { nudge: nudgeKind }) : msg;
+      broadcastToUser(otherId, { type: "message", matchId: match.id, message: toOwner, from: publicUser(req.user) });
     }
     res.json({ message: msg, matchId: match.id });
   });

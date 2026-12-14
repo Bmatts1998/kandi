@@ -2390,6 +2390,27 @@
       <button type="button" class="abuse-btn" data-act="abuse-fine" data-id="${esc(abuseFineKey(kind, msgId))}">It's fine</button>
     </div>`;
   }
+  // In-chat safety nudge (server flag CHAT_SAFETY_NUDGES, off by default; m.nudge only arrives while it's on).
+  // Shown to the recipient under a received message. "It's fine" is remembered on this device (key "nudge:<id>",
+  // crew "nudge:crew:<id>", in the same store as the harassment prompt).
+  const NUDGE_COPY = {
+    money: { title: "This message mentions money.", body: "Never send money, gift cards or crypto to someone you haven't met in person, even if they have a good reason." },
+    off_app: { title: "This message moves the chat off Raveheart.", body: "Take your time. Scammers often push people to another app or a phone number fast. You can keep chatting here until you're comfortable." },
+  };
+  function nudgeFineKey(kind, msgId) { return kind === "crew" ? "nudge:crew:" + Number(msgId) : "nudge:" + Number(msgId); }
+  function nudgePromptHtml(kind, msgId, userId, nudgeKind) {
+    const copy = NUDGE_COPY[nudgeKind];
+    if (!copy || !msgId) return "";
+    const key = nudgeFineKey(kind, msgId);
+    if (abuseFineSet().has(key)) return "";
+    const reportAct = kind === "crew" ? `data-act="nudge-report-user" data-id="${Number(userId)}"` : `data-act="nudge-report-msg" data-id="${Number(msgId)}"`;
+    return `<div class="nudge-prompt" data-nudge-key="${esc(key)}" role="group" aria-label="${esc(copy.title)}">
+      <div class="nudge-prompt-text"><strong>${esc(copy.title)}</strong><span>${esc(copy.body)}</span></div>
+      <button type="button" class="abuse-btn" ${reportAct}>Report</button>
+      <button type="button" class="abuse-btn" data-act="open-safety-tips">Safety tips</button>
+      <button type="button" class="abuse-btn" data-act="nudge-fine" data-id="${esc(key)}">It's fine</button>
+    </div>`;
+  }
   async function apiCore(path, opts) {
     opts = opts || {};
     const method = String(opts.method || "GET").toUpperCase();
@@ -7530,6 +7551,7 @@
             <div class="tiny">${esc((m.from && m.from.name) || (Number(m.fromId) === Number(state.me.id) ? "You" : "Member"))} · ${esc(timeAgo(m.at))}${Number(m.fromId) !== Number(state.me.id) && m.fromId ? ` · <button type="button" class="tiny crew-report" data-act="report" data-id="${Number(m.fromId)}" aria-label="Report this message">Report</button>` : ""}</div>
             <div>${esc(m.text)}</div>
             ${m.flagged && Number(m.fromId) !== Number(state.me.id) && m.fromId ? abusePromptHtml("crew", m.id, m.fromId) : ""}
+            ${m.nudge && Number(m.fromId) !== Number(state.me.id) && m.fromId ? nudgePromptHtml("crew", m.id, m.fromId, m.nudge) : ""}
           </div>`;
   }
   function appendCrewMessage(row) {
@@ -7576,7 +7598,8 @@
     const opened = mine && m.disappear && m.readAt ? `<div class="bubble-meta">Opened</div>` : (mine && m.disappear && !m.readAt ? `<div class="bubble-meta">Sent</div>` : "");
     const flag = !mine && m.id && typ !== "show_invite" ? `<button type="button" class="bubble-flag" data-act="report-msg" data-id="${m.id}" aria-label="Report this message">Report</button>` : "";
     const bother = !mine && m.id && m.flagged ? abusePromptHtml("chat", m.id, m.fromId) : "";
-    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${flag}${bother}</div>`;
+    const safety = !mine && m.id && m.nudge ? nudgePromptHtml("chat", m.id, m.fromId, m.nudge) : "";
+    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${flag}${bother}${safety}</div>`;
   }
   async function sendChatMedia(opts) {
     if (!state.chatWith) return null;
@@ -8916,6 +8939,24 @@
     if (act === "abuse-report-user") {
       state.overlay = { type: "report", id: Number(id), reason: "Harassment or threats" };
       setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      return;
+    }
+    if (act === "nudge-report-msg") {
+      // Safety nudge -> Report: the existing message report sheet, "Scam or asking for money" preselected.
+      const other = state.chatWith;
+      if (!other) return;
+      state.overlay = { type: "report", id: Number(other.id), reason: "Scam or asking for money", messageId: Number(id), context: "message" };
+      setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      return;
+    }
+    if (act === "nudge-report-user") {
+      state.overlay = { type: "report", id: Number(id), reason: "Scam or asking for money" };
+      setTimeout(() => { if (state.overlay && state.overlay.type === "report") render(); }, 0);
+      return;
+    }
+    if (act === "nudge-fine") {
+      abuseMarkFine(String(id || ""));
+      document.querySelectorAll(".nudge-prompt").forEach((n) => { if (n.getAttribute("data-nudge-key") === String(id || "")) n.remove(); });
       return;
     }
     if (act === "abuse-fine") {

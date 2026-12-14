@@ -1,4 +1,5 @@
 "use strict";
+const safetyNudge = require("./safety-nudge");
 
 const { parseTune } = require("./tunes");
 
@@ -185,6 +186,9 @@ function publicMessage(row) {
     readAt: readAt || null,
     // Harassment word list: the sender confirmed "Are you sure?"; the recipient sees "Does this bother you?".
     flagged: Number(row.abuse_flag) === 1 || undefined,
+    // In-chat safety nudge label (CHAT_SAFETY_NUDGES, off by default). Only sent while the flag is on; the
+    // routes strip it from anything the sender gets back.
+    nudge: (safetyNudge.enabled() && row.nudge_kind) || undefined,
   };
 }
 
