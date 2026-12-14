@@ -656,6 +656,9 @@
       ${item.message ? `<p class="kandi-msg">“${esc(item.message)}”</p>` : ""}
       <div class="row" style="margin-top:18px;gap:8px;flex-wrap:wrap">
         ${isOwner ? `<button type="button" class="btn ghost" data-act="trade-hide" data-id="${esc(item.id)}">${item.hidden ? "Show on my profile" : "Hide this trade"}</button>` : ""}
+        ${isOwner ? (s.tradeDelAsk === item.id
+          ? `<button type="button" class="btn danger" data-act="trade-delete" data-id="${esc(item.id)}">Tap to delete</button>`
+          : `<button type="button" class="btn ghost" data-act="trade-del-ask" data-id="${esc(item.id)}">Delete</button>`) : ""}
         ${who.id && s.me && Number(who.id) !== Number(s.me.id) ? `<button type="button" class="btn ghost" data-act="report" data-id="${who.id}">Report</button>` : ""}
       </div>
     </div></div>`;
@@ -1239,7 +1242,26 @@
       } catch (_) {}
       if (!item) { toast("Couldn't open that trade.", "err"); return true; }
       state().overlayBack = state().overlay && state().overlay.type !== "tradeItem" ? state().overlay : state().overlayBack;
+      state().tradeDelAsk = "";
       state().overlay = { type: "tradeItem", id, item, isOwner };
+      render();
+      return true;
+    }
+    if (act === "trade-del-ask") { state().tradeDelAsk = id; render(); return true; }
+    if (act === "trade-delete") {
+      const s = state();
+      try {
+        await api("/api/trades/items/" + encodeURIComponent(id), { method: "DELETE" });
+      } catch (err) {
+        toast((err && err.message) || "Couldn't delete that trade.", "err");
+        return true;
+      }
+      s.tradeDelAsk = "";
+      if (s.overlay && s.overlay.type === "tradeItem") s.overlay = s.overlayBack && s.overlayBack.type !== "tradeItem" ? s.overlayBack : null;
+      s.overlayBack = null;
+      await refreshMine();
+      if (s.profileKandi) s.profileKandi = s.profileKandi.filter((i) => i.id !== id);
+      toast("Deleted.");
       render();
       return true;
     }

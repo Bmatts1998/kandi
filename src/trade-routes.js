@@ -144,6 +144,12 @@ async function migrateTrades(db) {
   await db.exec(offers);
   await db.exec(items);
   await KD.migrateDesigns(db);
+  // trade_items.deleted: soft delete of a received bracelet, receiver's side only.
+  if (db.driver === "postgres") {
+    await db.exec("ALTER TABLE trade_items ADD COLUMN IF NOT EXISTS deleted INTEGER DEFAULT 0");
+  } else {
+    try { await db.exec("ALTER TABLE trade_items ADD COLUMN deleted INTEGER DEFAULT 0"); } catch (_) { /* already there */ }
+  }
   for (const sql of [
     "CREATE UNIQUE INDEX IF NOT EXISTS trade_offers_code_idx ON trade_offers(code)",
     "CREATE INDEX IF NOT EXISTS trade_offers_host_idx ON trade_offers(host_id, status)",
@@ -623,7 +629,8 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
       SELECT * FROM trade_items WHERE owner_id=?
       ORDER BY traded_at DESC, id DESC
     `).all(userId);
-    const visible = rows.filter((r) => isMe || !Number(r.hidden));
+    // Soft-deleted bracelets are gone for everyone, the owner included.
+    const visible = rows.filter((r) => !Number(r.deleted) && (isMe || !Number(r.hidden)));
     const fromIds = Array.from(new Set(visible.map((r) => Number(r.from_id))));
     const fromMap = new Map();
     for (const id of fromIds) {
@@ -637,6 +644,7 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
   app.get("/api/trades/items/:id", auth, async (req, res) => {
     const row = await db().prepare(`SELECT * FROM trade_items WHERE id=?`).get(String(req.params.id));
     if (!row) return res.status(404).json({ error: "Trade not found." });
+    if (Number(row.deleted)) return res.status(404).json({ error: "Trade not found." });
     const isOwner = Number(row.owner_id) === Number(req.user.id);
     if (!isOwner && Number(row.hidden)) return res.status(404).json({ error: "Trade not found." });
     if (!isOwner) {
@@ -649,9 +657,23 @@ function installTrades({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     res.json({ item: itemPublic(row, from ? publicUser(from) : { id: Number(row.from_id), name: "Someone", username: "" }, { includeMessage: true }), isOwner });
   });
 
-  app.post("/api/trades/items/:id/hide", auth, async (req, res) => {
+  // Soft delete a received bracelet. Only the receiver (owner_id) can do it.
+  // The row stays (deleted=1) so the trade record is intact; the sender's own
+  // bracelet from the same trade is a separate row and is not touched.
+  app.delete("/api/trades/items/:id", auth, async (req, res) => {
     const row = await db().prepare(`SELECT * FROM trade_items WHERE id=?`).get(String(req.params.id));
     if (!row || Number(row.owner_id) !== Number(req.user.id)) {
+      return res.status(404).json({ error: "Trade not found." });
+    }
+    if (!Number(row.deleted)) {
+      await db().prepare(`UPDATE trade_items SET deleted=1 WHERE id=? AND owner_id=?`).run(row.id, req.user.id);
+    }
+    res.json({ ok: true, id: row.id });
+  });
+
+  app.post("/api/trades/items/:id/hide", auth, async (req, res) => {
+    const row = await db().prepare(`SELECT * FROM trade_items WHERE id=?`).get(String(req.params.id));
+    if (!row || Number(row.owner_id) !== Number(req.user.id) || Number(row.deleted)) {
       return res.status(404).json({ error: "Trade not found." });
     }
     const hidden = req.body && req.body.hidden != null ? Boolean(req.body.hidden) : !Number(row.hidden);

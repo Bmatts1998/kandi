@@ -215,6 +215,7 @@ const EXEMPT = {
   "POST /api/trades/offers": "no recipient until someone joins (join is guarded, B.3 #24)",
   "POST /api/trades/offers/:ref/cancel": "ends a trade (B.3 #24)",
   "POST /api/trades/items/:id/hide": "own trade item",
+  "DELETE /api/trades/items/:id": "deletes own received trade item (soft delete, receiver only)",
   "POST /api/friend-code/reset": "owner's friend code",
   // Billing and push registration (owner only).
   "POST /api/plus/claim-founding": "billing",

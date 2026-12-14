@@ -182,6 +182,90 @@ describe("digital kandi trades API", () => {
     assert.equal(blockedJoin.status, 403);
   });
 
+  async function trade(a, b, wordA, wordB) {
+    const created = await a.c("POST", "/api/trades/offers", {});
+    assert.equal(created.status, 200, JSON.stringify(created.data));
+    const offer = created.data.offer;
+    const joined = await b.c("POST", "/api/trades/offers/" + offer.code + "/join", {});
+    assert.equal(joined.status, 200, JSON.stringify(joined.data));
+    await a.c("POST", "/api/trades/offers/" + offer.id + "/ready", { design: design(wordA) });
+    const done = await b.c("POST", "/api/trades/offers/" + offer.id + "/ready", { design: design(wordB) });
+    assert.equal(done.data.completed, true, JSON.stringify(done.data));
+    return offer;
+  }
+
+  test("soft delete of a received bracelet: receiver only, gone everywhere for them, sender's copy and trade record stay", async () => {
+    const tag = Date.now().toString(36).slice(-5);
+    const a = await signup("td_alice_" + tag);
+    const b = await signup("td_bob_" + tag);
+    const c = await signup("td_cara_" + tag);
+    const offer = await trade(a, b, "PLUR", "RAVE");
+
+    // a received RAVE (from b); b received PLUR (from a).
+    const colA = await a.c("GET", "/api/trades/collection");
+    const colB = await b.c("GET", "/api/trades/collection");
+    const itemA = colA.data.items.find((i) => i.word === "RAVE");
+    const itemB = colB.data.items.find((i) => i.word === "PLUR");
+    assert.ok(itemA && itemB);
+
+    // the sender (b) and a stranger (c) cannot delete a's received bracelet
+    for (const who of [b, c]) {
+      const r = await who.c("DELETE", "/api/trades/items/" + itemA.id);
+      assert.equal(r.status, 404, JSON.stringify(r.data));
+    }
+    assert.equal((await a.c("GET", "/api/trades/collection")).data.items.length, 1, "still there after others' attempts");
+    assert.equal((await a.c("DELETE", "/api/trades/items/nope")).status, 404);
+    const anon = await fetch(base + "/api/trades/items/" + itemA.id, { method: "DELETE" });
+    assert.equal(anon.status, 401);
+
+    // hide still works as before, then the owner deletes
+    const hid = await a.c("POST", "/api/trades/items/" + itemA.id + "/hide", { hidden: true });
+    assert.equal(hid.data.item.hidden, true);
+    const del = await a.c("DELETE", "/api/trades/items/" + itemA.id);
+    assert.equal(del.status, 200, JSON.stringify(del.data));
+    assert.equal(del.data.ok, true);
+    assert.equal((await a.c("DELETE", "/api/trades/items/" + itemA.id)).status, 200, "repeat delete is harmless");
+
+    // gone for the owner, on their public profile, and by direct link for anyone
+    const mine = await a.c("GET", "/api/trades/collection");
+    assert.equal(mine.data.items.length, 0);
+    assert.equal(mine.data.count, 0);
+    for (const who of [a, b, c]) {
+      assert.equal((await who.c("GET", "/api/trades/collection?userId=" + a.id)).data.items.length, 0);
+      assert.equal((await who.c("GET", "/api/trades/items/" + itemA.id)).status, 404);
+    }
+    assert.equal((await a.c("POST", "/api/trades/items/" + itemA.id + "/hide", { hidden: false })).status, 404, "can't unhide a deleted bracelet");
+
+    // sender's copy and the trade record are untouched
+    const sender = await b.c("GET", "/api/trades/collection");
+    assert.equal(sender.data.items.length, 1);
+    assert.equal(sender.data.items[0].id, itemB.id);
+    assert.equal((await a.c("GET", "/api/trades/collection?userId=" + b.id)).data.items.length, 1);
+    assert.equal((await b.c("GET", "/api/trades/items/" + itemB.id)).status, 200);
+    const db = new DatabaseSync(sqlitePath);
+    const rows = db.prepare(`SELECT id, owner_id, deleted FROM trade_items WHERE offer_id=? ORDER BY id`).all(offer.id);
+    const off = db.prepare(`SELECT status FROM trade_offers WHERE id=?`).get(offer.id);
+    db.close();
+    assert.equal(rows.length, 2, "both rows kept");
+    assert.equal(Number(rows.find((r) => r.id === itemA.id).deleted), 1);
+    assert.equal(Number(rows.find((r) => r.id === itemB.id).deleted || 0), 0);
+    assert.equal(off.status, "completed");
+  });
+
+  test("hidden received bracelets still show to their owner and stay hidden from others", async () => {
+    const tag = Date.now().toString(36).slice(-5);
+    const a = await signup("th_alice_" + tag);
+    const b = await signup("th_bob_" + tag);
+    await trade(a, b, "PLUR", "RAVE");
+    const item = (await a.c("GET", "/api/trades/collection")).data.items[0];
+    await a.c("POST", "/api/trades/items/" + item.id + "/hide", { hidden: true });
+    const own = await a.c("GET", "/api/trades/collection");
+    assert.equal(own.data.items.length, 1);
+    assert.equal(own.data.items[0].hidden, true);
+    assert.equal((await b.c("GET", "/api/trades/collection?userId=" + a.id)).data.items.length, 0);
+    assert.equal((await a.c("GET", "/api/trades/items/" + item.id)).status, 200);
+  });
+
   test("today-shows lists a show the user is going to today", async () => {
     const u = await signup("tr_show_" + Date.now().toString(36).slice(-5));
     const evId = "trade-today-" + Date.now();
