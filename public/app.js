@@ -1541,7 +1541,8 @@
     const list = (photos || []).filter(Boolean);
     if (!list.length) return "";
     const src = viewOpts && viewOpts.src;
-    const open = (i) => src ? ` data-act="photo-view" data-src="${esc(src)}" data-id="${i}"` : "";
+    const editTap = Boolean(viewOpts && viewOpts.editTap);
+    const open = (i) => editTap ? ` data-act="ie-open" data-id="photos"` : (src ? ` data-act="photo-view" data-src="${esc(src)}" data-id="${i}"` : "");
     let vi = 0;
     return `<div class="photo-strip" aria-label="Photos and videos">` + list.map((ph, i) => {
       if (ph.type === "video" && ph.url) {
@@ -1554,7 +1555,7 @@
         }
         return videoTileHtml(ph, (keyPrefix || "ps") + "-s" + (vi++), { cls: "photo-strip-item" });
       }
-      if (ph.type === "file" && ph.url) return `<button type="button" class="photo-strip-item"${open(i)} ${lazyBg(ph.url, 320)} aria-label="View photo"></button>`;
+      if (ph.type === "file" && ph.url) return `<button type="button" class="photo-strip-item"${open(i)} ${lazyBg(ph.url, 320)} aria-label="${editTap ? "Edit photos" : "View photo"}"></button>`;
       const bg = ph.gradient ? `background:${esc(ph.gradient)}` : "background:#141414";
       return `<button type="button" class="photo-strip-item"${open(i)} style="${bg}" aria-label="View photo"><span>${esc(ph.emoji || "")}</span></button>`;
     }).join("") + `</div>`;
@@ -1726,9 +1727,389 @@
     return html;
   }
 
+  // ---- Inline profile editing on your own profile (Boston, Dec 15 2026) ----
+  // Tap a field on your own profile to edit it right there, with Save / Cancel for that field.
+  // Every save goes through the same PUT /api/me (or photo) endpoints and the same checks as Edit Profile.
+  // The full Edit Profile screen stays reachable as a fallback.
+  const IE_LABELS = {
+    name: "Name", age: "Age", dob: "Birthday", pronouns: "Pronouns", city: "Home city", bio: "Bio",
+    details: "Gender, height and hobbies", genres: "Genre badges", lookingFor: "Looking for", interested: "Interested in",
+    openTo: "Open to", years: "Years raving", trades: "Kandi trades", totem: "Rave totem", artistsText: "Favorite artists / DJs",
+    festival: "Favorite festival or show", venue: "Favorite venue", hangout: "Favorite hangout", prompts: "Prompts",
+    photos: "Photos & videos", songs: "My songs", topArtists: "Top artists", tunes: "My Tunes", socials: "Socials",
+  };
+  const IE_TEXT = {
+    name: { draft: "editName", key: "name", max: 40 },
+    bio: { draft: "editBio", key: "bio", area: true, max: 500, ph: "A little about you..." },
+    years: { draft: "editYearsRaving", key: "yearsRaving", max: 40, ph: "e.g. 6" },
+    totem: { draft: "editRaveTotem", key: "raveTotem", max: 160, ph: "How do people find you in the crowd?" },
+    artistsText: { draft: "editFavoriteArtists", key: "favoriteArtists", max: 200, ph: "Who do you play on repeat?" },
+    festival: { draft: "editFavoriteFestival", key: "favoriteFestival", max: 120, ph: "e.g. Das Energi, CRSSD" },
+    venue: { draft: "editFavoriteVenue", key: "favoriteVenue", max: 120, ph: "e.g. The Great Saltair, Soundwell" },
+    hangout: { draft: "editFavoriteHangout", key: "favoriteHangout", max: 120, ph: "Where do you post up?" },
+  };
+
+  function ieActive() { return state.inlineEdit || null; }
+  function ieIsOpen(field) { const ie = ieActive(); return Boolean(ie && ie.field === field); }
+  function ieSaved(field) {
+    return state.inlineSaved && state.inlineSaved.field === field ? ' <span class="ie-saved" role="status">Saved ✓</span>' : "";
+  }
+  // Only your own profile page (You tab, or your own profile opened as an overlay). Never the "as others see it" preview.
+  function ieOwnPageShown() {
+    if (!state.me || state.view !== "app") return false;
+    if (state.overlay) return state.overlay.type === "profile" && state.profile && state.profile.user && Boolean(state.profile.user.isMe);
+    return state.tab === "you";
+  }
+  function ieHit(field, inner, opts) {
+    opts = opts || {};
+    const label = "Edit " + (IE_LABELS[field] || field).toLowerCase();
+    return '<div class="ie-hit' + (opts.cls ? " " + opts.cls : "") + '" role="button" tabindex="0" data-act="ie-open" data-id="' + esc(field) + '" aria-label="' + esc(label) + '">' +
+      '<div class="ie-hit-body">' + inner + "</div>" + '<span class="ie-pencil" aria-hidden="true">✎</span></div>' + ieSaved(field);
+  }
+  function ieAdd(field, text) {
+    return '<div class="ie-hit ie-add" role="button" tabindex="0" data-act="ie-open" data-id="' + esc(field) + '"><span class="ie-add-txt">+ ' + esc(text) + "</span></div>" + ieSaved(field);
+  }
+  function ieActions(field, saveLabel) {
+    const ie = ieActive() || {};
+    return '<div class="ie-actions">' +
+      (field === "photos" ? "" : '<button type="button" class="btn sm primary" data-act="ie-save" data-id="' + esc(field) + '"' + (ie.saving ? " disabled" : "") + ">" + esc(ie.saving ? "Saving…" : (saveLabel || "Save")) + "</button>") +
+      '<button type="button" class="btn sm ghost" data-act="ie-cancel" data-id="' + esc(field) + '">' + (field === "photos" ? "Done" : "Cancel") + "</button></div>";
+  }
+  function ieWrap(field, body) {
+    const ie = ieActive() || {};
+    return '<div class="ie-editor" data-ie-editor="' + esc(field) + '" role="group" aria-label="Edit ' + esc(IE_LABELS[field] || field) + '">' +
+      '<div class="ie-title">' + esc(IE_LABELS[field] || field) + "</div>" + body +
+      (ie.err && ie.field === field ? '<div class="err ie-err" role="alert">' + esc(ie.err) + "</div>" : "") +
+      ieActions(field) + "</div>";
+  }
+  function ieChips(items, selected, act, single) {
+    const isOn = (id) => single ? String(selected == null ? "" : selected) === String(id) : (Array.isArray(selected) && selected.includes(id));
+    return '<div class="chips">' + items.map((it) => {
+      const id = typeof it === "string" ? it : it.id;
+      const lab = typeof it === "string" ? it : it.label;
+      return '<button type="button" class="chip' + (isOn(id) ? " on" : "") + '" data-act="' + act + '" data-id="' + esc(id) + '">' + esc(lab) + "</button>";
+    }).join("") + "</div>";
+  }
+  function iePromptsEditor() {
+    const ie = ieActive() || {};
+    const list = ie.prompts || [];
+    let html = "";
+    list.forEach((pr, i) => {
+      html += '<div class="prompt ie-prompt"><div class="q">' + esc(pr.q) + "</div>" +
+        '<textarea data-field="iePromptAns' + i + '" maxlength="300" aria-label="Answer: ' + esc(pr.q) + '" placeholder="Your answer...">' + esc(state.drafts["iePromptAns" + i] != null ? state.drafts["iePromptAns" + i] : (pr.a || "")) + "</textarea>" +
+        '<button type="button" class="tiny ie-remove" data-act="ie-prompt-remove" data-i="' + i + '">Remove</button></div>';
+    });
+    if (list.length < 3) {
+      const avail = PROMPT_BANK.filter((q) => !list.some((x) => x.id === q.id));
+      html += '<div class="label" style="margin-top:8px">' + (list.length ? "Add another prompt" : "Pick a prompt") + "</div>";
+      html += '<div class="chips">' + avail.map((q) => '<button type="button" class="chip' + (ie.promptQ === q.id ? " on" : "") + '" data-act="ie-prompt-pick" data-id="' + esc(q.id) + '">' + esc(q.q) + "</button>").join("") + "</div>";
+      if (ie.promptQ) {
+        html += '<textarea data-field="iePromptA" maxlength="300" aria-label="Your answer" placeholder="Your answer..." style="margin-top:10px">' + esc(state.drafts.iePromptA || "") + "</textarea>" +
+          '<button type="button" class="btn sm ghost" style="margin-top:8px" data-act="ie-prompt-add">Add this prompt</button>';
+      }
+    }
+    return html;
+  }
+  function ieEditor(field) {
+    const d = state.editDraft || {};
+    const dr = state.drafts;
+    let body = "";
+    if (IE_TEXT[field]) {
+      const t = IE_TEXT[field];
+      const v = esc(dr[t.draft] || "");
+      body = t.area
+        ? '<textarea data-field="' + t.draft + '" maxlength="' + t.max + '" aria-label="' + esc(IE_LABELS[field]) + '" placeholder="' + esc(t.ph || "") + '">' + v + "</textarea>"
+        : '<input data-field="' + t.draft + '" maxlength="' + t.max + '" aria-label="' + esc(IE_LABELS[field]) + '" placeholder="' + esc(t.ph || "") + '" value="' + v + '" />';
+    } else if (field === "age") {
+      body = '<input data-field="editAge" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" aria-label="Age (18+)" placeholder="Age" value="' + esc(dr.editAge || "") + '" />' +
+        '<p class="tiny">Raveheart is 18+.</p>';
+    } else if (field === "dob") {
+      body = '<input data-field="editDob" type="date" aria-label="Birthday" value="' + esc(dr.editDob || "") + '" /><p class="tiny">Used to confirm you\'re 18+. Only you can see your birthday.</p>';
+    } else if (field === "city") {
+      body = '<span class="utah-hint" data-testid="utah-hint">Utah only</span>' + cityPickerHtml("edit");
+    } else if (field === "pronouns") {
+      body = ieChips(PRONOUNS.map((x) => ({ id: x, label: x })), d.pronouns, "edit-set-pronouns", true);
+    } else if (field === "details") {
+      const ft = dr.editHeightFt || "";
+      const inn = dr.editHeightIn || "";
+      const ftOpts = ["", "4", "5", "6", "7"].map((v) => '<option value="' + v + '"' + (ft === v ? " selected" : "") + ">" + (v ? v + " ft" : "—") + "</option>").join("");
+      const inOpts = [""].concat(["0","1","2","3","4","5","6","7","8","9","10","11"]).map((v) => '<option value="' + v + '"' + (inn === v ? " selected" : "") + ">" + (v === "" ? "—" : v + " in") + "</option>").join("");
+      const hobbySet = Array.from(new Set(HOBBIES.concat(d.hobbies || [])));
+      body = '<div class="label">Gender</div>' + ieChips(GENDERS, d.gender, "edit-set-gender", true) +
+        '<div class="label" style="margin-top:14px">Height</div><div class="row height-row"><select data-field="editHeightFt" aria-label="Height in feet">' + ftOpts + "</select>" +
+        '<select data-field="editHeightIn" aria-label="Height in inches">' + inOpts + "</select></div>" +
+        '<div class="label" style="margin-top:14px">Hobbies</div>' + ieChips(hobbySet, d.hobbies || [], "edit-toggle-hobby", false) +
+        '<div class="row" style="margin-top:8px"><input data-field="editCustomHobby" placeholder="Add your own hobby" value="' + esc(dr.editCustomHobby || "") + '" />' +
+        '<button type="button" class="btn sm ghost" data-act="edit-add-hobby">Add</button></div>';
+    } else if (field === "genres") {
+      body = '<p class="tiny" style="margin-bottom:8px">Pick up to ' + MAX_GENRES + ". (" + (d.vibes || []).length + "/" + MAX_GENRES + ")</p>" +
+        '<div class="chips">' + genreCatalog().map((g) => '<button type="button" class="chip genre-pick g-' + esc(g.id) + ((d.vibes || []).includes(g.id) ? " on" : "") + '" data-act="edit-toggle-vibe" data-id="' + esc(g.id) + '">' + esc(g.name) + "</button>").join("") + "</div>";
+    } else if (field === "lookingFor") {
+      body = ieChips(MEET_INTENTS, d.meetIntent || "both", "edit-set-meet-intent", true);
+    } else if (field === "interested") {
+      body = ieChips(INTERESTED_IN, d.interestedIn, "edit-toggle-interested", false);
+    } else if (field === "openTo") {
+      body = ieChips(LOOKING, d.looking, "edit-toggle-look", false);
+    } else if (field === "trades") {
+      body = ieChips(KANDI_TRADES, d.kandiTrades, "edit-set-trades", true);
+    } else if (field === "prompts") {
+      body = iePromptsEditor();
+    } else if (field === "photos") {
+      const me = state.me || { photos: [] };
+      body = '<div style="display:flex;justify-content:center;margin:4px 0 16px">' + profileAvatarEditor(me) + "</div>" + photoEditor(mediaOf(me)) +
+        '<p class="tiny">Photo changes save right away.</p>';
+    } else if (field === "songs") {
+      body = editSongPicker();
+    } else if (field === "topArtists") {
+      body = editArtistPicker();
+    } else if (field === "tunes") {
+      body = '<p class="tiny">Paste up to ' + MAX_TUNES + " links from Spotify, SoundCloud, or Apple Music.</p>";
+      for (let i = 0; i < MAX_TUNES; i++) {
+        body += '<input data-field="editTune' + i + '" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="My Tunes link ' + (i + 1) + '" placeholder="Paste a Spotify, SoundCloud, or Apple Music link" value="' + esc(dr["editTune" + i] || "") + '" style="margin-top:8px" />';
+      }
+    } else if (field === "socials") {
+      body = '<input data-field="editInstagram" aria-label="Instagram handle" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="120" placeholder="Instagram @handle or link" value="' + esc(dr.editInstagram || "") + '" />' +
+        '<input data-field="editSpotify" aria-label="Spotify profile" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" placeholder="Spotify profile URL or spotify:user:…" value="' + esc(dr.editSpotify || "") + '" style="margin-top:8px" />' +
+        '<input data-field="editFacebook" aria-label="Facebook profile" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" placeholder="Facebook username or profile link" value="' + esc(dr.editFacebook || "") + '" style="margin-top:8px" />';
+    }
+    return ieWrap(field, body);
+  }
+  // Copy what's typed in the open editor into the drafts (so chip taps that re-render don't lose typing).
+  function ieSyncDom() {
+    const box = document.querySelector("[data-ie-editor]");
+    if (!box) return;
+    box.querySelectorAll("[data-field]").forEach((n) => { state.drafts[n.getAttribute("data-field")] = n.value; });
+  }
+  function ieOpen(field) {
+    if (!IE_LABELS[field] || !state.me) return;
+    startEditDraft();
+    const me = state.me;
+    const ie = { field, err: "", saving: false };
+    if (field === "prompts") {
+      ie.prompts = (me.prompts || []).map((p) => Object.assign({}, p));
+      ie.promptQ = "";
+      state.drafts.iePromptA = "";
+      ie.prompts.forEach((p, i) => { state.drafts["iePromptAns" + i] = p.a || ""; });
+    }
+    state.inlineEdit = ie;
+    state.inlineSaved = null;
+    state.uploadError = field === "photos" ? "" : state.uploadError;
+    render();
+    const first = document.querySelector("[data-ie-editor] input:not([type=file]), [data-ie-editor] textarea");
+    if (first && (IE_TEXT[field] || field === "age")) { try { first.focus({ preventScroll: true }); } catch (_) { first.focus(); } }
+    const ed = document.querySelector("[data-ie-editor]");
+    if (ed && ed.scrollIntoView) { try { ed.scrollIntoView({ block: "nearest" }); } catch (_) {} }
+  }
+  function ieClose() {
+    state.inlineEdit = null;
+    render();
+  }
+  function iePromptDraftList() {
+    const ie = ieActive();
+    if (!ie || ie.field !== "prompts") return [];
+    return (ie.prompts || []).map((p, i) => Object.assign({}, p, { a: String(state.drafts["iePromptAns" + i] != null ? state.drafts["iePromptAns" + i] : (p.a || "")).trim() }));
+  }
+  // Build the PUT /api/me body for one field from the same drafts Edit Profile uses, with the same client checks.
+  function ieCollect(field) {
+    const me = state.me || {};
+    const d = state.editDraft || {};
+    const dr = state.drafts;
+    if (IE_TEXT[field]) {
+      const t = IE_TEXT[field];
+      const v = String(dr[t.draft] == null ? "" : dr[t.draft]);
+      if (field === "name" && v.trim().replace(/\s+/g, " ").length < 2) return { error: "Name is required." };
+      return { body: { [t.key]: v } };
+    }
+    if (field === "age") {
+      const ageRaw = String(dr.editAge || "").trim();
+      const age = ageRaw ? Number(ageRaw) : null;
+      if (ageRaw && (!Number.isInteger(age) || age < 18 || age > 99)) return { error: "Raveheart is 18+. Enter an age between 18 and 99." };
+      return { body: { age } };
+    }
+    if (field === "dob") {
+      const raw = String(dr.editDob || "").trim();
+      if (raw) {
+        const dt = new Date(raw + "T00:00:00");
+        if (!Number.isNaN(dt.getTime())) {
+          const now = new Date();
+          let a = now.getFullYear() - dt.getFullYear();
+          const m = now.getMonth() - dt.getMonth();
+          if (m < 0 || (m === 0 && now.getDate() < dt.getDate())) a--;
+          if (a < 18) return { error: "Raveheart is 18+. Check the birthday you entered." };
+        }
+      }
+      return { body: { dateOfBirth: raw } };
+    }
+    if (field === "city") {
+      const homeLocation = String(dr.editHomeLocation || "").trim();
+      if (homeLocation && homeLocation !== String(me.homeLocation || "").trim() && window.RaveCities && window.RaveCities.utahCheck) {
+        const u = window.RaveCities.utahCheck(cityIndex, homeLocation);
+        if (u.status === "not_utah") return { error: window.RaveCities.UTAH_ONLY_MESSAGE };
+      }
+      return { body: { homeLocation } };
+    }
+    if (field === "pronouns") return { body: { pronouns: d.pronouns || "" } };
+    if (field === "details") {
+      const ft = String(dr.editHeightFt || "").trim();
+      const inn = String(dr.editHeightIn || "").trim();
+      let heightIn = null;
+      if (ft || inn) {
+        const ftN = Number(ft);
+        const inN = Number(inn || "0");
+        if (!Number.isInteger(ftN) || ftN < 4 || ftN > 7 || !Number.isInteger(inN) || inN < 0 || inN > 11) return { error: "Pick a height in feet and inches, or leave it blank." };
+        heightIn = ftN * 12 + inN;
+      }
+      return { body: { gender: d.gender || "", heightIn, hobbies: d.hobbies || [] } };
+    }
+    if (field === "genres") return { body: { vibes: d.vibes || [] } };
+    if (field === "lookingFor") return { body: { meetIntent: d.meetIntent || "both" } };
+    if (field === "interested") return { body: { interestedIn: d.interestedIn || [] } };
+    if (field === "openTo") return { body: { looking: d.looking || [] } };
+    if (field === "trades") return { body: { kandiTrades: d.kandiTrades || "" } };
+    if (field === "songs") return { body: { songs: (d.songs || []).slice(0, MAX_SONGS) } };
+    if (field === "topArtists") return { body: { topArtists: (d.artists || []).slice(0, MAX_ARTISTS) } };
+    if (field === "tunes") {
+      const tuneRaw = [];
+      for (let i = 0; i < MAX_TUNES; i++) tuneRaw.push(dr["editTune" + i] || "");
+      const parsed = parseTuneList(tuneRaw);
+      if (parsed.error) return { error: "Each My Tunes link needs to be a Spotify, SoundCloud, or Apple Music track, playlist, or album." };
+      return { body: { favoriteTunes: parsed.tunes } };
+    }
+    if (field === "socials") {
+      const body = {
+        instagram: String(dr.editInstagram || "").trim(),
+        facebook: String(dr.editFacebook || "").trim(),
+        spotify: String(dr.editSpotify || "").trim(),
+      };
+      const socialErr = socialFieldError("instagram", body.instagram) || socialFieldError("facebook", body.facebook) || socialFieldError("spotify", body.spotify);
+      if (socialErr) return { error: socialErr };
+      return { body };
+    }
+    if (field === "prompts") {
+      const ie = ieActive() || {};
+      let list = iePromptDraftList();
+      if (list.some((p) => !p.a)) return { error: "Write an answer for each prompt, or remove it." };
+      // A picked prompt with an answer that wasn't added yet is included.
+      const q = ie.promptQ ? PROMPT_BANK.find((x) => x.id === ie.promptQ) : null;
+      const pendingA = String(dr.iePromptA || "").trim();
+      if (q && pendingA && list.length < 3 && !list.some((x) => x.id === q.id)) list = list.concat({ id: q.id, q: q.q, a: pendingA });
+      return { body: { prompts: list } };
+    }
+    return { error: "Nothing to save." };
+  }
+  async function ieSave(field) {
+    const ie = ieActive();
+    if (!ie || ie.field !== field || ie.saving) return;
+    ieSyncDom();
+    const got = ieCollect(field);
+    if (got.error) { ie.err = got.error; render(); return; }
+    ie.saving = true; ie.err = ""; render();
+    try {
+      const data = await api("/api/me", { method: "PUT", body: got.body });
+      if (data && data.user) state.me = data.user;
+      state.inlineEdit = null;
+      state.inlineSaved = { field };
+      if (state.overlay && state.overlay.type === "profile" && state.me) { try { await loadProfile(state.me.id); } catch (_) {} }
+      render();
+      setTimeout(() => {
+        if (state.inlineSaved && state.inlineSaved.field === field) { state.inlineSaved = null; if (!isTypingInField()) render(); }
+      }, 2500);
+    } catch (err) {
+      if (err && err.data && (err.data.code === "age_blocked" || err.data.code === "terms_required" || err.data.code === "screening_notice_required")) {
+        state.inlineEdit = null;
+        throw err;
+      }
+      const cur = ieActive();
+      if (cur) { cur.saving = false; cur.err = (err && err.message) || "Couldn't save. Try again."; }
+      render();
+    }
+  }
+  // Own-profile "About" with every detail tappable.
+  function ieAboutBody(p) {
+    const out = [];
+    const slot = (field, inner, addText) => {
+      if (ieIsOpen(field)) { out.push(ieEditor(field)); return; }
+      if (inner) out.push(ieHit(field, inner));
+      else if (addText) out.push(ieAdd(field, addText));
+    };
+    if (ieIsOpen("bio")) out.push(ieEditor("bio"));
+    else if (p.bio) out.push(ieHit("bio", '<p class="prof-bio">' + esc(p.bio) + "</p>"));
+    else out.push(ieAdd("bio", "Add a bio"));
+
+    const chips = [];
+    if (p.gender) chips.push('<span class="chip soft">' + esc(genderLabel(p.gender)) + "</span>");
+    const height = formatHeight(p.heightIn);
+    if (height) chips.push('<span class="chip soft">' + esc(height) + "</span>");
+    (p.hobbies || []).forEach((h) => chips.push('<span class="chip soft">' + esc(h) + "</span>"));
+    slot("details", chips.length ? '<div class="chips prof-chips">' + chips.join("") + "</div>" : "", "Add gender, height and hobbies");
+
+    const looking = lookingLabels(p.looking).join(", ");
+    const interested = (p.interestedIn || []).map((id) => INTERESTED_LABEL[id] || id).join(", ");
+    const trades = p.kandiTrades ? (KANDI_TRADES_LABEL[p.kandiTrades] || p.kandiTrades) : "";
+    const years = p.yearsRaving ? (String(p.yearsRaving).match(/year/i) ? p.yearsRaving : p.yearsRaving + " years") : "";
+    const rows = [
+      ["lookingFor", "Looking for", p.meetIntent === "both" ? "Friends and dating" : (meetIntentLabel(p.meetIntent) || "")],
+      ["interested", "Interested in", interested],
+      ["openTo", "Open to", looking],
+      ["years", "Years raving", years],
+      ["trades", "Kandi trades", trades],
+      ["totem", "Rave totem", p.raveTotem],
+      ["artistsText", "Favorite artists / DJs", p.favoriteArtists],
+      ["festival", "Favorite festival or show", p.favoriteFestival],
+      ["venue", "Favorite venue", p.favoriteVenue],
+      ["hangout", "Favorite hangout", p.favoriteHangout],
+    ];
+    const facts = [];
+    rows.forEach(([field, label, value]) => {
+      if (ieIsOpen(field)) { facts.push(ieEditor(field)); return; }
+      facts.push(ieHit(field, value ? profileFact(label, value) : '<div class="prof-fact"><div class="label">' + esc(label) + '</div><div class="prof-fact-val ie-empty">+ Add</div></div>'));
+    });
+    if (facts.length) out.push('<div class="prof-facts ie-facts">' + facts.join("") + "</div>");
+
+    const prompts = (p.prompts || []).filter((pr) => pr && pr.q && pr.a);
+    if (ieIsOpen("prompts")) out.push(ieEditor("prompts"));
+    else if (prompts.length) {
+      out.push(ieHit("prompts", prompts.map((pr) => '<div class="prompt pf-prompt"><div class="q">' + esc(pr.q) + '</div><div class="a">' + esc(pr.a) + "</div></div>").join("")));
+      if (prompts.length < 3) out.push(ieAdd("prompts", "Add a prompt"));
+    } else out.push(ieAdd("prompts", "Add a prompt"));
+
+    // Private details: only shown on your own profile.
+    const priv = [];
+    const me = state.me || {};
+    [["dob", "Birthday", me.dateOfBirth || ""]].forEach(([field, label, value]) => {
+      if (ieIsOpen(field)) { priv.push(ieEditor(field)); return; }
+      priv.push(ieHit(field, '<div class="prof-fact"><div class="label">' + esc(label) + ' <span class="tiny">(only you see this)</span></div><div class="prof-fact-val' + (value ? "" : " ie-empty") + '">' + esc(value || "+ Add") + "</div></div>"));
+    });
+    out.push('<div class="prof-facts ie-private">' + priv.join("") + "</div>");
+    return out.join("");
+  }
+  function ieHeroName(p) {
+    const badges = verifiedBadge(p) + ambassadorBadge(p) + founderBadge(p);
+    let html = "";
+    if (ieIsOpen("name")) html += ieEditor("name");
+    else html += ieHit("name", '<span class="nm-txt">' + esc(p.name) + "</span>", { cls: "ie-inline" }) + ieSaved("name");
+    if (ieIsOpen("age")) html += ieEditor("age");
+    else if (p.age) html += '<span class="nm-age">, </span>' + ieHit("age", '<span class="nm-txt">' + esc(p.age) + "</span>", { cls: "ie-inline" }) + ieSaved("age");
+    else html += ieHit("age", '<span class="nm-txt ie-empty">, + age</span>', { cls: "ie-inline" });
+    return html + badges;
+  }
+  function ieHeroMeta(p) {
+    const bits = [];
+    if (p.username) bits.push('<span class="ie-static">@' + esc(p.username) + "</span>");
+    if (ieIsOpen("pronouns")) bits.push(ieEditor("pronouns"));
+    else bits.push(ieHit("pronouns", "<span>" + esc(p.pronouns || "+ pronouns") + "</span>", { cls: "ie-inline" + (p.pronouns ? "" : " ie-add") }));
+    if (ieIsOpen("city")) bits.push(ieEditor("city"));
+    else bits.push(ieHit("city", "<span>" + esc(p.homeLocation || "+ home city") + "</span>", { cls: "ie-inline" + (p.homeLocation ? "" : " ie-add") }));
+    return bits.join('<span class="ie-dot"> · </span>');
+  }
+
   function profilePreview(p, posts, opts) {
     opts = opts || {};
     const isMe = Boolean(opts.isMe);
+    // Inline editing: only on your own profile page, never in the "as others see it" preview.
+    const ie = isMe && !opts.asOthers && Boolean(state.me) && Number(p.id) === Number(state.me.id);
+    // Your own profile overlay shows the same data as the You tab, so photo changes show right away.
+    if (ie && opts.overlay && state.me) p = Object.assign({}, p, state.me, { followerCount: p.followerCount, followingCount: p.followingCount, isMe: true });
     const keyPrefix = (opts.asOthers ? "pv" : "p") + p.id;
     const soc = opts.counts || {};
     const followerCount = soc.followerCount != null ? soc.followerCount : 0;
@@ -1737,7 +2118,8 @@
     let actions = "";
     if (isMe) {
       actions = `<div class="pf-actions">
-        <button type="button" class="btn primary pf-edit" data-act="edit-profile">Edit profile</button>
+        ${ie && !navV2() ? `<p class="tiny ie-hint">Tap any part of your profile to edit it.</p>` : ""}
+        <button type="button" class="btn ${ie ? "sm ghost" : "primary"} pf-edit" data-act="edit-profile">Edit profile</button>
         <div class="pf-actions-row">
           <button type="button" class="btn sm ghost" data-act="open-composer" data-id="you">New post</button>
           <button type="button" class="btn sm ghost" data-act="trade-open">Trade</button>
@@ -1769,14 +2151,14 @@
         <div class="pf-cover-meta">
           ${storyRingWrap(personAvatar(p, "av prof-av"), p, "lg")}
           <div class="pf-id">
-            <div class="nm">${personName(p)}</div>
-            ${metaBits.length ? `<div class="pf-handle">${metaBits.join(" · ")}</div>` : ""}
+            <div class="nm">${ie ? ieHeroName(p) : personName(p)}</div>
+            ${ie ? `<div class="pf-handle ie-handle">${ieHeroMeta(p)}</div>` : (metaBits.length ? `<div class="pf-handle">${metaBits.join(" · ")}</div>` : "")}
           </div>
         </div>
       </div>
       <div class="pf-hero-body">
-        ${genreRow(p)}
-        ${navV2() ? "" : socialLinksHtml(p)}
+        ${ie ? (ieIsOpen("genres") ? ieEditor("genres") : (genreRow(p) ? ieHit("genres", genreRow(p, { tappable: false })) : ieAdd("genres", "Add genre badges"))) : genreRow(p)}
+        ${ie ? (ieIsOpen("socials") ? ieEditor("socials") : (socialLinksHtml(p) ? `<div class="ie-socials">${socialLinksHtml(p)}${ieHit("socials", `<span class="ie-edit-link">Edit socials</span>`, { cls: "ie-inline" })}</div>` : ieAdd("socials", "Add Instagram, Spotify or Facebook"))) : (navV2() ? "" : socialLinksHtml(p))}
         <div class="counts pf-stats">
           <span><strong>${followerCount}</strong><span class="tiny">followers</span></span>
           <span><strong>${followingCount}</strong><span class="tiny">following</span></span>
@@ -1786,12 +2168,27 @@
       </div>
     </div>`;
     // 2. About
-    html += pfSection("about", "About", profileAboutBody(p, isMe), { icon: "user" });
+    html += pfSection("about", "About", ie ? ieAboutBody(p) : profileAboutBody(p, isMe), { icon: "user" });
     // 3. Photos & videos
     const strip = profilePhotoStrip(viewerMediaOf(p), keyPrefix, { src: vSrc });
+    if (ie) {
+      const photosAct = `<button type="button" class="btn sm ghost ie-sec-btn" data-act="${ieIsOpen("photos") ? "ie-cancel" : "ie-open"}" data-id="photos">${ieIsOpen("photos") ? "Done" : "Edit photos"}</button>`;
+      const photosBody = ieIsOpen("photos")
+        ? ieEditor("photos")
+        : (strip ? `<div class="ie-photos-view">${profilePhotoStrip(viewerMediaOf(p), keyPrefix, { src: vSrc, editTap: true })}</div>${ieSaved("photos")}` : ieAdd("photos", "Add photos and a profile video"));
+      html += pfSection("media", "Photos & videos", photosBody, { icon: "photo", action: photosAct });
+    } else
     html += pfSection("media", "Photos & videos", strip || (isMe ? pfEmpty("photo", "Add photos and a profile video in Edit profile.", "Add photos", "edit-profile") : ""), { icon: "photo" });
     // 4. Music
     const music = profileSongs(p, keyPrefix) + profileArtists(p) + profileTunes(p.favoriteTunes);
+    if (ie) {
+      const songs = profileSongs(p, keyPrefix);
+      const arts = profileArtists(p);
+      const tunes = profileTunes(p.favoriteTunes);
+      const part = (field, inner, addText) => ieIsOpen(field) ? ieEditor(field) : (inner ? ieHit(field, inner) : ieAdd(field, addText));
+      const body = part("songs", songs, "Add songs") + part("topArtists", arts, "Add top artists") + part("tunes", tunes, "Add My Tunes links");
+      html += pfSection("music", "Music", body, { icon: "music" });
+    } else
     html += pfSection("music", "Music", music || (isMe ? pfEmpty("music", "Add the songs and artists you play on repeat.", "Add songs", "edit-profile") : ""), { icon: "music" });
     // 5. Upcoming shows
     let shows = Array.isArray(p.upcomingShows) ? p.upcomingShows : [];
@@ -1812,7 +2209,8 @@
       });
     }
     const expand = state.profileExpand || {};
-    html += pfSection("shows", "Upcoming shows", upcomingBlock(shows, { hidden: Boolean(p.upcomingHidden) || (isMe && p.showUpcoming === false), mine: isMe && !opts.asOthers, noLabel: true, limit: 3, expanded: Boolean(expand.shows) }), { icon: "events" });
+    html += pfSection("shows", "Upcoming shows", upcomingBlock(shows, { hidden: Boolean(p.upcomingHidden) || (isMe && p.showUpcoming === false), mine: isMe && !opts.asOthers, noLabel: true, limit: 3, expanded: Boolean(expand.shows) })
+      + (ie ? `<div class="ie-shows"><div class="label" style="margin-top:10px">Shows I'm going to</div><p class="tiny" style="margin-bottom:6px">Saves right away.</p>${showPickerField("edit")}</div>` : ""), { icon: "events" });
     // 6. Kandi collection
     if (window.KandiTrades && KandiTrades.collectionHtml) html += pfSection("kandi", "", KandiTrades.collectionHtml(p, isMe, { limit: 6, expanded: Boolean(expand.kandi) }));
     // 7. Crew
@@ -8035,7 +8433,7 @@
         : `<button type="button" class="btn ghost" data-act="report" data-id="${u.id}">Report / block</button>`;
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button><span style="font-weight:600">${esc(u.name)}</span></div><div class="right">${followBtn}</div></div>
         <div class="scroll pad">
-          ${profilePreview(u, data.posts || [], { isMe: Boolean(u.isMe), counts: { followerCount: u.followerCount, followingCount: u.followingCount }, actionsHtml: u.isMe ? "" : profileActions(u) })}
+          ${profilePreview(u, data.posts || [], { isMe: Boolean(u.isMe), overlay: true, counts: { followerCount: u.followerCount, followingCount: u.followingCount }, actionsHtml: u.isMe ? "" : profileActions(u) })}
           ${extra ? `<div class="pf-foot">${extra}</div>` : ""}
         </div></div>`;
     }
@@ -9491,9 +9889,40 @@
         render(); return;
       }
 
+      if (act === "ie-open" || act === "ie-save" || act === "ie-cancel" || act === "ie-prompt-pick" || act === "ie-prompt-add" || act === "ie-prompt-remove") {
+        if (!ieOwnPageShown()) return;
+        if (act === "ie-open") { ieOpen(id); return; }
+        if (act === "ie-cancel") { ieClose(); return; }
+        if (act === "ie-save") { await ieSave(id); return; }
+        const ie = ieActive();
+        if (!ie || ie.field !== "prompts") return;
+        ieSyncDom();
+        ie.err = "";
+        if (act === "ie-prompt-pick") { ie.promptQ = ie.promptQ === id ? "" : id; state.drafts.iePromptA = ""; render(); return; }
+        if (act === "ie-prompt-remove") {
+          const list = iePromptDraftList();
+          list.splice(Number(el.getAttribute("data-i")), 1);
+          ie.prompts = list;
+          list.forEach((pr, i) => { state.drafts["iePromptAns" + i] = pr.a || ""; });
+          render(); return;
+        }
+        if (act === "ie-prompt-add") {
+          const q = PROMPT_BANK.find((x) => x.id === ie.promptQ);
+          const a = String(state.drafts.iePromptA || "").trim();
+          if (!q || !a) { ie.err = "Pick a prompt and write your answer."; render(); return; }
+          const list = iePromptDraftList();
+          if (list.length < 3 && !list.some((x) => x.id === q.id)) list.push({ id: q.id, q: q.q, a });
+          ie.prompts = list;
+          list.forEach((pr, i) => { state.drafts["iePromptAns" + i] = pr.a || ""; });
+          ie.promptQ = ""; state.drafts.iePromptA = "";
+          render(); return;
+        }
+        return;
+      }
       if (act === "edit-profile") {
         state.err = "";
         startEditDraft();
+        state.inlineEdit = null;
         state.overlay = { type: "editProfile", returnTo: state.overlay && state.overlay.type === "settings" ? state.overlay : null };
         render(); return;
       }

@@ -828,3 +828,43 @@ button.photo-strip-item[data-act="photo-view"] {
 .td-target { width: 92px; }
 .td-thumb { width: 92px; height: 92px; object-fit: cover; border-radius: 10px; display: block; background: #111; }
 .td-none { display: flex; align-items: center; justify-content: center; color: #8a7a6c; font-size: 12px; }
+
+/* ---------- Inline profile editing on your own profile (Dec 15 2026) ---------- */
+.ie-hit { position: relative; display: flex; align-items: flex-start; gap: 8px; cursor: pointer; border-radius: 12px;
+  padding: 6px 8px; margin: 2px -8px; transition: background .15s ease; -webkit-tap-highlight-color: transparent; }
+.ie-hit:hover, .ie-hit:focus-visible { background: rgba(255, 92, 0, .08); }
+.ie-hit:focus-visible { outline: 2px solid #ff5c00; outline-offset: 1px; }
+.ie-hit-body { flex: 1 1 auto; min-width: 0; }
+.ie-hit-body .prof-bio, .ie-hit-body .prof-chips, .ie-hit-body .prompt { margin-bottom: 0; }
+.ie-pencil { flex: 0 0 auto; color: #ff8a1a; font-size: 14px; line-height: 1.4; opacity: .85; }
+.ie-hit.ie-inline { display: inline-flex; align-items: center; padding: 1px 6px; margin: 0 -4px; vertical-align: baseline; }
+.ie-hit.ie-inline .ie-pencil { font-size: 12px; }
+.ie-add { color: #ff8a1a; font-weight: 600; font-size: 14px; border: 1px dashed rgba(255, 92, 0, .45); margin: 6px 0; padding: 8px 12px; }
+.ie-add.ie-inline { border: 0; padding: 1px 6px; margin: 0 -4px; font-weight: 500; }
+.ie-empty { color: #ff8a1a !important; }
+.ie-saved { display: inline-block; color: #ff8a1a; font-size: 12px; font-weight: 700; margin: 2px 0 4px; }
+.ie-hint { color: #ff8a1a; margin: 0 0 8px; }
+.pf-hero .nm .ie-editor { font-size: 15px; font-weight: 400; color: #fff; white-space: normal; }
+.pf-handle.ie-handle { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.pf-handle.ie-handle .ie-editor { flex: 1 1 100%; color: #fff; }
+.ie-dot { opacity: .7; }
+.ie-editor { background: #0b0b0b; border: 1px solid rgba(255, 92, 0, .55); border-radius: 16px; padding: 12px; margin: 8px 0;
+  box-shadow: 0 0 0 3px rgba(255, 92, 0, .08); text-align: left; }
+.ie-editor .ie-title { color: #ff8a1a; font-weight: 700; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 8px; }
+.ie-editor input, .ie-editor textarea, .ie-editor select { width: 100%; }
+.ie-editor textarea { min-height: 96px; }
+.ie-editor .height-row select { width: auto; flex: 1 1 0; }
+.ie-editor .utah-hint { margin-left: 0; }
+.ie-actions { display: flex; gap: 8px; margin-top: 12px; }
+.ie-actions .btn { min-width: 96px; }
+.ie-err { margin-top: 10px; }
+.ie-prompt { padding-bottom: 12px; margin-bottom: 10px; }
+.ie-prompt textarea { margin-top: 8px; min-height: 72px; }
+.ie-remove { margin-top: 6px; color: var(--orange, #ff5c00); background: none; border: 0; padding: 4px 0; }
+.ie-facts .ie-hit { margin-left: -8px; }
+.ie-socials { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ie-edit-link { color: #ff8a1a; font-size: 13px; font-weight: 600; }
+.ie-sec-btn { margin-left: auto; }
+.ie-photos-view { cursor: pointer; }
+.ie-shows { margin-top: 8px; }
+.ie-private { margin-top: 10px; }
