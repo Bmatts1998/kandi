@@ -5561,11 +5561,21 @@
 
   function viewAgeBlocked() {
     const me = state.me || {};
+    const ageProvider = me.ageCheck && me.ageCheck.provider;
+    const dobAge = ageFromDobStr(me.dateOfBirth);
+    // A birthday under 18 is saved as provider "apple" too, so check the saved date of birth first (after Google Play).
+    const ageLine = ageProvider === "google_play"
+      ? "Google Play's age check shows this Google account is under 18"
+      : (dobAge != null && dobAge < 18)
+        ? "Your date of birth shows you are under 18"
+        : ageProvider === "apple"
+          ? "Apple's age check shows this Apple ID is under 18"
+          : "Our age check shows you are under 18";
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
       <h2 class="h2" style="margin-top:18px">Raveheart is 18+</h2>
-      <p class="sub">${me.ageCheck && me.ageCheck.provider === "google_play" ? "Google Play's age check shows this Google account is under 18" : "Apple's age check shows this Apple ID is under 18"}, so this account can't be used on Raveheart.</p>
+      <p class="sub">${ageLine}, so this account can't be used on Raveheart.</p>
       <p class="tiny" style="margin-top:8px">If you think that's a mistake, email <a href="mailto:safety@raveheart.app?subject=Age%20check%20review%20%40${encodeURIComponent(me.username || "")}" style="color:var(--muted)">safety@raveheart.app</a> from the email on this account and our team will review it.</p>
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       ${state.info ? `<div class="notice ok" style="margin-top:10px">${esc(state.info)}</div>` : ""}
