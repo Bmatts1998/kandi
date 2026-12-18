@@ -13,10 +13,14 @@
 const BANNED_CONTACT = " If you think this is a mistake, email " + require("./contact").SAFETY_EMAIL + ".";
 const BANNED_ERROR = "This account was removed for breaking the Raveheart community rules." + BANNED_CONTACT;
 
+// Out-of-region / non-member removal (Boston approved, Dec 17 2026): not a misconduct ban, so it
+// never shows the community-rules wording (BANNED_ERROR).
+const OUT_OF_REGION_REMOVED = "Your Raveheart profile was removed because the app is currently limited to invited Utah members for private testing. This isn't because of anything you did. Questions? Email raveheart.app@gmail.com.";
+
 // Known non-rules ban reasons. `match` tests the stored ban_reason; `text` is what the member sees.
 const KNOWN_REASONS = [
   // Optional internal label "Outside Utah:" followed by the Utah-only sentence.
-  { match: /^(outside utah\s*:\s*)?raveheart is utah-only for now\.?$/i, text: "Raveheart is Utah-only for now." },
+  { match: /^(outside utah\s*:\s*)?raveheart is utah-only for now\.?$/i, text: OUT_OF_REGION_REMOVED },
 ];
 
 function knownMemberReason(user) {
@@ -32,7 +36,8 @@ function knownMemberReason(user) {
 function bannedError(user, { takedownSuspendedError } = {}) {
   if (user && user.takedown_suspended_id && takedownSuspendedError) return takedownSuspendedError;
   const known = knownMemberReason(user);
-  return known ? known + BANNED_CONTACT : BANNED_ERROR;
+  // Known non-rules reasons carry their own contact line (or none), so BANNED_CONTACT is not appended.
+  return known || BANNED_ERROR;
 }
 
-module.exports = { BANNED_ERROR, BANNED_CONTACT, bannedError, knownMemberReason };
+module.exports = { OUT_OF_REGION_REMOVED, BANNED_ERROR, BANNED_CONTACT, bannedError, knownMemberReason };

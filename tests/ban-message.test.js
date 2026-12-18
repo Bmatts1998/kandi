@@ -16,7 +16,7 @@ const banMessage = require("../src/ban-message");
 const takedownLib = require("../src/takedown");
 
 const RULES = "This account was removed for breaking the Raveheart community rules. If you think this is a mistake, email safety@raveheart.app.";
-const UTAH = "Raveheart is Utah-only for now. If you think this is a mistake, email safety@raveheart.app.";
+const UTAH = "Your Raveheart profile was removed because the app is currently limited to invited Utah members for private testing. This isn't because of anything you did. Questions? Email raveheart.app@gmail.com.";
 const SUSPENDED = takedownLib.SUSPENDED_ERROR + "safety@raveheart.app.";
 
 describe("unit: banned message", () => {

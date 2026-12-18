@@ -5590,8 +5590,7 @@
     return `<div class="screen splash top-pad"><div class="inner auth-card">
       ${beads(8, "lg")}
       <h1 class="wordmark grad">Raveheart</h1>
-      <h2 class="h2" style="margin-top:18px">Raveheart is invite-only right now.</h2>
-      <p class="sub" data-testid="invite-only-note">This account isn't approved yet. You can log out, or delete your account and data.</p>
+      <p class="sub" style="margin-top:18px" data-testid="invite-only-note">Raveheart is in a private, invite-only beta for Utah members right now. Your account is safe, and we'll let you know when we open up. You can log out, or delete your account and data.</p>
       ${del ? `<p class="muted" style="margin-top:16px">This permanently deletes your profile, photos, likes, matches, and messages. You can't undo it.</p>
         <input data-field="deleteUser" placeholder="Type your username" value="${esc(state.drafts.deleteUser || "")}" style="margin-top:12px" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <input data-field="deleteConfirm" placeholder="Type DELETE in all caps" value="${esc(state.drafts.deleteConfirm || "")}" style="margin-top:8px" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" />
