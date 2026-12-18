@@ -71,7 +71,45 @@ function websiteCheckoutOpen(env = process.env) {
 
 function render(file, native, env = process.env) { return forCheckout(forAudience(load(file), Boolean(native)), websiteCheckoutOpen(env)); }
 
+// Canonical legal/public URLs (Dec 17 2026 audit): trailing-slash and uppercase/mixed-case variants of the
+// policy routes used to reach the page handler with a path that isn't a PAGES key and crashed (HTTP 500).
+// They now 301 to the lowercase, no-trailing-slash path (aliases such as /aup or /refund keep their own
+// name, lowercased). /dmca (any case, with or without a trailing slash) 301s to /copyright.
+const CANONICAL_ALIASES = {
+  "/dmca": "/copyright",
+};
+for (const p of Object.keys(PAGES)) {
+  CANONICAL_ALIASES[p] = p;
+  CANONICAL_ALIASES[p + ".html"] = p + ".html";
+}
+
+function canonicalRedirect(reqPath) {
+  if (typeof reqPath !== "string" || reqPath.length < 2) return null;
+  let p = reqPath;
+  let changed = false;
+  if (p.length > 1 && p.endsWith("/")) {
+    p = p.slice(0, -1);
+    changed = true;
+    if (p.endsWith("/")) return null; // "/terms//" stays a 404
+  }
+  const lower = p.toLowerCase();
+  if (lower !== p) changed = true;
+  if (!Object.prototype.hasOwnProperty.call(CANONICAL_ALIASES, lower)) return null;
+  const target = CANONICAL_ALIASES[lower];
+  if (lower === "/dmca") return target;
+  return changed ? target : null;
+}
+
 function install(app, isNativeRequest) {
+  app.use((req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    const target = canonicalRedirect(req.path);
+    if (!target) return next();
+    const q = req.originalUrl.indexOf("?");
+    const qs = q >= 0 ? req.originalUrl.slice(q) : "";
+    res.set("Cache-Control", "public, max-age=3600");
+    return res.redirect(301, target + qs);
+  });
   // App Store and Play Store "data deletion" URLs people commonly look for all land on one page.
   app.get(["/account-deletion", "/account-deletion.html", "/data-deletion", "/data-deletion.html"], (req, res) => {
     res.redirect(301, "/delete-account");
@@ -88,4 +126,4 @@ function install(app, isNativeRequest) {
   });
 }
 
-module.exports = { install, render, forAudience, forCheckout, websiteCheckoutOpen, PAGES };
+module.exports = { install, render, forAudience, forCheckout, websiteCheckoutOpen, PAGES, canonicalRedirect };

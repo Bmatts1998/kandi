@@ -61,9 +61,9 @@ describe("role addresses: site pages", () => {
   test("/copyright agent is copyright@ with the Copyright Office record note", () => {
     const c = page("copyright.html");
     assert.ok(c.includes('Email: <a href="mailto:copyright@raveheart.app">copyright@raveheart.app</a></p>'));
-    assert.ok(c.includes("<p>Our designated agent registration with the U.S. Copyright Office lists raveheart.app@gmail.com, which also reaches us.</p>"));
+    assert.ok(!c.includes("lists raveheart.app@gmail.com, which also reaches us"));
     assert.ok(c.includes("DMCA-1089118"));
-    assert.ok(c.includes("<p>Last updated December 10, 2026.</p>"));
+    assert.ok(c.includes("<p>Last updated December 17, 2026.</p>"));
   });
   test("/law-enforcement request address and member report line go to legal@", () => {
     const le = page("law-enforcement.html");
@@ -110,7 +110,8 @@ describe("leftover Gmail lines switched (Boston approved Dec 10 2026, 9:34 PM MT
   const page = (f) => read("public/" + f);
   test("/contact Gmail sentence only covers support, billing and refund questions, and deletion requests", () => {
     const c = page("contact.html");
-    assert.ok(c.includes("Use this address for support, billing and refund questions, and deletion requests. We read every message"));
+    assert.ok(c.includes("for support, billing and refund questions, and deletion requests. We read every message"));
+    assert.ok(c.includes('<a href="mailto:raveheart.app@gmail.com">raveheart.app@gmail.com</a> for support, billing'));
     assert.ok(!c.includes("privacy or deletion requests"));
     assert.ok(c.includes('<p><a href="mailto:raveheart.app@gmail.com">raveheart.app@gmail.com</a></p>'));
   });
