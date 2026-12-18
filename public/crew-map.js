@@ -451,6 +451,49 @@
       : !m.data ? `<div class="cm-chip">Loading your crew…</div>`
       : `<div class="cm-chip">${n ? `${n} ${n === 1 ? "friend" : "friends"} sharing` : "No one sharing yet"}</div>`;
     box.innerHTML = `<div class="cm-top">${status}<button type="button" class="cm-chip cm-btn" data-cm="state">${esc(frame.name)}</button></div>${m.zones && m.data ? zonesHtml() : ""}${cardHtml()}`;
+    const panel = document.getElementById("cm-duo-panel");
+    if (panel) panel.innerHTML = crewPanelHtml();
+  }
+  function crewPanelHtml() {
+    const shows = (m.data && m.data.shows) || [];
+    const list = people();
+    const showsHtml = shows.length
+      ? shows.map((s) => {
+          const ev = s.event || {};
+          const spot = s.myNote ? "Spot: " + esc(s.myNote) : (s.sharing ? "Sharing location" : "Location sharing off");
+          return `<div class="duo-crew-row">
+            <div class="grow">
+              <div style="font-weight:600">${esc(ev.name || "Show")}</div>
+              <div class="tiny">${esc(ev.venue || "")}${ev.venue ? " · " : ""}${spot}</div>
+            </div>
+            <button type="button" class="btn sm primary" data-act="screw-open" data-id="${esc(ev.id)}">Open crew</button>
+          </div>`;
+        }).join("")
+      : `<p class="tiny">Mark yourself going to a show tonight to share your spot and see your crew on the map.</p>`;
+    const crewHtml = list.length
+      ? list.map((p) => {
+          const rel = relLabel(p.relation);
+          const where = p.venueName ? esc(p.venueName) : esc(p.eventName || "");
+          return `<div class="duo-crew-row">
+            ${avatar(p.user, "av sm")}
+            <div class="grow">
+              <div style="font-weight:600">${esc(p.user && p.user.name || "")}${rel ? ` <span class="sc-rel">${esc(rel)}</span>` : ""}</div>
+              <div class="tiny">${where}${p.note ? " · “" + esc(p.note) + "”" : ""} · ${esc(agoText(p.at))}</div>
+            </div>
+            <button type="button" class="btn sm ghost" data-act="screw-open" data-id="${esc(p.eventId)}">Crew</button>
+          </div>`;
+        }).join("")
+      : `<p class="tiny">No friends or matches are sharing their spot right now. When someone checks in at a show, they'll appear here and on the map.</p>`;
+    const safety = ctx && ctx.safetyCard ? ctx.safetyCard() : "";
+    return `<div class="duo-crew-section">
+        <div class="duo-crew-section-title">Location Sharing &amp; Shows</div>
+        ${showsHtml}
+      </div>
+      <div class="duo-crew-section">
+        <div class="duo-crew-section-title">Find My Crew (${list.length})</div>
+        ${crewHtml}
+      </div>
+      ${safety}`;
   }
   function onUi(e) {
     const t = e.target.closest && e.target.closest("[data-cm]");
@@ -505,7 +548,7 @@
     m.map.on("moveend", drawMarkers);
   }
   function viewHtml() {
-    return ctx.header("Map") + `<div class="cm-slot" id="cm-slot"></div>`;
+    return ctx.header("Map") + `<div class="duo-split duo-crew"><div class="duo-pane duo-pane-left duo-crew-map-pane"><div class="cm-slot" id="cm-slot"></div></div><div class="duo-pane duo-pane-right duo-crew-panel"><div class="duo-pane-scroll" id="cm-duo-panel">${crewPanelHtml()}</div></div></div>`;
   }
   function afterRender() {
     if (S().view !== "app" || S().tab !== "map") { stopTimer(); return; }
@@ -515,6 +558,7 @@
     if (h.parentNode !== slot) slot.appendChild(h);
     drawOverlay();
     mountMap();
+    if (m.map) setTimeout(() => { try { m.map.resize(); } catch (_) {} }, 60);
     if (!m.timer) m.timer = setInterval(() => { if (!document.hidden && S().tab === "map") load(true); }, REFRESH_MS);
   }
   function stopTimer() { if (m.timer) clearInterval(m.timer); m.timer = null; }

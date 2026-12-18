@@ -3205,7 +3205,7 @@
           state.chatMeetPlan = msg.meetPlan;
         }
         toast((msg.from && msg.from.name ? msg.from.name : "Someone") + " picked a meet spot.");
-        if (state.overlay && state.overlay.type === "chat" && isTypingInField()) refreshOpenChat();
+        if (isChatOpen() && isTypingInField()) refreshOpenChat();
         else render();
       } else if (msg.type === "disappear") {
         if (Number(msg.matchId) === Number(state.chatMatchId)) {
@@ -3296,11 +3296,11 @@
   setInterval(() => {
     if (document.hidden || !state.me || !state.overlay) return;
     if (isTypingInField()) return;
-    if (state.overlay.type === "chat" && state.chatWith) {
+    if (isChatOpen() && state.chatWith) {
       if (ws && ws.readyState === 1) return;
       const id = state.chatWith.id;
       api("/api/chats/" + id).then((data) => {
-        if (!state.overlay || state.overlay.type !== "chat" || !state.chatWith || state.chatWith.id !== id) return;
+        if (!isChatOpen() || !state.chatWith || state.chatWith.id !== id) return;
         const ids = (data.messages || []).map((m) => m.id).join(",");
         const cur = state.chat.map((m) => m.id).join(",");
         if (ids !== cur || Boolean(data.disappear) !== Boolean(state.chatDisappear)) {
@@ -6754,6 +6754,70 @@
     return liveEvents(person.upcomingShows || []).some((e) => ids.has(String(e.id)) || ids.has(String(e.eventKey || "")))
       || liveSharedEvents(person).some((e) => ids.has(String(e.id)) || ids.has(String(e.eventKey || "")));
   }
+
+  function isDuoLayout() {
+    if (typeof window === "undefined" || !window.matchMedia) return false;
+    return window.matchMedia("(min-width: 660px), (horizontal-viewport-segments: 2)").matches;
+  }
+  function isChatOpen() {
+    if (state.overlay && state.overlay.type === "chat") return true;
+    return Boolean(state.view === "app" && state.tab === "matches" && !state.overlay && isDuoLayout() && state.chatWith);
+  }
+  function activeEventDetailId() {
+    if (state.overlay && state.overlay.type === "event") return state.overlay.id;
+    if (state.view === "app" && state.tab === "events" && !state.overlay && isDuoLayout() && state.duoSelectedEventId) return state.duoSelectedEventId;
+    return null;
+  }
+  function loadDuoEventDetails(id) {
+    if (!id || state.duoLoadingEventId === String(id)) return;
+    state.duoLoadingEventId = String(id);
+    Promise.all([
+      loadEventPosts(id),
+      loadEventSets(id),
+      (window.KandiShowFriends && findEvent(id)) ? KandiShowFriends.loadForEvent(findEvent(id)) : null,
+    ]).then(() => {
+      if (String(state.duoSelectedEventId) === String(id) && state.tab === "events" && !state.overlay) render();
+    }).catch(() => {});
+  }
+  function openDuoDefaultChat(id) {
+    if (!id || state.duoAutoChatId === String(id)) return;
+    state.duoAutoChatId = String(id);
+    const m = state.matches.find((x) => String(x.user.id) === String(id));
+    if (!m) return;
+    state.chatWith = m.user;
+    api("/api/chats/" + id).then((data) => {
+      if (!state.chatWith || String(state.chatWith.id) !== String(id)) return;
+      state.chat = data.messages || [];
+      state.chatShared = data.sharedEvents || m.sharedEvents || [];
+      state.chatMeetPlan = data.meetPlan || m.meetPlan || null;
+      state.chatMatchId = data.matchId || m.matchId || null;
+      state.chatDisappear = Boolean(data.disappear);
+      state.chatSheet = null;
+      state.chatLightbox = null;
+      if (state.tab === "matches" && !state.overlay && isDuoLayout()) {
+        render(); scrollChatToEnd(); markChatRead(id);
+      }
+    }).catch(() => {});
+  }
+  if (typeof window !== "undefined" && window.matchMedia) {
+    try {
+      const duoMq = window.matchMedia("(min-width: 660px), (horizontal-viewport-segments: 2)");
+      const onDuoChange = () => {
+        if (state.view !== "app") return;
+        if (duoMq.matches) {
+          if (state.tab === "matches" && state.overlay && state.overlay.type === "chat") state.overlay = null;
+          if (state.tab === "events" && state.overlay && state.overlay.type === "event") {
+            state.duoSelectedEventId = state.overlay.id;
+            state.overlay = null;
+          }
+        }
+        render();
+      };
+      if (duoMq.addEventListener) duoMq.addEventListener("change", onDuoChange);
+      else if (duoMq.addListener) duoMq.addListener(onDuoChange);
+    } catch (_) {}
+  }
+
   function viewDiscover() {
     const p = (state.feed || []).find((person) => personMatchesLiveEventFilter(person));
     const likePill = hidePurchases()
@@ -6817,7 +6881,66 @@
       ${upcomingBlock(shows, { hidden: showsHidden })}
       ${v2 && !p.isDemo ? "" : `<div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>`}
       <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
-    return header("Raveheart", right) + `<div class="scroll">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${showingLineHtml()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
+    if (isDuoLayout()) {
+      if (state.duoPhotoForId !== p.id) { state.duoPhotoForId = p.id; state.duoPhotoIdx = 0; }
+      const pCount = photos.length;
+      const pIdx = pCount ? ((state.duoPhotoIdx || 0) % pCount + pCount) % pCount : 0;
+      const activePh = pCount ? photos[pIdx] : null;
+      const viewI = activePh ? viewerIndexFor(p, activePh) : -1;
+      const dotsHtml = pCount > 1
+        ? `<div class="duo-photo-dots">${photos.map((_, idx) => `<span class="duo-photo-dot${idx === pIdx ? " on" : ""}"></span>`).join("")}</div>`
+        : "";
+      const verifiedBadge = (p.verified || p.selfieVerified) ? `<div class="duo-photo-badge">✓ Verified</div>` : "";
+      const stageMedia = activePh && activePh.type === "file" && activePh.url
+        ? `<div class="duo-photo-img" style="background-image:url('${esc(mediaUrl(activePh.url, 1280))}')"></div>`
+        : (activePh
+          ? `<div class="duo-photo-img" style="background:${esc(activePh.gradient || "#111111")};display:flex;align-items:center;justify-content:center"><div class="emoji" style="font-size:108px">${activePh.emoji || "💫"}</div></div>`
+          : `<div class="duo-photo-img" style="background:linear-gradient(160deg,#111,#ff5c00);display:flex;align-items:center;justify-content:center"><div class="emoji" style="font-size:108px">${esc(initialOf(p))}</div></div>`);
+      const captionHtml = activePh && activePh.caption ? `<div class="duo-photo-caption">${esc(activePh.caption)}</div>` : "";
+      const navBtns = pCount > 1
+        ? `<button type="button" class="duo-photo-tap prev" data-act="duo-photo-prev" aria-label="Previous photo"><span>‹</span></button>
+           <button type="button" class="duo-photo-tap next" data-act="duo-photo-next" aria-label="Next photo"><span>›</span></button>`
+        : "";
+      const zoomBtn = viewI >= 0
+        ? `<button type="button" class="duo-photo-zoom" data-act="photo-view" data-src="discover" data-id="${viewI}">${pCount > 1 ? `${pIdx + 1}/${pCount} · Fullscreen` : "Fullscreen"}</button>`
+        : "";
+      const rightParts = [];
+      prompts.forEach((pr) => rightParts.push(promptEl(p, pr)));
+      if (myArtists(p).length) rightParts.push(discoverArtists(p));
+      dv.forEach((v, i) => rightParts.push(videoTileHtml(v, "d" + p.id + "-v" + i, { big: false })));
+      rightParts.push(`<div class="meta-card"><div class="chips" style="margin:0 0 8px">${discoChips.join("")}</div>
+        ${socialLinksHtml(p, { compact: true })}
+        ${p.favoriteFestival ? `<div class="tiny" style="margin-top:6px">Favorite show: ${esc(p.favoriteFestival)}</div>` : ""}
+        ${crewBadgesHtml(p.id)}
+        ${upcomingBlock(shows, { hidden: showsHidden })}
+        ${v2 && !p.isDemo ? "" : `<div class="tiny" style="margin-top:10px">${p.isDemo ? "Example / demo profile" : "Member on Raveheart"}</div>`}
+        <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-act="open-profile" data-id="${p.id}">View posts &amp; profile</button></div></div>`);
+      return header("Raveheart", right) + `<div class="duo-split duo-discover">
+        <div class="duo-pane duo-pane-left duo-discover-media">
+          <div class="duo-photo-stage">${dotsHtml}${verifiedBadge}${stageMedia}${navBtns}${captionHtml}${zoomBtn}</div>
+        </div>
+        <div class="duo-pane duo-pane-right duo-discover-info">
+          <div class="duo-discover-controls">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${showingLineHtml()}${sameBar}${genreBar}</div>
+          <div class="duo-pane-scroll">
+            <div class="duo-discover-head">
+              <div class="nm">${personName(p)}</div>
+              ${genreRow(p, { compact: true, max: 4 })}
+              ${p.sharedEventChip ? `<div class="meet-chip" style="margin-top:6px">${esc(p.sharedEventChip)}</div>` : ""}
+              ${p.sharedSetChip ? `<div class="meet-chip" style="margin-top:6px">${esc(p.sharedSetChip)}</div>` : ""}
+              ${p.sharedGenreChip ? `<div class="meet-chip genre-share" style="margin-top:6px">${esc(p.sharedGenreChip)}</div>` : ""}
+            </div>
+            <div class="stack" style="padding:0 0 12px">${rightParts.join("")}</div>
+          </div>
+          <div class="duo-disco-actions">
+            ${v2 ? `<button type="button" class="round mini" data-act="rewind" aria-label="Rewind last pass">↺</button>` : ""}
+            <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
+            <button type="button" class="round like" data-act="want-like" data-id="${p.id}" aria-label="${esc((meetCopy().likeButtonLabel && meetCopy().likeButtonLabel(mode, p.name)) || (mode === "friends" ? "Add friend" : ("Like " + p.name)))}">${mode === "friends" ? "✓" : "♥"}</button>
+            ${v2 ? `<button type="button" class="round mini more-btn" data-act="report" data-id="${p.id}" aria-label="Report or block">⋯</button>` : ""}
+          </div>
+        </div>
+      </div>`;
+    }
+        return header("Raveheart", right) + `<div class="scroll">${v2 ? oneNudgeHtml() : dobBannerHtml() + emailNudgeHtml() + selfieBannerHtml()}${discoverModeBar()}${showingLineHtml()}${sameBar}${genreBar}<div class="stack" style="padding-top:4px">${parts.join("")}</div></div>
       <div class="float-actions disco-actions">
         ${v2 ? `<button type="button" class="round mini" data-act="rewind" aria-label="Rewind last pass">↺</button>` : ""}
         <button type="button" class="round pass" data-act="pass" data-id="${p.id}" aria-label="Pass on ${esc(p.name)}">✕</button>
@@ -6973,15 +7096,63 @@
       upsell: hidePurchases() || isVip() ? "" : `<button class="btn link-btn" style="margin-top:4px" data-act="paywall" data-reason="priority">Priority at shows with VIP</button>`,
     });
   }
+  function renderEventDetailBody(e) {
+    return `<div class="photo" style="background:${esc(e.color)};height:180px">${e.imageUrl ? `<img src="${esc(e.imageUrl)}" alt="" style="width:100%;height:100%;object-fit:cover" loading="lazy" decoding="async">` : `<div class="emoji">${e.emoji}</div>`}</div>
+      <p class="event-updated" style="margin:12px 0 6px">${e.category === "rave" ? "Rave / EDM" : "Concert"}${e.ageLimit ? " · " + esc(e.ageLimit) : ""}</p>
+      ${eventIsOver(e) ? `<div class="notice" style="margin:10px 0">This show has ended. It no longer appears in Events, Discover, or show pickers.</div>` : ""}
+      <div class="event-detail-row"><div class="label" style="margin:0">Date &amp; time</div><div class="muted">${esc(eventWhen(e))}</div></div>
+      ${state.me && state.me.isAdmin ? `<div class="suggest-set" style="margin:12px 0"><div class="label" style="margin:0 0 6px">Show end time</div>
+        <p class="tiny">When this time passes, the show comes off every list. Leave blank for the default (start + 8 hours, or 6 AM the next morning for time-TBA shows).</p>
+        <div class="row" style="margin-top:8px;gap:8px"><input type="datetime-local" data-field="adminEndsAt" value="${esc(denverLocalInput(e.endsAt || ""))}" />
+          <button type="button" class="btn sm primary" data-act="admin-save-ends" data-id="${esc(e.id)}">Save</button></div>
+        ${e.overAt ? `<p class="tiny" style="margin-top:6px">Comes off lists at ${esc(eventWhen({ startsAt: e.overAt, date: "", timeTba: false }))}${e.endsAt ? "" : " (default)"}.</p>` : ""}
+      </div>` : ""}
+      <div class="event-detail-row"><div class="label" style="margin:0">Venue</div><div class="muted">${esc(e.venue || "Venue TBA")}${e.city ? " · " + esc(e.city) : ""}</div></div>
+      <div class="event-detail-row"><div class="label" style="margin:0">Address</div><div>${eventAddressLine(e)}</div></div>
+      <div class="event-detail-row"><div class="label" style="margin:0">Tickets</div><div>${eventTicketLine(e)}</div></div>
+      ${(e.artists || []).length ? `<div class="tiny" style="margin-top:6px">${e.artists.map(esc).join(" · ")}</div>` : ""}
+      ${lineupBox(e)}
+      ${eventActions(e)}
+      ${rsvpToggles(e)}
+      ${SC ? SC.eventEntryHtml(e) : ""}
+      ${e.imOpenToMeet ? `<div class="meet-note-box"><div class="tiny" style="margin-bottom:8px">Your meetup note</div>
+        <div class="chips">${["down to rail", "looking for a crew", "date"].map((n) =>
+          `<button type="button" class="chip${(e.meetNote || "") === n ? " on" : ""}" data-act="meet-note" data-id="${esc(e.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+        <div class="row" style="margin-top:8px;gap:8px"><input data-field="meetNote" aria-label="Meetup note" placeholder="Or write your own (e.g. down to rail)" value="${esc(state.drafts.meetNote != null && state.drafts.meetNote !== "" ? state.drafts.meetNote : (e.meetNote || ""))}" />
+        <button type="button" class="btn sm primary" data-act="save-meet-note" data-id="${esc(e.id)}">Save</button></div></div>` : ""}
+      ${hidePurchases() ? "" : (!isVip() ? `<button class="btn ghost" style="margin-bottom:12px" data-act="paywall" data-reason="priority">Get priority at events with Raveheart VIP</button>` : `<div class="notice ok" style="margin-bottom:12px">Raveheart VIP priority is on.</div>`)}
+      <div class="row" style="margin:6px 0 8px"><div class="label grow" style="margin:0">Photos from this show</div>
+        <button class="btn sm primary" data-act="open-composer" data-event="${esc(e.id)}">📷 Add photos</button></div>
+      ${(state.eventPosts && state.eventPosts.id === e.id)
+        ? ((state.eventPosts.posts || []).length
+          ? `<div class="post-grid" style="margin-bottom:16px">${state.eventPosts.posts.map((post) => post.photoUrl
+              ? `<button ${lazyBg(post.photoUrl, 320)} data-act="open-post" data-id="${post.id}" aria-label="Photo by ${esc(post.author.name)}">${(post.photoUrls || []).length > 1 ? `<span class="multi">▣ ${post.photoUrls.length}</span>` : ""}</button>`
+              : `<button data-act="open-post" data-id="${post.id}"><span class="txt">${esc((post.caption || "").slice(0, 80))}</span></button>`).join("")}</div>`
+          : `<p class="tiny" style="margin-bottom:16px">No photos yet. Going? Be the first to share the vibe.</p>`)
+        : `<p class="tiny" style="margin-bottom:16px"><span class="spin"></span> Loading photos…</p>`}
+      ${goingSectionHtml(e, false)}
+      <button type="button" class="btn ghost" style="margin-top:8px" data-act="open-safety" data-id="${esc(e.id)}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
+      <button type="button" class="btn primary" style="margin-top:8px" data-act="open-live" data-id="${e.id}">Open at-the-show live mode</button>`;
+  }
   function viewEvents() {
     const liveBtn = `<button class="btn sm ${state.live.on ? "primary" : "ghost"}" data-act="open-live">${state.live.on ? "Live · on" : "At the show"}</button>`;
     const cat = state.eventCategory || "all";
     const list = liveEvents(state.events).filter((e) => cat === "all" || e.category === cat);
     const updated = formatUpdatedAgo(state.eventsUpdatedAt);
     if (navV2()) return viewShowsV2(list, cat, liveBtn);
-    let html = header("Events", liveBtn) + `<div class="scroll pad">`;
-    if (updated) html += `<p class="event-updated">${esc(updated)}</p>`;
-    html += `<div class="seg event-cats" style="margin-bottom:12px">
+    const duo = isDuoLayout();
+    const selected = duo ? (list.find((e) => String(e.id) === String(state.duoSelectedEventId)) || list[0] || null) : null;
+    if (duo && selected) {
+      if (String(state.duoSelectedEventId) !== String(selected.id)) {
+        state.duoSelectedEventId = selected.id;
+        loadDuoEventDetails(selected.id);
+      } else if (!state.eventPosts || String(state.eventPosts.id) !== String(selected.id)) {
+        loadDuoEventDetails(selected.id);
+      }
+    }
+    let listHtml = "";
+    if (updated) listHtml += `<p class="event-updated">${esc(updated)}</p>`;
+    listHtml += `<div class="seg event-cats" style="margin-bottom:12px">
         <button class="${cat === "all" ? "on" : ""}" data-act="event-cat" data-id="all">All</button>
         <button class="${cat === "rave" ? "on" : ""}" data-act="event-cat" data-id="rave">Raves &amp; EDM</button>
         <button class="${cat === "concert" ? "on" : ""}" data-act="event-cat" data-id="concert">Concerts</button>
@@ -6990,7 +7161,7 @@
       ${safetyEventsCard()}
       <div class="label">Shows I'm going to</div>${showPickerField("events")}<div style="height:14px"></div>`;
     if (!list.length) {
-      html += `<div class="empty"><p>No upcoming ${cat === "rave" ? "raves" : cat === "concert" ? "concerts" : "shows"} in this list yet. Check back soon — we refresh every hour.</p></div>`;
+      listHtml += `<div class="empty"><p>No upcoming ${cat === "rave" ? "raves" : cat === "concert" ? "concerts" : "shows"} in this list yet. Check back soon — we refresh every hour.</p></div>`;
     }
     list.forEach((e) => {
       const goingN = e.goingCount != null ? e.goingCount : (e.going || []).length;
@@ -7000,7 +7171,8 @@
       if (e.ageLimit) bits.push(esc(e.ageLimit));
       if ((e.genres || []).length) bits.push(e.genres.map(esc).join(", "));
       else if (e.category) bits.push(e.category === "rave" ? "Rave / EDM" : "Concert");
-      html += `<div class="event" style="margin-bottom:10px">
+      const isActive = duo && selected && String(selected.id) === String(e.id);
+      listHtml += `<div class="event${isActive ? " duo-active" : ""}" style="margin-bottom:10px">
         <button type="button" class="event-main" data-act="event" data-id="${esc(e.id)}">
           <div class="thumb" style="background:${esc(e.color || "#1a0a00")}">${eventThumb(e)}</div>
           <div class="grow"><div style="font-weight:600">${esc(e.name)} ${e.imGoing ? `<span class="chip soft">You're going</span>` : ""}${e.imOpenToMeet ? `<span class="chip soft">Open to meet</span>` : ""}</div>
@@ -7009,34 +7181,117 @@
           <div class="tiny going-line" style="margin-top:6px">${avatarStack(e.going)}<span>${bits.join(" · ")}</span></div>
           ${(e.sets || []).some((s) => s.imCatching) ? `<div class="tiny" style="margin-top:4px">You're catching some sets</div>` : ""}</div>
         </button>
-        ${lineupBox(e)}
-        ${rsvpToggles(e)}
-        <div class="event-facts">
-          ${eventAddressLine(e)}
-          ${eventTicketLine(e)}
-        </div>
-        ${eventActions(e)}
+        ${duo ? "" : `${lineupBox(e)}${rsvpToggles(e)}<div class="event-facts">${eventAddressLine(e)}${eventTicketLine(e)}</div>${eventActions(e)}`}
       </div>`;
     });
-    return html + "</div>";
+    if (duo) {
+      const rightHtml = selected
+        ? `<div class="duo-show-hero-title">${esc(selected.name)}</div>${renderEventDetailBody(selected)}`
+        : `<div class="duo-empty-pane"><div style="font-size:36px">🎶</div><h3>Select a show</h3><p class="tiny">Tap any upcoming show on the left to see who's going, lineup times, RSVP, and Find My Crew.</p></div>`;
+      return header("Events", liveBtn) + `<div class="duo-split duo-shows">
+        <div class="duo-pane duo-pane-left duo-shows-list"><div class="duo-pane-scroll">${listHtml}</div></div>
+        <div class="duo-pane duo-pane-right duo-shows-detail"><div class="duo-pane-scroll">${rightHtml}</div></div>
+      </div>`;
+    }
+    return header("Events", liveBtn) + `<div class="scroll pad">${listHtml}</div>`;
   }
 
+  function renderChatThreadHtml(opts) {
+    const inline = Boolean(opts && opts.inline);
+    const p = state.chatWith;
+    if (!p) return "";
+    const rec = voiceRec.status === "recording";
+    const attach = state.chatSheet === "attach";
+    const ghostOn = Boolean(state.chatDisappear);
+    let bar;
+    if (rec) {
+      bar = `<div class="chat-bar recording${voiceRec.cancel ? " cancel" : ""}">
+        <span class="rec-dot"></span>
+        <span class="rec-time">${esc(formatDur(Math.min(60, Math.floor((Date.now() - voiceRec.startedAt) / 1000))))}</span>
+        <span class="voice-wave"></span>
+        <span class="rec-hint">${voiceRec.mode === "tap" ? "Tap the mic to send" : "Slide up to cancel"}</span>
+        <button type="button" class="icon-btn mic-btn hot" data-act="hold-mic" aria-label="Stop recording">●</button>
+      </div>`;
+    } else {
+      bar = `<div class="chat-composer-wrap">
+        ${messagingSelfieHintHtml()}
+        ${attach ? `<div class="attach-menu">
+          <button type="button" data-act="pick-chat-photo">Photo library</button>
+          <button type="button" data-act="pick-chat-camera">Take a photo</button>
+          <button type="button" data-act="pick-chat-video">Video</button>
+          <button type="button" data-act="open-chat-music">Music link</button>
+        </div>` : ""}
+        <div class="chat-bar">
+          <button type="button" class="icon-btn" data-act="chat-attach" aria-label="Attach" aria-expanded="${attach}">＋</button>
+          <input data-field="chat" aria-label="Message" enterkeyhint="send" autocomplete="off" placeholder="Say something..." value="${esc(state.drafts.chat)}" />
+          <button type="button" class="icon-btn mic-btn" data-act="hold-mic" aria-label="Voice message">🎙</button>
+          <button class="btn sm primary" data-act="send-chat">Send</button>
+        </div>
+        <input class="chat-file" type="file" accept="image/*" data-act-file="chat-photo" />
+        <input class="chat-file" type="file" accept="image/*" capture="environment" data-act-file="chat-camera" />
+        <input class="chat-file" type="file" accept="video/*,video/mp4,video/quicktime" data-act-file="chat-video" />
+      </div>`;
+    }
+    const musicSheet = state.chatSheet === "music" ? `<div class="sheet-bg" data-act="close-chat-sheet"><div class="sheet" data-stop="1"><div class="grab"></div>
+      <h2 class="h2" style="font-size:22px">Share music</h2>
+      <p class="sub">Paste a Spotify, SoundCloud, or Apple Music link.</p>
+      <input data-field="musicUrl" placeholder="https://open.spotify.com/track/..." value="${esc(state.drafts.musicUrl || "")}" style="margin-top:12px" />
+      <button class="btn primary" style="margin-top:12px" data-act="send-chat-music">Send</button>
+    </div></div>` : "";
+    const disappearSheet = state.chatSheet === "disappear" ? `<div class="sheet-bg" data-act="close-chat-sheet"><div class="sheet" data-stop="1"><div class="grab"></div>
+      <h2 class="h2" style="font-size:22px">Disappearing messages</h2>
+      <p class="sub">When this is on, messages disappear for both of you after they're opened — about 10 seconds later, or as soon as they leave the chat. Screenshots are still possible.</p>
+      <div class="row" style="margin-top:16px;align-items:center"><div class="grow"><strong>Disappear after opening</strong></div>
+      <button type="button" class="toggle${ghostOn ? " on" : ""}" data-act="toggle-disappear" aria-pressed="${ghostOn}" aria-label="Disappearing messages"><i></i></button></div>
+    </div></div>` : "";
+    const lite = state.chatLightbox ? `<div class="media-lite"><div class="header"><div class="left"><button class="icon-btn" data-act="close-lightbox" aria-label="Close">✕</button></div></div>
+      ${state.chatLightbox.type === "video"
+        ? `<video src="${esc(state.chatLightbox.url)}" ${state.chatLightbox.poster ? `poster="${esc(state.chatLightbox.poster)}"` : ""} playsinline webkit-playsinline controls autoplay></video>`
+        : `<img src="${esc(state.chatLightbox.url)}" alt="">`}
+    </div>` : "";
+    return `<div class="${inline ? "duo-chat-inline" : "overlay chat-overlay"}">
+      <div class="header"><div class="left">${inline ? "" : `<button class="icon-btn" data-act="close" aria-label="Back">‹</button>`}
+      <div class="chat-head"><button type="button" class="chat-head-btn" data-act="open-profile" data-id="${p.id}" aria-label="View ${esc(p.name)}'s profile">${personAvatar(p, "av chat")}<div style="text-align:left"><div class="nm">${esc(p.name)}</div>${(matchForUser(p.id) && matchKindLabel(matchForUser(p.id).matchKind)) ? `<div class="tiny">${esc(matchKindLabel(matchForUser(p.id).matchKind))}${state.chatShared && state.chatShared[0] ? " · Both going to " + esc(state.chatShared[0].name) : ""}</div>` : (state.chatShared && state.chatShared[0] ? `<div class="tiny">Both going to ${esc(state.chatShared[0].name)}</div>` : `<div class="tiny">View profile</div>`)}</div></button>${genreRow(p, { compact: true, max: 2 })}</div></div>
+      <div class="right">
+        <button type="button" class="icon-btn ghost-btn${ghostOn ? " on" : ""}" data-act="open-disappear" aria-label="Disappearing messages" aria-pressed="${ghostOn}" title="Disappearing messages">👻</button>
+        <button class="icon-btn" data-act="chat-menu" data-id="${p.id}" aria-label="More options">⋯</button>
+      </div></div>
+      ${bothGoingLine(state.chatShared, state.chatMeetPlan)}
+      <div class="chat-quick" style="padding:0 16px 8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>${state.chatShared && state.chatShared.length ? `<button type="button" class="btn sm ghost" data-act="pick-meet" data-id="${p.id}">${state.chatMeetPlan && (state.chatMeetPlan.spot || state.chatMeetPlan.time) ? "Edit meet spot" : "Pick a meet spot"}</button>` : ""}</div>
+      ${ghostOn ? `<div class="tiny" style="text-align:center;padding:0 16px 8px;color:var(--muted)">Disappearing messages are on. Screenshots are still possible.</div>` : ""}
+      <div class="notice warn" style="margin:0 16px 8px">Consent reminder: be direct, accept a no, and don't pressure anyone to meet.</div>
+      <div class="scroll chat-log">${state.chat.map(chatBubble).join("") || chatEmptyHint()}</div>
+      ${bar}${musicSheet}${disappearSheet}${lite}</div>`;
+  }
   function viewMatches() {
-    let html = header("Chats", bellBtn()) + `<div class="scroll pad">`;
-    html += `<button type="button" class="btn sm ghost chats-add" style="margin:0 0 12px;width:100%" data-act="open-invite" data-focus="friends">${kIcon("users")} Add a friend or invite someone to a show</button>`;
-    if (!state.matches.length) return html + `<div class="empty"><div style="font-size:40px;margin-bottom:8px">✉</div><h2 class="h2" style="font-size:22px">${esc((meetCopy().chatsEmptyTitle && meetCopy().chatsEmptyTitle()) || "No chats yet")}</h2><p class="sub">${esc((meetCopy().chatsEmptyBody && meetCopy().chatsEmptyBody()) || "When you and another raver connect, you can chat here. Friends and dates show up in this list.")}</p>
-      <button class="btn primary" style="margin-top:16px" data-act="tab" data-id="discover">Find people in Discover</button>
-      <button class="btn ghost" style="margin-top:8px" data-act="tab" data-id="likes">See who liked you</button></div></div>`;
+    const duo = isDuoLayout();
+    let listHtml = `<button type="button" class="btn sm ghost chats-add" style="margin:0 0 12px;width:100%" data-act="open-invite" data-focus="friends">${kIcon("users")} Add a friend or invite someone to a show</button>`;
+    if (!state.matches.length) {
+      const emptyLeft = listHtml + `<div class="empty"><div style="font-size:40px;margin-bottom:8px">✉</div><h2 class="h2" style="font-size:22px">${esc((meetCopy().chatsEmptyTitle && meetCopy().chatsEmptyTitle()) || "No chats yet")}</h2><p class="sub">${esc((meetCopy().chatsEmptyBody && meetCopy().chatsEmptyBody()) || "When you and another raver connect, you can chat here. Friends and dates show up in this list.")}</p>
+        <button class="btn primary" style="margin-top:16px" data-act="tab" data-id="discover">Find people in Discover</button>
+        <button class="btn ghost" style="margin-top:8px" data-act="tab" data-id="likes">See who liked you</button></div>`;
+      if (duo) {
+        return header("Chats", bellBtn()) + `<div class="duo-split duo-messages">
+          <div class="duo-pane duo-pane-left duo-messages-list"><div class="duo-pane-scroll">${emptyLeft}</div></div>
+          <div class="duo-pane duo-pane-right duo-messages-thread"><div class="duo-empty-pane"><div style="font-size:36px">✉</div><h3>Your active chat</h3><p class="tiny">Once you match or add a friend, your conversation opens right here side-by-side.</p></div></div>
+        </div>`;
+      }
+      return header("Chats", bellBtn()) + `<div class="scroll pad">${emptyLeft}</div>`;
+    }
+    if (duo && (!state.chatWith || !state.matches.some((m) => Number(m.user.id) === Number(state.chatWith.id)))) {
+      openDuoDefaultChat(state.matches[0].user.id);
+    }
     const fresh = state.matches.filter((m) => !m.lastMessage);
     if (fresh.length) {
-      html += `<div class="label">${esc((meetCopy().newChatsLabel && meetCopy().newChatsLabel()) || "New chats")}</div><div class="stories" style="padding:0 0 12px">${fresh.map((m) =>
+      listHtml += `<div class="label">${esc((meetCopy().newChatsLabel && meetCopy().newChatsLabel()) || "New chats")}</div><div class="stories" style="padding:0 0 12px">${fresh.map((m) =>
         `<button class="story" data-act="chat" data-id="${m.user.id}" aria-label="Chat with ${esc(m.user.name)}">${personAvatar(m.user, "av")}<div class="nm">${esc(m.user.name)}</div>${m.matchKind ? `<div class="tiny">${esc(matchKindLabel(m.matchKind))}</div>` : ""}</button>`).join("")}</div>
         <div class="label">Messages</div>`;
     }
     state.matches.forEach((m) => {
       const p = m.user;
       const last = m.lastMessage;
-      html += `<button class="nearby card row" style="margin-bottom:8px;width:100%;text-align:left" data-act="chat" data-id="${p.id}">
+      const isActive = duo && state.chatWith && Number(state.chatWith.id) === Number(p.id);
+      listHtml += `<button class="nearby card row${isActive ? " duo-active" : ""}" style="margin-bottom:8px;width:100%;text-align:left" data-act="chat" data-id="${p.id}">
         ${personAvatar(p, "av sm")}
         <div class="grow"><div style="font-weight:600">${esc(p.name)}${matchKindChip(m)}${state.unreadByUser[p.id] ? ` <span class="unread-pill">${state.unreadByUser[p.id]} new</span>` : ""}</div>${genreRow(p, { compact: true, max: 2, tappable: false })}
         <div class="muted${state.unreadByUser[p.id] ? " unread-text" : ""}">${esc(last ? (Number(last.fromId) === Number(state.me.id) ? "You: " : "") + lastPreview(last) : ((meetCopy().listPreview && meetCopy().listPreview(m.matchKind)) || (isFriendKind(m.matchKind) ? "You're friends now. Say hi." : (m.matchKind === "date" ? "Date match. Say hi." : "You matched. Say hi."))))}</div>
@@ -7044,7 +7299,17 @@
         ${m.sharedSetChip ? `<div class="tiny meet-mini">${esc(m.sharedSetChip)}</div>` : ""}
         ${m.meetPlan && (m.meetPlan.spot || m.meetPlan.time) ? `<div class="tiny meet-mini">Meet: ${esc(m.meetPlan.spot || "")}${m.meetPlan.time ? " at " + esc(m.meetPlan.time) : ""}</div>` : ""}</div></button>`;
     });
-    return html + "</div>";
+    if (duo) {
+      const hasActive = state.chatWith && state.matches.some((m) => Number(m.user.id) === Number(state.chatWith.id));
+      const threadHtml = hasActive
+        ? renderChatThreadHtml({ inline: true })
+        : `<div class="duo-empty-pane"><div style="font-size:36px">✉</div><h3>Select a conversation</h3><p class="tiny">Tap any chat on the left to message side-by-side.</p></div>`;
+      return header("Chats", bellBtn()) + `<div class="duo-split duo-messages">
+        <div class="duo-pane duo-pane-left duo-messages-list"><div class="duo-pane-scroll">${listHtml}</div></div>
+        <div class="duo-pane duo-pane-right duo-messages-thread">${threadHtml}</div>
+      </div>`;
+    }
+    return header("Chats", bellBtn()) + `<div class="scroll pad">${listHtml}</div>`;
   }
 
 
@@ -7905,7 +8170,7 @@
   }
   function syncChatLog(opts) {
     const log = document.querySelector(".chat-log");
-    if (!log || !state.overlay || state.overlay.type !== "chat") return false;
+    if (!log || !isChatOpen()) return false;
     const want = state.chat || [];
     const have = new Map();
     Array.from(log.children).forEach((n) => {
@@ -7941,7 +8206,7 @@
     return true;
   }
   function refreshOpenChat(opts) {
-    if (state.overlay && state.overlay.type === "chat" && document.querySelector(".chat-log") && syncChatLog(opts)) return true;
+    if (isChatOpen() && document.querySelector(".chat-log") && syncChatLog(opts)) return true;
     // Never replace the composer node while the person is typing.
     if (chatComposerFocused()) return false;
     render();
@@ -8038,11 +8303,11 @@
   }
   let readTimer = null;
   function scheduleMarkRead() {
-    if (!state.me || !state.chatWith || !state.overlay || state.overlay.type !== "chat") return;
+    if (!state.me || !state.chatWith || !isChatOpen()) return;
     if (typeof document !== "undefined" && document.hidden) return;
     clearTimeout(readTimer);
     readTimer = setTimeout(() => {
-      if (!state.me || !state.chatWith || !state.overlay || state.overlay.type !== "chat") return;
+      if (!state.me || !state.chatWith || !isChatOpen()) return;
       if (typeof markChatRead === "function") markChatRead(state.chatWith.id);
     }, 250);
   }
@@ -8603,42 +8868,8 @@
       if (!e) return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button></div></div><div class="empty">Couldn't load this event.</div></div>`;
       if (navV2() && KP) return eventPageV2(e);
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Close">✕</button><span style="font-weight:600">${esc(e.name)}</span></div></div>
-        <div class="scroll pad"><div class="photo" style="background:${esc(e.color)};height:180px">${e.imageUrl ? `<img src="${esc(e.imageUrl)}" alt="" style="width:100%;height:100%;object-fit:cover" loading="lazy" decoding="async">` : `<div class="emoji">${e.emoji}</div>`}</div>
-        <p class="event-updated" style="margin:12px 0 6px">${e.category === "rave" ? "Rave / EDM" : "Concert"}${e.ageLimit ? " · " + esc(e.ageLimit) : ""}</p>
-        ${eventIsOver(e) ? `<div class="notice" style="margin:10px 0">This show has ended. It no longer appears in Events, Discover, or show pickers.</div>` : ""}
-        <div class="event-detail-row"><div class="label" style="margin:0">Date &amp; time</div><div class="muted">${esc(eventWhen(e))}</div></div>
-        ${state.me && state.me.isAdmin ? `<div class="suggest-set" style="margin:12px 0"><div class="label" style="margin:0 0 6px">Show end time</div>
-          <p class="tiny">When this time passes, the show comes off every list. Leave blank for the default (start + 8 hours, or 6 AM the next morning for time-TBA shows).</p>
-          <div class="row" style="margin-top:8px;gap:8px"><input type="datetime-local" data-field="adminEndsAt" value="${esc(denverLocalInput(e.endsAt || ""))}" />
-            <button type="button" class="btn sm primary" data-act="admin-save-ends" data-id="${esc(e.id)}">Save</button></div>
-          ${e.overAt ? `<p class="tiny" style="margin-top:6px">Comes off lists at ${esc(eventWhen({ startsAt: e.overAt, date: "", timeTba: false }))}${e.endsAt ? "" : " (default)"}.</p>` : ""}
-        </div>` : ""}
-        <div class="event-detail-row"><div class="label" style="margin:0">Venue</div><div class="muted">${esc(e.venue || "Venue TBA")}${e.city ? " · " + esc(e.city) : ""}</div></div>
-        <div class="event-detail-row"><div class="label" style="margin:0">Address</div><div>${eventAddressLine(e)}</div></div>
-        <div class="event-detail-row"><div class="label" style="margin:0">Tickets</div><div>${eventTicketLine(e)}</div></div>
-        ${(e.artists || []).length ? `<div class="tiny" style="margin-top:6px">${e.artists.map(esc).join(" · ")}</div>` : ""}
-        ${lineupBlock(e)}
-        ${eventActions(e)}
-        ${rsvpToggles(e)}
-        ${SC ? SC.eventEntryHtml(e) : ""}
-        ${e.imOpenToMeet ? `<div class="meet-note-box"><div class="tiny" style="margin-bottom:8px">Your meetup note</div>
-          <div class="chips">${["down to rail", "looking for a crew", "date"].map((n) =>
-            `<button type="button" class="chip${(e.meetNote || "") === n ? " on" : ""}" data-act="meet-note" data-id="${esc(e.id)}" data-t="${esc(n)}">${esc(n)}</button>`).join("")}</div>
-          <div class="row" style="margin-top:8px;gap:8px"><input data-field="meetNote" aria-label="Meetup note" placeholder="Or write your own (e.g. down to rail)" value="${esc(state.drafts.meetNote != null && state.drafts.meetNote !== "" ? state.drafts.meetNote : (e.meetNote || ""))}" />
-          <button type="button" class="btn sm primary" data-act="save-meet-note" data-id="${esc(e.id)}">Save</button></div></div>` : ""}
-        ${hidePurchases() ? "" : (!isVip() ? `<button class="btn ghost" style="margin-bottom:12px" data-act="paywall" data-reason="priority">Get priority at events with Raveheart VIP</button>` : `<div class="notice ok" style="margin-bottom:12px">Raveheart VIP priority is on.</div>`)}
-        <div class="row" style="margin:6px 0 8px"><div class="label grow" style="margin:0">Photos from this show</div>
-          <button class="btn sm primary" data-act="open-composer" data-event="${esc(e.id)}">📷 Add photos</button></div>
-        ${(state.eventPosts && state.eventPosts.id === e.id)
-          ? ((state.eventPosts.posts || []).length
-            ? `<div class="post-grid" style="margin-bottom:16px">${state.eventPosts.posts.map((post) => post.photoUrl
-                ? `<button ${lazyBg(post.photoUrl, 320)} data-act="open-post" data-id="${post.id}" aria-label="Photo by ${esc(post.author.name)}">${(post.photoUrls || []).length > 1 ? `<span class="multi">▣ ${post.photoUrls.length}</span>` : ""}</button>`
-                : `<button data-act="open-post" data-id="${post.id}"><span class="txt">${esc((post.caption || "").slice(0, 80))}</span></button>`).join("")}</div>`
-            : `<p class="tiny" style="margin-bottom:16px">No photos yet. Going? Be the first to share the vibe.</p>`)
-          : `<p class="tiny" style="margin-bottom:16px"><span class="spin"></span> Loading photos…</p>`}
-        ${goingSectionHtml(e, false)}
-        <button type="button" class="btn ghost" style="margin-top:8px" data-act="open-safety" data-id="${esc(e.id)}">${state.safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
-        <button type="button" class="btn primary" style="margin-top:8px" data-act="open-live" data-id="${e.id}">Open at-the-show live mode</button></div></div>`;    }
+        <div class="scroll pad">${renderEventDetailBody(e)}</div></div>`;
+    }
     if (o.type === "live") {
       const options = state.events.filter((e) => e.imGoing).length ? state.events.filter((e) => e.imGoing) : state.events;
       const eid = state.live.eventId || (options[0] && options[0].id);
@@ -8669,70 +8900,7 @@
         `}</div></div>`;
     }
     if (o.type === "chat") {
-      const p = state.chatWith;
-      if (!p) return "";
-      const rec = voiceRec.status === "recording";
-      const attach = state.chatSheet === "attach";
-      const ghostOn = Boolean(state.chatDisappear);
-      let bar;
-      if (rec) {
-        bar = `<div class="chat-bar recording${voiceRec.cancel ? " cancel" : ""}">
-          <span class="rec-dot"></span>
-          <span class="rec-time">${esc(formatDur(Math.min(60, Math.floor((Date.now() - voiceRec.startedAt) / 1000))))}</span>
-          <span class="voice-wave"></span>
-          <span class="rec-hint">${voiceRec.mode === "tap" ? "Tap the mic to send" : "Slide up to cancel"}</span>
-          <button type="button" class="icon-btn mic-btn hot" data-act="hold-mic" aria-label="Stop recording">●</button>
-        </div>`;
-      } else {
-        bar = `<div class="chat-composer-wrap">
-          ${messagingSelfieHintHtml()}
-          ${attach ? `<div class="attach-menu">
-            <button type="button" data-act="pick-chat-photo">Photo library</button>
-            <button type="button" data-act="pick-chat-camera">Take a photo</button>
-            <button type="button" data-act="pick-chat-video">Video</button>
-            <button type="button" data-act="open-chat-music">Music link</button>
-          </div>` : ""}
-          <div class="chat-bar">
-            <button type="button" class="icon-btn" data-act="chat-attach" aria-label="Attach" aria-expanded="${attach}">＋</button>
-            <input data-field="chat" aria-label="Message" enterkeyhint="send" autocomplete="off" placeholder="Say something..." value="${esc(state.drafts.chat)}" />
-            <button type="button" class="icon-btn mic-btn" data-act="hold-mic" aria-label="Voice message">🎙</button>
-            <button class="btn sm primary" data-act="send-chat">Send</button>
-          </div>
-          <input class="chat-file" type="file" accept="image/*" data-act-file="chat-photo" />
-          <input class="chat-file" type="file" accept="image/*" capture="environment" data-act-file="chat-camera" />
-          <input class="chat-file" type="file" accept="video/*,video/mp4,video/quicktime" data-act-file="chat-video" />
-        </div>`;
-      }
-      const musicSheet = state.chatSheet === "music" ? `<div class="sheet-bg" data-act="close-chat-sheet"><div class="sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Share music</h2>
-        <p class="sub">Paste a Spotify, SoundCloud, or Apple Music link.</p>
-        <input data-field="musicUrl" placeholder="https://open.spotify.com/track/..." value="${esc(state.drafts.musicUrl || "")}" style="margin-top:12px" />
-        <button class="btn primary" style="margin-top:12px" data-act="send-chat-music">Send</button>
-      </div></div>` : "";
-      const disappearSheet = state.chatSheet === "disappear" ? `<div class="sheet-bg" data-act="close-chat-sheet"><div class="sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Disappearing messages</h2>
-        <p class="sub">When this is on, messages disappear for both of you after they're opened — about 10 seconds later, or as soon as they leave the chat. Screenshots are still possible.</p>
-        <div class="row" style="margin-top:16px;align-items:center"><div class="grow"><strong>Disappear after opening</strong></div>
-        <button type="button" class="toggle${ghostOn ? " on" : ""}" data-act="toggle-disappear" aria-pressed="${ghostOn}" aria-label="Disappearing messages"><i></i></button></div>
-      </div></div>` : "";
-      const lite = state.chatLightbox ? `<div class="media-lite"><div class="header"><div class="left"><button class="icon-btn" data-act="close-lightbox" aria-label="Close">✕</button></div></div>
-        ${state.chatLightbox.type === "video"
-          ? `<video src="${esc(state.chatLightbox.url)}" ${state.chatLightbox.poster ? `poster="${esc(state.chatLightbox.poster)}"` : ""} playsinline webkit-playsinline controls autoplay></video>`
-          : `<img src="${esc(state.chatLightbox.url)}" alt="">`}
-      </div>` : "";
-      return `<div class="overlay chat-overlay">
-        <div class="header"><div class="left"><button class="icon-btn" data-act="close" aria-label="Back">‹</button>
-        <div class="chat-head"><button type="button" class="chat-head-btn" data-act="open-profile" data-id="${p.id}" aria-label="View ${esc(p.name)}'s profile">${personAvatar(p, "av chat")}<div style="text-align:left"><div class="nm">${esc(p.name)}</div>${(matchForUser(p.id) && matchKindLabel(matchForUser(p.id).matchKind)) ? `<div class="tiny">${esc(matchKindLabel(matchForUser(p.id).matchKind))}${state.chatShared && state.chatShared[0] ? " · Both going to " + esc(state.chatShared[0].name) : ""}</div>` : (state.chatShared && state.chatShared[0] ? `<div class="tiny">Both going to ${esc(state.chatShared[0].name)}</div>` : `<div class="tiny">View profile</div>`)}</div></button>${genreRow(p, { compact: true, max: 2 })}</div></div>
-        <div class="right">
-          <button type="button" class="icon-btn ghost-btn${ghostOn ? " on" : ""}" data-act="open-disappear" aria-label="Disappearing messages" aria-pressed="${ghostOn}" title="Disappearing messages">👻</button>
-          <button class="icon-btn" data-act="chat-menu" data-id="${p.id}" aria-label="More options">⋯</button>
-        </div></div>
-        ${bothGoingLine(state.chatShared, state.chatMeetPlan)}
-        <div class="chat-quick" style="padding:0 16px 8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="invite-person-show" data-id="${p.id}">Invite to a show</button>${state.chatShared && state.chatShared.length ? `<button type="button" class="btn sm ghost" data-act="pick-meet" data-id="${p.id}">${state.chatMeetPlan && (state.chatMeetPlan.spot || state.chatMeetPlan.time) ? "Edit meet spot" : "Pick a meet spot"}</button>` : ""}</div>
-        ${ghostOn ? `<div class="tiny" style="text-align:center;padding:0 16px 8px;color:var(--muted)">Disappearing messages are on. Screenshots are still possible.</div>` : ""}
-        <div class="notice warn" style="margin:0 16px 8px">Consent reminder: be direct, accept a no, and don't pressure anyone to meet.</div>
-        <div class="scroll chat-log">${state.chat.map(chatBubble).join("") || chatEmptyHint()}</div>
-        ${bar}${musicSheet}${disappearSheet}${lite}</div>`;
+      return renderChatThreadHtml({ inline: false });
     }
     if (o.type === "notifs") {
       const list = state.notifs || [];
@@ -9135,7 +9303,7 @@
   let renderFailures = 0;
   // Never leave the screen stuck: if drawing fails, drop whatever sheet or overlay was open and draw again.
   function render() {
-    if (chatComposerFocused() && state.view === "app" && state.overlay && state.overlay.type === "chat") {
+    if (chatComposerFocused() && state.view === "app" && isChatOpen()) {
       refreshOpenChat();
       return;
     }
@@ -9269,7 +9437,7 @@
   if (SC) SC.init({ state, api, render: () => render(), toast, esc, personAvatar, loadReferral });
   // Find My Crew map tab (public/crew-map.js). Only shown when the server reports v2.
   const CM = window.KandiCrewMap || null;
-  if (CM) CM.init({ state, api, render: () => render(), esc, personAvatar, header: (t, r) => header(t, r) });
+  if (CM) CM.init({ state, api, render: () => render(), esc, personAvatar, header: (t, r) => header(t, r), safetyCard: () => safetyEventsCard() });
   // Nav v2 polish (public/nav-polish.js): show-night card, ticker, show hero, motion, haptics. v2 only.
   const KP = window.KandiPolish || null;
   if (KP) KP.init({ state, esc, personAvatar, navV2: () => navV2(), eventIsOver: (e) => eventIsOver(e), crewEnabled: () => Boolean(CM && CM.enabled()), SC });
@@ -11250,9 +11418,27 @@
         const data = await api("/api/subscribe/cancel", { method: "POST", body: {} });
         state.me = data.user; render(); return;
       }
+      if (act === "duo-photo-prev" || act === "duo-photo-next") {
+        const p = (state.feed || []).find((person) => personMatchesLiveEventFilter(person));
+        const n = (p && p.photos && p.photos.length) || 0;
+        if (n > 1) {
+          state.duoPhotoForId = p.id;
+          state.duoPhotoIdx = ((state.duoPhotoIdx || 0) + (act === "duo-photo-next" ? 1 : -1) + n) % n;
+          render();
+        }
+        return;
+      }
       if (act === "event") {
         if (!state.events.length) await loadEvents();
         if (!findEvent(id)) await loadEventById(id);
+        if (isDuoLayout() && state.tab === "events" && !state.overlay) {
+          state.duoSelectedEventId = id;
+          state.duoLoadingEventId = String(id);
+          render();
+          await Promise.all([loadEventPosts(id), loadEventSets(id), (window.KandiShowFriends && findEvent(id)) ? KandiShowFriends.loadForEvent(findEvent(id)) : null]);
+          if (String(state.duoSelectedEventId) === String(id) && state.tab === "events" && !state.overlay) render();
+          return;
+        }
         if (state.overlay && state.overlay.type !== "event") state.overlayBack = state.overlay;
         state.overlay = { type: "event", id };
         render();
@@ -11588,7 +11774,11 @@
         state.chatSheet = null;
         state.chatLightbox = null;
         state.drafts.chat = "";
-        state.overlay = { type: "chat", id: Number(id) };
+        if (isDuoLayout() && state.tab === "matches" && !state.overlay) {
+          state.duoAutoChatId = String(id);
+        } else {
+          state.overlay = { type: "chat", id: Number(id) };
+        }
         render(); scrollChatToEnd();
         markChatRead(id);
         return;

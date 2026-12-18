@@ -831,34 +831,40 @@
           ${avatar(p.by, "av sm")}<div class="grow"><strong>${esc(firstName(p.by))} is lost</strong>
           <div class="tiny">${p.note ? "Last at: " + esc(p.note) + " · " : ""}${esc(ago(p.at))}${p.area ? " · at " + esc(p.venueName || "the venue") : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
           ${p.lat != null && !p.area ? `<a class="btn sm primary" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, firstName(p.by)))}" target="_blank" rel="noopener">Find</a>` : ""}</div>`).join("");
-      body = `${alerts}
-        ${isV2() ? shareCardV2(d, ev) : ""}
-        ${spotPicker(d, ev, me)}
-        ${isV2() ? "" : `<div class="sc-card row sc-share">
-          <div class="grow"><div class="sc-name">Share my location</div><div class="tiny">${sharing ? `On · updates every few minutes while this screen is open${meLoc ? " · sent " + esc(ago(meLoc.at)) : ""}` : "Off · approximate GPS, only your crew sees it, deleted after the show"}</div></div>
-          <button class="toggle${sharing ? " on" : ""}" data-act="screw-share-toggle" data-id="${esc(ev.id)}" aria-label="Share my location" aria-pressed="${sharing}"><i></i></button>
-        </div>`}
-        ${myPing
-          ? `<button type="button" class="btn sc-found" data-act="screw-found" data-id="${esc(ev.id)}" data-ping="${esc(myPing.id)}">✓ I found my crew</button><p class="tiny sc-center">Your crew was pinged ${esc(ago(myPing.at))}.</p>`
-          : `<button type="button" class="btn sc-lost" data-act="screw-lost" data-id="${esc(ev.id)}"${d.members.length ? "" : " disabled"}>I'm lost</button><p class="tiny sc-center">${d.members.length ? "Pings everyone in your crew with your note" + (sharing ? " and location" : "") + (isV2() ? ", with a notification" : "") + "." : "Nobody from your crew is here yet."}</p>`}
-        ${isV2() ? venueMap(d) : radar(d)}
-        ${hereHtml(d)}
-        <div class="label" style="margin-top:18px">Your crew here (${d.members.length})</div>
-        ${d.members.length ? d.members.map((m) => memberRow(m, meLoc)).join("") : `<p class="tiny">None of your friends or matches going to this show are in the crew yet. Crews include mutual follows and matches who marked “going.”</p>`}
-        <div class="row" style="margin-top:18px"><div class="label grow" style="margin:0">Meet-up pins</div></div>
-        ${d.pins.length ? d.pins.map((p) => `<div class="sc-pin"><span class="sc-pin-ic">◆</span><div class="grow"><div class="sc-name">${esc(p.label)}</div>
-            <div class="tiny">${p.mine ? "Your pin" : esc(firstName(p.by))} · ${esc(ago(p.at))}${p.area ? (p.lat != null ? " · at the venue" : " · venue area") : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
-            ${p.lat != null && !p.area ? `<a class="btn sm ghost" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, p.label))}" target="_blank" rel="noopener">Map</a>` : ""}
-            ${p.mine ? `<button class="icon-btn" data-act="screw-pin-del" data-id="${esc(ev.id)}" data-pin="${esc(p.id)}" aria-label="Remove pin">✕</button>` : ""}</div>`).join("") : `<p class="tiny">No meet-up spot yet. Drop one so everyone knows where to regroup.</p>`}
-        <div class="sc-card" style="margin-top:8px">
-          <div class="row" style="gap:8px"><input data-field="crewPin" maxlength="40" aria-label="Meet-up spot name" placeholder="Name a meet-up spot" value="${esc(drafts.crewPin || "")}" />
-            <button type="button" class="btn sm primary" data-act="screw-pin-add" data-id="${esc(ev.id)}">Drop pin</button></div>
-          <div class="tiny" style="margin-top:6px">${sharing && meLoc ? "Pins use your current spot." : "Turn on location to pin your exact spot, or just name it."}</div>
+      body = `<div class="sc-duo-split">
+        <div class="sc-duo-map">
+          ${isV2() ? venueMap(d) : radar(d)}
+          ${spotPicker(d, ev, me)}
         </div>
-        <div class="sc-privacy tiny">${isV2()
-          ? `🔒 Notes, pins and I'm lost go to friends and matches going to this show. Your location goes only to the people you chose. Blocking someone hides you from each other. We keep only your latest spot, never a history, and delete everything at ${esc(endsLabel(d.expiresAt))}.`
-          : `🔒 Only friends and matches going to this show see this. Blocking someone hides you from each other. Everything here is deleted at ${esc(endsLabel(d.expiresAt))}.`}</div>
-        <button type="button" class="btn ghost" style="margin-top:12px" data-act="screw-leave" data-id="${esc(ev.id)}">Leave this crew</button>`;
+        <div class="sc-duo-panel">
+          ${alerts}
+          ${isV2() ? shareCardV2(d, ev) : `<div class="sc-card row sc-share">
+            <div class="grow"><div class="sc-name">Share my location</div><div class="tiny">${sharing ? `On · updates every few minutes while this screen is open${meLoc ? " · sent " + esc(ago(meLoc.at)) : ""}` : "Off · approximate GPS, only your crew sees it, deleted after the show"}</div></div>
+            <button class="toggle${sharing ? " on" : ""}" data-act="screw-share-toggle" data-id="${esc(ev.id)}" aria-label="Share my location" aria-pressed="${sharing}"><i></i></button>
+          </div>`}
+          ${myPing
+            ? `<button type="button" class="btn sc-found" data-act="screw-found" data-id="${esc(ev.id)}" data-ping="${esc(myPing.id)}">✓ I found my crew</button><p class="tiny sc-center">Your crew was pinged ${esc(ago(myPing.at))}.</p>`
+            : `<button type="button" class="btn sc-lost" data-act="screw-lost" data-id="${esc(ev.id)}"${d.members.length ? "" : " disabled"}>I'm lost</button><p class="tiny sc-center">${d.members.length ? "Pings everyone in your crew with your note" + (sharing ? " and location" : "") + (isV2() ? ", with a notification" : "") + "." : "Nobody from your crew is here yet."}</p>`}
+          <button type="button" class="btn ghost" style="margin:10px 0 4px" data-act="open-safety" data-id="${esc(ev.id)}">${S().safetyCheck ? "Open Safety Buddy" : "Start Safety Buddy"}</button>
+          ${hereHtml(d)}
+          <div class="label" style="margin-top:18px">Your crew here (${d.members.length})</div>
+          ${d.members.length ? d.members.map((m) => memberRow(m, meLoc)).join("") : `<p class="tiny">None of your friends or matches going to this show are in the crew yet. Crews include mutual follows and matches who marked “going.”</p>`}
+          <div class="row" style="margin-top:18px"><div class="label grow" style="margin:0">Meet-up pins</div></div>
+          ${d.pins.length ? d.pins.map((p) => `<div class="sc-pin"><span class="sc-pin-ic">◆</span><div class="grow"><div class="sc-name">${esc(p.label)}</div>
+              <div class="tiny">${p.mine ? "Your pin" : esc(firstName(p.by))} · ${esc(ago(p.at))}${p.area ? (p.lat != null ? " · at the venue" : " · venue area") : (p.lat != null && meLoc ? " · " + esc(away(meLoc, { lat: p.lat, lng: p.lng })) : "")}</div></div>
+              ${p.lat != null && !p.area ? `<a class="btn sm ghost" href="${esc(mapsUrl({ lat: p.lat, lng: p.lng }, p.label))}" target="_blank" rel="noopener">Map</a>` : ""}
+              ${p.mine ? `<button class="icon-btn" data-act="screw-pin-del" data-id="${esc(ev.id)}" data-pin="${esc(p.id)}" aria-label="Remove pin">✕</button>` : ""}</div>`).join("") : `<p class="tiny">No meet-up spot yet. Drop one so everyone knows where to regroup.</p>`}
+          <div class="sc-card" style="margin-top:8px">
+            <div class="row" style="gap:8px"><input data-field="crewPin" maxlength="40" aria-label="Meet-up spot name" placeholder="Name a meet-up spot" value="${esc(drafts.crewPin || "")}" />
+              <button type="button" class="btn sm primary" data-act="screw-pin-add" data-id="${esc(ev.id)}">Drop pin</button></div>
+            <div class="tiny" style="margin-top:6px">${sharing && meLoc ? "Pins use your current spot." : "Turn on location to pin your exact spot, or just name it."}</div>
+          </div>
+          <div class="sc-privacy tiny">${isV2()
+            ? `🔒 Notes, pins and I'm lost go to friends and matches going to this show. Your location goes only to the people you chose. Blocking someone hides you from each other. We keep only your latest spot, never a history, and delete everything at ${esc(endsLabel(d.expiresAt))}.`
+            : `🔒 Only friends and matches going to this show see this. Blocking someone hides you from each other. Everything here is deleted at ${esc(endsLabel(d.expiresAt))}.`}</div>
+          <button type="button" class="btn ghost" style="margin-top:12px" data-act="screw-leave" data-id="${esc(ev.id)}">Leave this crew</button>
+        </div>
+      </div>`;
     }
     return `<div class="overlay top-pad sc">${head("")}<div class="scroll pad">${top}${body}<div style="height:40px"></div></div></div>${isV2() ? sheetHtml(d) : ""}${inviteSheetHtml()}`;
   }

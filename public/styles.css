@@ -1107,3 +1107,431 @@ body.sp-dock-on #app { padding-bottom: 130px; }
 .terms-banner span { flex: 1; min-width: 0; }
 .terms-banner-btn { flex: none; height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: linear-gradient(90deg,#ff8a1a,#ff5c00); color: #fff; font-weight: 700; font-size: 13px; }
 body.chat-open .terms-banner, body.sheet-open .terms-banner { display: none; }
+
+
+/* =====================================================================
+   iPhone Duo unfolded dual-pane & foldable display support
+   Strictly black (#000 / #0f0f10 / #141414) + neon orange (#ff5c00 / #ff8a1a).
+   Activates on regular-width / unfolded inner screens (>= 660px) and
+   Safari 27.1 foldable media features while keeping compact outer screens
+   and standard iPhones (<= 659px) strictly single-column.
+   ===================================================================== */
+:root {
+  --duo-gutter: 28px;
+  --duo-left: 1fr;
+  --duo-right: 1fr;
+  --duo-fold-left: 50%;
+  --duo-fold-width: 0px;
+}
+
+/* Mobile defaults for dual-pane helpers (zero impact on <= 659px) */
+.duo-crew { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.duo-crew-map-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.duo-crew-panel { display: none; }
+.sc-duo-split { display: block; }
+
+@media (min-width: 660px), (horizontal-viewport-segments: 2) {
+  body { background: #000000; }
+  #app {
+    width: 100%;
+    max-width: 1080px;
+    height: 100dvh;
+    max-height: none;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    box-shadow: none;
+  }
+  .screen.has-tabs .tabbar {
+    max-width: 1080px;
+    justify-content: center;
+    gap: 8px;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .screen.has-tabs .tabbar .tab {
+    max-width: 148px;
+  }
+
+  /* Core 50/50 hinge-safe 2-column grid */
+  .duo-split {
+    display: grid;
+    grid-template-columns: var(--duo-left, 1fr) var(--duo-right, 1fr);
+    column-gap: max(var(--duo-gutter, 28px), var(--duo-fold-width, 0px));
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    padding: 0 18px;
+    background: #000000;
+  }
+  .duo-pane {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .duo-pane-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 4px 20px;
+  }
+  .duo-pane-left {
+    border-right: 1px solid rgba(255, 255, 255, .06);
+    padding-right: 12px;
+  }
+  .duo-pane-right {
+    border-left: 1px solid rgba(255, 255, 255, .06);
+    padding-left: 12px;
+  }
+
+  /* Active selection highlight in left lists (Messages & Shows) */
+  .duo-active {
+    border-color: var(--orange) !important;
+    background: rgba(255, 92, 0, .10) !important;
+    box-shadow: inset 3px 0 0 var(--orange);
+  }
+  .duo-empty-pane {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 32px 24px;
+    color: var(--muted);
+    background: #0a0a0a;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    margin: 8px 0 16px;
+  }
+  .duo-empty-pane h3 {
+    color: var(--text);
+    font-size: 18px;
+    font-weight: 700;
+    margin: 10px 0 6px;
+  }
+
+  /* ---- 1. Discover (unfolded 2-pane) ---- */
+  .duo-discover {
+    padding-top: 4px;
+    padding-bottom: 10px;
+  }
+  .duo-discover-media {
+    justify-content: center;
+    padding-bottom: 8px;
+  }
+  .duo-photo-stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 360px;
+    border-radius: 22px;
+    overflow: hidden;
+    background: #0f0f10;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    isolation: isolate;
+  }
+  .duo-photo-stage .duo-photo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+  .duo-photo-dots {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    right: 14px;
+    z-index: 4;
+    display: flex;
+    gap: 6px;
+  }
+  .duo-photo-dot {
+    flex: 1 1 0;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .28);
+  }
+  .duo-photo-dot.on {
+    background: var(--orange);
+    box-shadow: 0 0 8px rgba(255, 92, 0, .7);
+  }
+  .duo-photo-tap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 34%;
+    z-index: 3;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    color: rgba(255, 255, 255, .85);
+    font-size: 24px;
+    padding: 0 12px;
+  }
+  .duo-photo-tap.prev { left: 0; justify-content: flex-start; }
+  .duo-photo-tap.next { right: 0; justify-content: flex-end; }
+  .duo-photo-tap span {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .58);
+    border: 1px solid rgba(255, 255, 255, .18);
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .duo-photo-zoom {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 4;
+    padding: 6px 11px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, .72);
+    border: 1px solid rgba(255, 92, 0, .45);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .duo-photo-badge {
+    position: absolute;
+    left: 14px;
+    top: 24px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, .72);
+    border: 1px solid rgba(255, 92, 0, .5);
+    color: var(--orange2);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .duo-photo-caption {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    right: 110px;
+    z-index: 4;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, .85);
+  }
+  .duo-discover-head {
+    padding: 4px 4px 10px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 10px;
+  }
+  .duo-discover-head .nm {
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -.025em;
+    line-height: 1.15;
+    margin-bottom: 6px;
+  }
+  .duo-discover-controls {
+    flex-shrink: 0;
+    padding-bottom: 4px;
+  }
+  .duo-disco-actions {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 24px;
+    padding: 10px 8px 6px;
+    border-top: 1px solid var(--line);
+    background: #000000;
+  }
+  .duo-disco-actions .round {
+    width: 62px;
+    height: 62px;
+    font-size: 24px;
+  }
+  .duo-disco-actions .round.mini {
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+  }
+
+  /* ---- 2. Messages (unfolded 2-pane) ---- */
+  .duo-messages {
+    padding-top: 4px;
+  }
+  .duo-messages-thread {
+    background: #0a0a0a;
+    border-radius: 18px 18px 0 0;
+    margin-top: 4px;
+  }
+  .duo-chat-inline {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #000000;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    margin-bottom: 10px;
+  }
+  .duo-chat-inline > *:not(.chat-log) {
+    flex-shrink: 0;
+  }
+  .duo-chat-inline .header {
+    padding: 10px 14px;
+    min-height: 52px;
+    border-bottom: 1px solid var(--line);
+  }
+  .duo-chat-inline .chat-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .duo-chat-inline .chat-bar {
+    gap: 6px;
+    padding: 8px 10px 10px;
+  }
+  .duo-chat-inline .chat-bar input {
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+  .duo-chat-inline .chat-bar .btn.sm {
+    padding: 0 12px;
+  }
+
+  /* ---- 3. Shows (unfolded 2-pane) ---- */
+  .duo-shows {
+    padding-top: 4px;
+  }
+  .duo-shows-detail .duo-pane-scroll {
+    padding-top: 4px;
+  }
+  .duo-show-hero-title {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -.02em;
+    margin: 12px 0 4px;
+    color: var(--text);
+  }
+
+  /* ---- 4. Find My Crew / Map (unfolded 2-pane) ---- */
+  .duo-crew {
+    padding-top: 4px;
+    padding-bottom: 10px;
+  }
+  .duo-crew-map-pane {
+    position: relative;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background: #0a0a0a;
+    padding-right: 0;
+  }
+  .duo-crew-map-pane .cm-slot {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+  }
+  .duo-crew-panel {
+    display: flex;
+  }
+  .duo-crew-section {
+    background: #0f0f10;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .duo-crew-section-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--orange2);
+    margin-bottom: 8px;
+  }
+  .duo-crew-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-top: 1px solid rgba(255, 255, 255, .06);
+  }
+  .duo-crew-row:first-of-type {
+    border-top: 0;
+    padding-top: 2px;
+  }
+
+  /* Find My Crew overlay (show-crew.js) 2-pane split */
+  .overlay.sc .sc-duo-split {
+    display: grid;
+    grid-template-columns: var(--duo-left, 1fr) var(--duo-right, 1fr);
+    column-gap: max(var(--duo-gutter, 28px), var(--duo-fold-width, 0px));
+    align-items: start;
+  }
+  .overlay.sc .sc-duo-map {
+    min-width: 0;
+    padding-right: 10px;
+    border-right: 1px solid rgba(255, 255, 255, .06);
+    position: sticky;
+    top: 0;
+  }
+  .overlay.sc .sc-duo-panel {
+    min-width: 0;
+    padding-left: 10px;
+    border-left: 1px solid rgba(255, 255, 255, .06);
+  }
+}
+
+/* Safari 27.1 Viewport Segments API — exact left/right pane widths and hinge gutter */
+@media (horizontal-viewport-segments: 2) {
+  :root {
+    --duo-gutter: max(24px, calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0)));
+    --duo-left: calc(env(viewport-segment-width 0 0) - 18px);
+    --duo-right: calc(env(viewport-segment-width 1 0) - 18px);
+  }
+  #app,
+  .screen.has-tabs .tabbar {
+    max-width: none;
+    border-left: 0;
+    border-right: 0;
+  }
+}
+
+/* Safari 27.1 Device Posture API — half-folded book mode hinge clearance */
+@media (device-posture: folded) {
+  :root {
+    --duo-gutter: max(36px, var(--duo-fold-width, 0px));
+  }
+  .duo-split,
+  .overlay.sc .sc-duo-split {
+    column-gap: var(--duo-gutter);
+  }
+  .duo-pane-left,
+  .overlay.sc .sc-duo-map {
+    padding-right: 16px;
+  }
+  .duo-pane-right,
+  .overlay.sc .sc-duo-panel {
+    padding-left: 16px;
+  }
+}

@@ -51,7 +51,7 @@ b, strong { font-weight: var(--fw-semi); }
 
 /* App column: no glow; wider, centered column on iPad/desktop. */
 #app { box-shadow: none; background: var(--bg); }
-@media (min-width: 501px) and (min-height: 501px) {
+@media (min-width: 501px) and (max-width: 659px) and (min-height: 501px) {
   body { background: #000; }
   #app { max-width: 620px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
   .screen.has-tabs .tabbar { max-width: 620px; }
