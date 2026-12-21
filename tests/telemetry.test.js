@@ -312,8 +312,8 @@ describe("telemetry: HTTP integration", () => {
     assert.ok(!csp.includes("connect-src"), "no connect-src restriction added: " + csp);
   });
 
-  test("flags untouched and SW cache kandi-v133", () => {
-    assert.ok(read("public/sw.js").includes('const CACHE = "kandi-v133"'));
+  test("flags untouched and SW cache kandi-v134", () => {
+    assert.ok(read("public/sw.js").includes('const CACHE = "kandi-v134"'));
     const pkg = read("package.json");
     assert.ok(pkg.includes("tests/telemetry.test.js"));
   });

@@ -2146,7 +2146,7 @@ billing.installStripeBilling({
   hidePurchasesClient,
   publicUser,
 });
-iap.installIapRoutes({ app, auth, isNativeIosClient });
+iap.installIapRoutes({ app, getDb: () => db, auth, isNativeIosClient, publicUser, selfBillingExtra, founding });
 
 app.get("/api/plus/founding", async (_req, res) => {
   const status = await founding.spots(db);

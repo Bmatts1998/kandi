@@ -124,6 +124,7 @@ async function revokeUser(db, userId) {
 function isAlwaysAllowed(method, p) {
   if (p === "/api/health" || p === "/api/health/deep" || p === "/healthz" || p === "/api/version") return true;
   if (p === "/api/stripe/webhook") return true;
+  if (p === "/api/iap/apple-notifications") return true;
   if (p === "/api/auth/config") return true;
   if (p === "/api/telemetry-config") return true; // public crash/analytics config (only public keys)
   if (method === "POST" && (p === "/api/login" || p === "/api/signup")) return true; // signup checks the invite itself

@@ -111,8 +111,9 @@ function foundingRateEligible(user = {}) {
   return Boolean(Number(user.is_founder) || Number(user.is_beta) || user.isFounder || user.isBeta);
 }
 
-function publicCatalog({ ios = false, hidePurchases = false, isFounder = false, isBeta = false, stripePrices = {}, stripeEnabled = false } = {}) {
-  if (ios || hidePurchases) {
+function publicCatalog({ ios = false, hidePurchases = false, iapEnabled = false, isFounder = false, isBeta = false, stripePrices = {}, stripeEnabled = false } = {}) {
+  const appleIap = Boolean(ios && iapEnabled);
+  if ((ios && !appleIap) || (hidePurchases && !appleIap)) {
     return {
       features: [],
       plans: [],
@@ -156,7 +157,7 @@ function publicCatalog({ ios = false, hidePurchases = false, isFounder = false, 
     },
     yearlyConfirmed: true,
     payments: ios
-      ? { iapComingSoon: true, websiteReady: false }
+      ? { iapComingSoon: !appleIap, appleIap, websiteReady: false }
       : { websiteReady: Boolean(stripeEnabled), iapComingSoon: false },
   };
 }

@@ -1319,6 +1319,7 @@ async function migrateBilling(db) {
     try { await db.exec("CREATE INDEX IF NOT EXISTS idx_users_stripe_customer ON users(stripe_customer_id)"); } catch (_) {}
     try { await db.exec("CREATE INDEX IF NOT EXISTS idx_users_stripe_subscription ON users(stripe_subscription_id)"); } catch (_) {}
   }
+  await require("./iap").migrateIap(db);
 }
 
 async function migrateEngagement(db) {

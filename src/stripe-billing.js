@@ -9,6 +9,7 @@
 
 const crypto = require("crypto");
 const plusPlans = require("./plus-plans");
+const iap = require("./iap");
 const subCompliance = require("./subscription-compliance");
 const mailer = require("./email");
 
@@ -179,15 +180,31 @@ function foundingTrialDays(user, now = Date.now()) {
 }
 
 function publicPlans(config, { ios = false, hidePurchases = false, priceDetails = {}, isFounder = false, isBeta = false } = {}) {
-  const hide = Boolean(ios || hidePurchases);
+  const appleIapOn = Boolean(ios && iap.iapEnabled());
+  const hide = appleIapOn ? false : Boolean(ios || hidePurchases);
   const catalog = plusPlans.publicCatalog({
     ios,
     hidePurchases: hide,
+    iapEnabled: appleIapOn,
     isFounder,
     isBeta,
-    stripePrices: priceDetails,
-    stripeEnabled: Boolean(config && config.enabled && config.checkoutOpen !== false),
+    stripePrices: appleIapOn ? {} : priceDetails,
+    stripeEnabled: appleIapOn ? false : Boolean(config && config.enabled && config.checkoutOpen !== false),
   });
+  if (appleIapOn) {
+    return {
+      paymentsEnabled: true,
+      store: "apple_iap",
+      intervals: DEFAULT_INTERVALS,
+      catalog,
+      plans: {
+        plus: { features: catalog.features, offers: catalog.plans },
+      },
+      founding: catalog.founding,
+      yearlyConfirmed: true,
+      note: "Subscriptions are billed through your Apple Account via App Store In-App Purchase. Manage or cancel anytime in iOS Settings.",
+    };
+  }
   if (hide) {
     return {
       paymentsEnabled: false,
@@ -222,12 +239,15 @@ function publicPlans(config, { ios = false, hidePurchases = false, priceDetails 
 }
 
 function publicBillingForUser(user, config, { ios = false, hidePurchases = false } = {}) {
+  const appleIapOn = Boolean(ios && iap.iapEnabled());
   const hide = Boolean(ios || hidePurchases);
   const hasCustomer = Boolean(user && user.stripe_customer_id);
   const hasSub = Boolean(user && user.stripe_subscription_id);
+  const hasApple = Boolean(user && user.apple_original_transaction_id);
   const live = hasSub && ["active", "trialing", "past_due"].includes(String((user && user.subscription_status) || ""));
   return {
-    paymentsEnabled: Boolean(config.enabled) && !hide && config.checkoutOpen !== false,
+    paymentsEnabled: appleIapOn ? true : (Boolean(config.enabled) && !hide && config.checkoutOpen !== false),
+    iapEnabled: appleIapOn,
     managed: Boolean(config.enabled) && hasCustomer && !hide,
     status: user && user.subscription_status ? String(user.subscription_status) : null,
     cancelable: Boolean(config.enabled) && live && !hide && !Number(user.sub_cancel_at_period_end),
@@ -235,9 +255,8 @@ function publicBillingForUser(user, config, { ios = false, hidePurchases = false
     periodEnd: (user && user.sub_period_end) || null,
     trialEnd: (user && user.sub_trial_end) || null,
     priceKey: (user && user.sub_price_key) || null,
-    // Where the membership was bought. Apple IAP isn't connected yet, so this is
-    // "stripe" or null; when IAP ships, set "apple" and the app shows Apple's refund steps.
-    store: hasSub ? "stripe" : null,
+    store: hasApple ? "apple" : (hasSub ? "stripe" : null),
+    appleProductId: (user && user.apple_product_id) || null,
     inRefundWindow: live && !hide ? subCompliance.inCancelWindow(user) : false,
   };
 }

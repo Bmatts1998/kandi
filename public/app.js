@@ -4211,8 +4211,62 @@
   }
   // Hide Raveheart+ prices and purchase surfaces in the iOS and Android store
   // apps (Apple IAP / Google Play Billing rules). Existing Plus perks still apply.
+  function iosIapPlugin() {
+    if (!isNativeIos()) return null;
+    const cap = window.Capacitor;
+    return (cap && cap.Plugins && cap.Plugins.RaveheartIAP) || null;
+  }
+  function iosIapEnabled() {
+    if (!isNativeIos()) return false;
+    if (state.plans && state.plans.store === "apple_iap" && state.plans.paymentsEnabled) return true;
+    if (state.me && state.me.billing && state.me.billing.iapEnabled) return true;
+    return false;
+  }
   function hidePurchases() {
-    return isNativeIos() || isNativeAndroid();
+    if (isNativeAndroid()) return true;
+    if (isNativeIos()) return !iosIapEnabled();
+    return false;
+  }
+  let iapListenerAttached = false;
+  function ensureIapUpdatesListener() {
+    if (iapListenerAttached || !iosIapEnabled()) return;
+    const plugin = iosIapPlugin();
+    if (!plugin || typeof plugin.addListener !== "function") return;
+    iapListenerAttached = true;
+    try {
+      plugin.addListener("transactionUpdated", async (ev) => {
+        if (!ev || !ev.signedTransactionInfo || !state.me) return;
+        try {
+          const data = await api("/api/iap/verify", { method: "POST", body: { signedTransactionInfo: ev.signedTransactionInfo } });
+          if (data && data.ok) {
+            if (data.user) state.me = data.user;
+            if (ev.transactionId && typeof plugin.finishTransaction === "function") {
+              try { await plugin.finishTransaction({ transactionId: String(ev.transactionId) }); } catch (_) {}
+            }
+            render();
+          }
+        } catch (_) { /* ignore background sync errors */ }
+      });
+    } catch (_) { /* ignore */ }
+  }
+  async function loadIapProducts() {
+    if (!iosIapEnabled()) return;
+    const plugin = iosIapPlugin();
+    if (!plugin || typeof plugin.getProducts !== "function") return;
+    const catalog = (state.plans && state.plans.catalog) || {};
+    const ids = [];
+    if (Array.isArray(catalog.plans)) catalog.plans.forEach((p) => { if (p && p.productId) ids.push(p.productId); });
+    if (catalog.founding && catalog.founding.productId) ids.push(catalog.founding.productId);
+    if (!ids.length) return;
+    try {
+      const res = await plugin.getProducts({ productIds: ids });
+      const map = {};
+      if (res && Array.isArray(res.products)) {
+        res.products.forEach((p) => { if (p && p.id) map[p.id] = p; });
+      }
+      state.iapProducts = map;
+      render();
+    } catch (_) { /* keep fallback catalog prices */ }
   }
   function isNativeApp() {
     return isNativeIos() || isNativeAndroid();
@@ -4719,6 +4773,10 @@
   async function loadPlans() {
     try {
       state.plans = await api("/api/plans");
+      if (iosIapEnabled()) {
+        ensureIapUpdatesListener();
+        quiet(loadIapProducts());
+      }
     } catch (_) {
       if (!state.plans) state.plans = { paymentsEnabled: false, store: "disabled", plans: {} };
     }
@@ -4792,18 +4850,25 @@
       const on = pending === o.interval ? " on" : "";
       return `<button type="button" class="plan${on}" data-act="billing" data-id="${esc(o.interval)}">
         <div class="tiny">${esc(o.name).toUpperCase()}</div>
-        <div class="price">${esc(o.label)}</div>
+        <div class="price">${esc((ios && o.productId && state.iapProducts && state.iapProducts[o.productId] && state.iapProducts[o.productId].displayPrice) || o.label)}</div>
         <div class="tiny">${esc(o.period)}</div>
         ${o.interval === "yearly" ? `<div class="tiny" style="color:var(--orange2);font-weight:700;margin-top:6px">Best value</div>` : ""}
       </button>`;
     }).join("");
     const founderRateCard = (me.isFounder || me.isBeta) ? `<button type="button" class="plan${pending === "founding" ? " on" : ""}" data-act="billing" data-id="founding">
         <div class="tiny">FOUNDING RATE</div>
-        <div class="price">${esc(foundingOffer.label)}</div>
+        <div class="price">${esc((ios && foundingOffer.productId && state.iapProducts && state.iapProducts[foundingOffer.productId] && state.iapProducts[foundingOffer.productId].displayPrice) || foundingOffer.label)}</div>
         <div class="tiny">${esc(foundingOffer.period || "per month")}</div>
       </button>` : "";
     let cta;
-    if (ios) {
+    if (ios && iosIapEnabled()) {
+      const iapLabel = pending === "founding" ? "Subscribe at the founding rate" : "Subscribe with Apple";
+      const iapLinks = `<a href="/terms#subscriptions" target="_blank" rel="noopener">Terms</a> · <a href="/refund-policy" target="_blank" rel="noopener">Refund policy</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a>`;
+      cta = `<button type="button" class="btn primary" style="margin-top:16px" data-act="buy" data-testid="iap-buy">${iapLabel}</button>
+        <button type="button" class="btn ghost" style="margin-top:8px" data-act="iap-restore" data-testid="iap-restore">Restore Purchases</button>
+        ${me.billing && me.billing.store === "apple" ? `<button type="button" class="btn ghost" style="margin-top:8px" data-act="iap-manage" data-testid="iap-manage">Manage Subscription</button>` : ""}
+        <p class="tiny" style="text-align:center;margin-top:10px">Payment is charged to your Apple Account and renews automatically unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in App Store Subscriptions. ${iapLinks}</p>`;
+    } else if (ios) {
       cta = `<p class="sub" style="text-align:center;margin-top:18px">Available soon in the App Store. When it launches, Raveheart+ will use Apple In-App Purchase — we will never ask you to pay outside the App Store.</p>
         <button type="button" class="btn primary" style="margin-top:14px" data-act="close">Back to Raveheart</button>`;
     } else if (canBuy) {
@@ -4872,6 +4937,7 @@
       // Apple In-App Purchase: Apple decides and issues refunds, so no automatic refund here.
       body = `<h2 class="h2" style="margin:8px 0">Your membership</h2>
         <p class="sub">You bought Raveheart+ through Apple.</p>
+        ${iosIapEnabled() ? `<button type="button" class="btn primary" style="margin-top:12px;width:100%" data-act="iap-manage" data-testid="iap-manage">Manage Subscription</button><button type="button" class="btn ghost" style="margin-top:8px;width:100%" data-act="iap-restore" data-testid="iap-restore">Restore Purchases</button>` : ""}
         <div class="card" style="margin-top:12px;text-align:left" data-testid="apple-refund-steps">
           <div class="label" style="margin:0 0 6px">Cancel or ask for a refund</div>
           <p class="tiny" style="color:var(--text)">To stop renewal: iPhone Settings → your name → Subscriptions → Raveheart+ → Cancel Subscription.</p>
@@ -11396,10 +11462,58 @@
         if (hidePurchases() || !paymentsEnabled()) { state.overlay = { type: "upgrade", reason: "upgrade" }; render(); return; }
         const interval = state.billing === "founding" ? "founding" : (state.billing || "monthly");
         const plan = interval === "founding" ? "founding" : "plus";
+        if (iosIapEnabled()) {
+          const plugin = iosIapPlugin();
+          if (!plugin || typeof plugin.purchase !== "function") { toast("Apple In-App Purchase is unavailable in this build.", "warn"); return; }
+          const productMap = {
+            founding: "com.marshandbarb.kandi.plus.founding",
+            monthly: "com.marshandbarb.kandi.plus.monthly",
+            "3mo": "com.marshandbarb.kandi.plus.3mo",
+            "6mo": "com.marshandbarb.kandi.plus.6mo",
+            yearly: "com.marshandbarb.kandi.plus.yearly",
+          };
+          const productId = productMap[interval] || productMap.monthly;
+          const res = await plugin.purchase({ productId });
+          if (!res || res.status === "cancelled") return;
+          if (res.status === "pending") { toast("Your purchase is pending Apple approval.", "ok"); return; }
+          if (res.status === "purchased" && res.signedTransactionInfo) {
+            const verified = await api("/api/iap/verify", { method: "POST", body: { signedTransactionInfo: res.signedTransactionInfo } });
+            if (verified && verified.ok) {
+              if (res.transactionId && typeof plugin.finishTransaction === "function") {
+                try { await plugin.finishTransaction({ transactionId: String(res.transactionId) }); } catch (_) {}
+              }
+              if (verified.user) state.me = verified.user;
+              state.overlay = { type: "purchased" };
+              render();
+              return;
+            }
+          }
+          throw new Error("Could not complete your Apple purchase.");
+        }
         if (state.billingConsent !== (state.billing || "monthly")) { toast("Tick the box to agree to the subscription terms first.", "warn"); return; }
         const data = await api("/api/billing/checkout", { method: "POST", body: { plan, interval, consent: true } });
         if (data && data.url) { location.href = data.url; return; }
         throw new Error("Checkout could not be started.");
+      }
+      if (act === "iap-restore") {
+        if (!iosIapEnabled()) return;
+        const plugin = iosIapPlugin();
+        if (!plugin || typeof plugin.restorePurchases !== "function") { toast("Apple In-App Purchase is unavailable in this build.", "warn"); return; }
+        const res = await plugin.restorePurchases();
+        const signedTransactions = (res && Array.isArray(res.transactions) ? res.transactions : [])
+          .map((t) => t && t.signedTransactionInfo).filter(Boolean);
+        const data = await api("/api/iap/restore", { method: "POST", body: { signedTransactions } });
+        if (data && data.user) state.me = data.user;
+        toast(data && data.restored ? "Raveheart+ restored." : "No active App Store subscription found.", data && data.restored ? "ok" : "warn");
+        render();
+        return;
+      }
+      if (act === "iap-manage") {
+        if (!iosIapEnabled()) return;
+        const plugin = iosIapPlugin();
+        if (!plugin || typeof plugin.manageSubscriptions !== "function") { toast("Open iPhone Settings > Apple Account > Subscriptions.", "ok"); return; }
+        await plugin.manageSubscriptions();
+        return;
       }
       if (act === "claim-founding") {
         if (!state.me || hidePurchases()) return;
