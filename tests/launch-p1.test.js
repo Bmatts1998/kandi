@@ -232,6 +232,6 @@ describe("3. Login brute-force protection", () => {
   });
 });
 
-test("flags unchanged: NAV_V2 off, SW kandi-v132", () => {
-  assert.match(read("public/sw.js"), /const CACHE = "kandi-v132";/);
+test("flags unchanged: NAV_V2 off, SW kandi-v133", () => {
+  assert.match(read("public/sw.js"), /const CACHE = "kandi-v133";/);
 });

@@ -51,8 +51,8 @@ describe("privacy policy chat safety nudge wording", () => {
     assert.ok(!body.includes("Last updated December 14, 2026."));
   });
 
-  test("TERMS_VERSION unchanged and SW cache kandi-v132", () => {
+  test("TERMS_VERSION unchanged and SW cache kandi-v133", () => {
     assert.ok(fs.readFileSync(path.join(root, "src", "terms.js"), "utf8").includes('const TERMS_VERSION = "2026-12-10"'));
-    assert.ok(fs.readFileSync(path.join(root, "public", "sw.js"), "utf8").includes('const CACHE = "kandi-v132"'));
+    assert.ok(fs.readFileSync(path.join(root, "public", "sw.js"), "utf8").includes('const CACHE = "kandi-v133"'));
   });
 });

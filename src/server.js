@@ -77,6 +77,9 @@ const utahOnly = require("./utah-only");
 const afterDateCheckin = require("./after-date-checkin");
 const inviteOnly = require("./invite-only");
 const loginThrottle = require("./login-throttle");
+const telemetry = require("./telemetry");
+const sentry = telemetry.createSentry();
+telemetry.installProcessHandlers(sentry);
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
 const { installShowFriends } = require("./show-friends");
@@ -275,6 +278,8 @@ function sendIndex(req, res) {
 }
 app.get(["/", "/index.html"], (req, res) => sendIndex(req, res));
 app.get("/api/version", (_req, res) => { noStore(res); res.json({ build: BUILD }); });
+// Public telemetry config: only the public Sentry DSN / PostHog project key when configured; disabled otherwise.
+app.get("/api/telemetry-config", (_req, res) => { noStore(res); res.json(telemetry.clientConfig(process.env)); });
 app.get("/api/badges", (_req, res) => { noStore(res); res.json({ genres: genreCatalog() }); });
 app.get("/api/genres", (_req, res) => { noStore(res); res.json({ genres: genreCatalog(), max: MAX_GENRES }); });
 app.get("/api/genres/:id", auth, async (req, res) => {
@@ -2847,6 +2852,7 @@ app.get("*", (req, res, next) => {
 
 app.use((err, req, res, _next) => {
   console.error(req.method, req.path, err);
+  telemetry.reportExpressError(sentry, err, req);
   if (res.headersSent) return;
   const status = err.status || err.statusCode || 500;
   res.status(status).json({ error: status >= 500 ? "Something went wrong on our side. Try again." : (err.message || "Request failed") });

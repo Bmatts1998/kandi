@@ -125,6 +125,7 @@ function isAlwaysAllowed(method, p) {
   if (p === "/api/health" || p === "/api/health/deep" || p === "/healthz" || p === "/api/version") return true;
   if (p === "/api/stripe/webhook") return true;
   if (p === "/api/auth/config") return true;
+  if (p === "/api/telemetry-config") return true; // public crash/analytics config (only public keys)
   if (method === "POST" && (p === "/api/login" || p === "/api/signup")) return true; // signup checks the invite itself
   if (method === "POST" && (p === "/api/password/forgot" || p === "/api/password/reset" || p === "/api/email/verify")) return true;
   if (method === "POST" && p === "/api/takedown") return true; // TAKE IT DOWN Act requests stay open to everyone
