@@ -3810,6 +3810,8 @@
     {
       const im = (location.pathname || "").match(/^\/invite\/([A-Za-z0-9-]{6,40})\/?$/);
       if (im) { state.pendingInvite = im[1]; try { history.replaceState({}, "", "/"); } catch (_) {} }
+      // Bare shared links /join and /invite (no code): open sign-up when signed out, the app when signed in.
+      if (/^\/(join|invite)\/?$/i.test(location.pathname || "")) { state.pendingBareJoin = true; try { history.replaceState({}, "", "/"); } catch (_) {} }
     }
     // App-open intro (nav v2 only, every open, no skip). Browser preview (?nav=v2) is known right away;
     // the iOS build gate is known once the App plugin answers.
@@ -3892,6 +3894,7 @@
       state.view = e && e.status === 401 ? "auth" : (e && e.status === 403 && e.data && e.data.code === "invite_only" ? "inviteOnly" : "offline");
       if (state.view === "inviteOnly") { state.inviteUsername = (e.data && e.data.username) || ""; state.err = ""; render(); return; }
       if (state.view === "auth" && state.pendingInvite) { state.drafts.inviteCode = state.pendingInvite; state.overlay = { type: "signup" }; state.pendingInvite = ""; }
+      if (state.view === "auth" && state.pendingBareJoin) { state.pendingBareJoin = false; state.overlay = { type: "signup" }; }
       if (state.view === "auth" && isAdminPath()) { state.pendingAdmin = true; state.pendingAdminSection = adminSectionFromPath(); }
       if (state.view === "auth") setTimeout(() => { requestLaunchAgeSignal(); }, 800);
       state.err = state.view === "offline" ? (e.message || "Can't reach Raveheart right now.") : "";
@@ -7936,6 +7939,7 @@
         <div class="set-row static"><div class="grow"><div>Hide the sets I'm catching</div><div class="tiny set-hint">Turn on to keep your starred sets private. You can still star them for yourself.</div></div>
           <button type="button" class="toggle${p.hideSets ? " on" : ""}" data-act="toggle-hide-sets" aria-pressed="${p.hideSets ? "true" : "false"}" aria-label="Hide the sets I'm catching"><i></i></button></div>
         ${(state.blocked || []).length ? state.blocked.map((b) => `<div class="set-row static"><div class="grow">Blocked: ${esc(b.name)}</div><button type="button" class="btn sm ghost" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join("") : `<div class="set-row static"><div class="grow"><div>Blocked people</div><div class="tiny">No one blocked</div></div></div>`}
+        ${(state.blocked || []).length ? `<div class="tiny set-hint" style="margin:-4px 0 8px 4px">Blocked people can't see your profile or message you. Tap Unblock to undo.</div>` : ""}
         ${navV2() ? `<details class="set-legal"><summary class="set-row"><div class="grow">Legal &amp; support</div><span aria-hidden="true">›</span></summary>${LEGAL_LINKS}</details>` : LEGAL_LINKS}
       </div>
       <div class="notice warn" style="margin-bottom:18px"><strong>Consent first.</strong> Ask, wait for a yes, and look out for each other. You never owe anyone a dance or a meetup.</div>`;
@@ -8704,7 +8708,7 @@
         : (u.canFollow ? `<button type="button" class="btn sm primary" data-act="follow" data-id="${u.id}">Follow</button>` : ""));
       const extra = u.isMe
         ? ""
-        : `<button type="button" class="btn ghost" data-act="report" data-id="${u.id}">Report / block</button>`;
+        : `<button type="button" class="btn ghost" data-act="report" data-id="${u.id}">Report / block</button><button type="button" class="btn ghost block-only-btn" style="margin-left:8px" data-act="block-only" data-id="${u.id}" data-name="${esc(u.name || "")}" data-testid="profile-block">Block</button>`;
       return `<div class="overlay top-pad"><div class="header"><div class="left"><button type="button" class="icon-btn" data-act="close" aria-label="Close">✕</button><span style="font-weight:600">${esc(u.name)}</span></div><div class="right">${followBtn}</div></div>
         <div class="scroll pad">
           ${profilePreview(u, data.posts || [], { isMe: Boolean(u.isMe), overlay: true, counts: { followerCount: u.followerCount, followingCount: u.followingCount }, actionsHtml: u.isMe ? "" : profileActions(u) })}
@@ -8924,6 +8928,7 @@
           <button class="btn sm ${met === "no" ? "primary" : "ghost"}" data-act="we-met" data-id="${p.id}" data-t="no">Not yet</button></div></div>
         <button class="btn ghost" style="margin-top:10px" data-act="ask-unmatch" data-id="${p.id}">${esc((meetCopy().unmatchButton && meetCopy().unmatchButton((matchForUser(p.id) || {}).matchKind)) || (isFriendKind((matchForUser(p.id) || {}).matchKind) ? "Remove friend" : "Unmatch"))}</button>
         <button class="btn danger" style="margin-top:8px;width:100%" data-act="report" data-id="${p.id}">Report or block</button>
+        <button class="btn ghost block-only-btn" style="margin-top:8px;width:100%" data-act="block-only" data-id="${p.id}" data-name="${esc(p.name || "")}" data-testid="chat-block">Block</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
     if (o.type === "pushAsk") {
@@ -9084,6 +9089,14 @@
         <textarea data-field="reportDetails" aria-label="Anything else we should know (optional)" placeholder="Anything else we should know? (optional)" rows="3" style="margin-top:10px;width:100%">${esc(state.drafts.reportDetails || "")}</textarea>
         <p class="tiny" style="margin-top:6px">In an emergency, call 911. <a href="/safety">Safety tips and hotlines</a></p>
         <button class="btn danger" style="margin-top:12px" data-act="confirm-block">Block and report</button>
+        ${o.context === "photo" || o.context === "message" ? "" : `<button class="btn ghost block-only-btn" style="margin-top:8px" data-act="block-only" data-id="${o.id}" data-testid="report-sheet-block">Block without reporting</button>`}
+        <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
+    }
+    if (o.type === "blockOnly") {
+      return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1" data-testid="block-only-sheet"><div class="grab"></div>
+        <h2 class="h2" style="font-size:22px">Block ${esc(o.name || "this member")}?</h2>
+        <p class="sub">They won't be able to see your profile or message you, and you won't see them. No report is sent. You can unblock them anytime in Settings under Blocked people.</p>
+        <button class="btn danger" style="margin-top:12px" data-act="confirm-block-only" data-id="${o.id}">Block</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
     if (o.type === "meetSpot") {
@@ -12088,6 +12101,21 @@
         toast("Reported and blocked. Our safety team reviews every report within 24 hours.");
         await refreshAll(); render(); return;
       }
+      if (act === "block-only") {
+        const nm = el && el.getAttribute ? (el.getAttribute("data-name") || "") : "";
+        state.overlay = { type: "blockOnly", id: Number(id), name: nm };
+        setTimeout(() => { if (state.overlay && state.overlay.type === "blockOnly") render(); }, 0);
+        return;
+      }
+      if (act === "confirm-block-only") {
+        const bid = Number(id || (state.overlay && state.overlay.id));
+        try {
+          await api("/api/block", { method: "POST", body: { userId: bid, reason: "" } });
+        } catch (err) { toast((err && err.message) || "Couldn't block them. Try again.", "err"); return; }
+        state.overlay = null;
+        toast("Blocked. You can unblock them in Settings.");
+        await refreshAll(); render(); return;
+      }
       if (act === "unblock") {
         await api("/api/blocks/" + id + "/unblock", { method: "POST", body: {} });
         await loadBlocks(); render();
@@ -13001,5 +13029,41 @@
   if (window.KandiShowFriends && KandiShowFriends.attach) {
     KandiShowFriends.attach({ getState: () => state, api, esc, toast, render, personAvatar });
   }
+  // Universal Links / deep links (Priority 1 launch gap, Dec 2026): when iOS opens a shared
+  // raveheart.app link in the app, route it to the same screen the website would show.
+  function sharedLinkPath(raw) {
+    let u;
+    try { u = new URL(String(raw || ""), location.origin); } catch (_) { return ""; }
+    const host = String(u.hostname || "").toLowerCase();
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    if (host !== "raveheart.app" && host !== "www.raveheart.app" && host !== String(location.hostname || "").toLowerCase()) return "";
+    const p = u.pathname || "/";
+    const bare = p.replace(/\/+$/, "") || "/";
+    if (bare === "/" && (u.searchParams.get("u") || u.searchParams.get("post"))) return "/" + u.search;
+    if (/^\/(join|invite)(\/[^/]+)?$/i.test(p)) return p + u.search;
+    return "";
+  }
+  function openSharedLink(raw) {
+    const target = sharedLinkPath(raw);
+    if (!target) return false;
+    if ((location.pathname || "/") + location.search === target) { boot(); return true; }
+    location.assign(target);
+    return true;
+  }
+  window.RaveheartDeepLinks = { sharedLinkPath, openSharedLink };
+  (function listenForUniversalLinks() {
+    try {
+      const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (!App || typeof App.addListener !== "function") return;
+      App.addListener("appUrlOpen", (ev) => { try { openSharedLink(ev && ev.url); } catch (_) {} });
+      // Cold start from a link: if the shell loaded its home URL instead of the link, route it now.
+      if (typeof App.getLaunchUrl === "function") {
+        App.getLaunchUrl().then((launch) => {
+          const target = launch && sharedLinkPath(launch.url);
+          if (target && ((location.pathname || "/") + location.search) !== target && (location.pathname || "/") === "/" && !location.search) openSharedLink(launch.url);
+        }).catch(() => {});
+      }
+    } catch (_) { /* web browser or older shell without the App plugin */ }
+  })();
   boot();
 })();

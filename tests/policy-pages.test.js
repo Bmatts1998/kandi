@@ -199,7 +199,7 @@ describe("AA. Unknown URLs get a real 404; app routes, SPA deep links, SW, /.wel
   before(async () => { srv = startServer(); await srv.ready; });
   after(() => { if (srv) srv.stop(); });
   test("unknown paths return the branded 404 page", async () => {
-    for (const p of ["/nope", "/wp-login.php", "/terms/extra", "/join", "/admin/secret", "/u/a/b", "/.well-known/nothing"]) {
+    for (const p of ["/nope", "/wp-login.php", "/terms/extra", "/admin/secret", "/u/a/b", "/.well-known/nothing"]) {
       const res = await fetch(srv.base + p, { redirect: "manual" });
       assert.strictEqual(res.status, 404, p);
       const html = await res.text();
@@ -208,7 +208,7 @@ describe("AA. Unknown URLs get a real 404; app routes, SPA deep links, SW, /.wel
     }
   });
   test("SPA shell still served for / and client deep links", async () => {
-    for (const p of ["/", "/index.html", "/?post=12", "/join/ABC123", "/join/ABC123/", "/s/42", "/u/someone", "/invite/abcdef12", "/claim/tok123", "/admin/reports", "/admin/verify", "/t/ABC"]) {
+    for (const p of ["/", "/index.html", "/?post=12", "/join", "/join/", "/invite", "/join/ABC123", "/join/ABC123/", "/s/42", "/u/someone", "/invite/abcdef12", "/claim/tok123", "/admin/reports", "/admin/verify", "/t/ABC"]) {
       const res = await fetch(srv.base + p, { redirect: "manual" });
       assert.ok(res.status === 200 || res.status === 302, p + " " + res.status);
       if (res.status === 200) assert.match(await res.text(), /<div id="app"/, p);

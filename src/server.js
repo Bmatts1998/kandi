@@ -76,6 +76,7 @@ const californiaBlock = require("./california-block");
 const utahOnly = require("./utah-only");
 const afterDateCheckin = require("./after-date-checkin");
 const inviteOnly = require("./invite-only");
+const loginThrottle = require("./login-throttle");
 const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
 const { installShowFriends } = require("./show-friends");
@@ -853,14 +854,25 @@ app.post("/api/signup", async (req, res) => {
 app.post("/api/login", async (req, res) => {
   const username = String(req.body.username || "").trim().toLowerCase();
   const password = String(req.body.password || "");
+  // Brute-force protection: per-account and per-IP limits on failed password logins.
+  const loginIp = req.ip;
+  const throttled = loginThrottle.check(username, loginIp);
+  if (throttled.blocked) {
+    res.setHeader("Retry-After", String(throttled.retryAfterSec));
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(429).json({ error: loginThrottle.message(throttled.retryAfterSec), code: "too_many_attempts", retryAfterSec: throttled.retryAfterSec });
+  }
+  const loginFailed = () => loginThrottle.recordFailure(username, loginIp);
   const user = await db.prepare(`SELECT * FROM users WHERE lower(username)=?`).get(username);
-  if (!user) return res.status(401).json({ error: "Wrong username or password." });
+  if (!user) { loginFailed(); return res.status(401).json({ error: "Wrong username or password." }); }
   if (!user.password_hash || String(user.password_hash).startsWith("!")) {
     return res.status(403).json({ error: "This account isn't ready yet. Open the setup link you were given to choose a password and enter your age." });
   }
   if (!bcrypt.compareSync(password, user.password_hash)) {
+    loginFailed();
     return res.status(401).json({ error: "Wrong username or password." });
   }
+  loginThrottle.recordSuccess(username);
   // CSAM evidence hold: a generic sign-in failure with nothing about a report or a ban.
   // A nondisclosure legal hold suppresses member notice: a banned account under one gets the same neutral failure.
   if (evidenceLib.isEvidenceSuspended(user) || (moderationLib.isBanned(user) && await evidenceLib.memberNoticeSuppressed(db, user.id))) {
@@ -2767,6 +2779,36 @@ const SECURITY_TXT = [
   "Policy: https://raveheart.app/security",
   "",
 ].join("\n");
+// Apple App Site Association for Universal Links (Priority 1 launch gap, Dec 2026).
+// Public, no redirect, application/json. Team ID Z3LM44D8Z7, bundle com.marshandbarb.kandi.
+const APPLE_TEAM_ID = String(process.env.APPLE_TEAM_ID || "Z3LM44D8Z7").trim();
+const IOS_BUNDLE_ID = "com.marshandbarb.kandi";
+const AASA = {
+  applinks: {
+    details: [
+      {
+        appIDs: [APPLE_TEAM_ID + "." + IOS_BUNDLE_ID],
+        components: [
+          { "/": "/", "?": { u: "*" }, comment: "Shared profile link /?u=" },
+          { "/": "/", "?": { post: "*" }, comment: "Shared post link /?post=" },
+          { "/": "/?u=*", comment: "Shared profile link (path form)" },
+          { "/": "/?post=*", comment: "Shared post link (path form)" },
+          { "/": "/join" },
+          { "/": "/join/*" },
+          { "/": "/invite" },
+          { "/": "/invite/*" },
+        ],
+      },
+    ],
+  },
+};
+app.get(["/.well-known/apple-app-site-association", "/apple-app-site-association"], (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.status(200).type("application/json").send(JSON.stringify(AASA));
+});
+// Bare /join and /invite shared links open the app shell (codes live at /join/CODE and /invite/CODE).
+app.get(["/join", "/join/", "/invite", "/invite/"], (req, res) => sendIndex(req, res));
+
 app.get(["/.well-known/security.txt", "/security.txt"], (_req, res) => {
   res.setHeader("Cache-Control", "public, max-age=86400");
   res.type("text/plain").send(SECURITY_TXT);

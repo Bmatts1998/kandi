@@ -68,6 +68,6 @@ test("Client JS wires dual-pane layouts for Discover, Messages, Shows, and Find 
 test("Standing flags and SW cache version are intact", () => {
   assert.ok(serverJs.includes('navV2: process.env.NAV_V2 === "1"'), "NAV_V2 must remain off by default");
   assert.ok(termsJs.includes('const TERMS_VERSION = "2026-12-10"'), "TERMS_VERSION must remain 2026-12-10");
-  assert.ok(swJs.includes('const CACHE = "kandi-v130"'), "SW cache must be bumped to kandi-v130");
+  assert.ok(swJs.includes('const CACHE = "kandi-v131"'), "SW cache must be bumped to kandi-v131");
   assert.ok(!swJs.includes("kandi-v89"), "SW cache must never be v89");
 });
