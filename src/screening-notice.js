@@ -144,6 +144,10 @@ const EXEMPT = {
   "POST /api/matches/:userId/we-met": "private flag on the owner's own match",
   "POST /api/block": "avoids contact; must always work",
   "POST /api/blocks/:id/unblock": "owner's block list; sends nothing",
+  "POST /api/blocked-contacts": "owner's blocked contacts list; sends nothing",
+  "POST /api/blocked-contacts/:id/remove": "owner's blocked contacts list; sends nothing",
+  "DELETE /api/blocked-contacts/:id": "owner's blocked contacts list; sends nothing",
+  "POST /api/me/read-receipts": "owner's own read receipts setting",
   "POST /api/report": "report; must always work",
   "POST /api/report/misconduct": "report; must always work",
   "POST /api/posts/:id/report": "report; must always work",
@@ -175,6 +179,7 @@ const EXEMPT = {
   "POST /api/safety/:id/links": "Safety Buddy links (P4)",
   "POST /api/safety/:id/links/revoke": "Safety Buddy links (P4)",
   "POST /api/safety/share": "demo-only, records a share, sends nothing (B.3 #28)",
+  "POST /api/safety/:id/date": "Share My Date on the owner's own Safety Buddy night (Priority 2)",
   // Publishing to no one in particular, and the owner's own content (B.3 #31).
   "PUT /api/me": "profile edit",
   "POST /api/me/photo": "profile media",

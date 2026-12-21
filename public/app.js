@@ -2290,6 +2290,10 @@
     photoViewer: null,
     blocked: [],
     locationShare: null,
+    typingFrom: null,
+    chatReadReceipts: true,
+    blockedContacts: [],
+    dateMatches: null,
     safetyCheck: null,
     safetyIncoming: [],
     safetyBuddies: [],
@@ -3213,7 +3217,20 @@
           if (msg.message && !state.chat.some((m) => Number(m.id) === Number(msg.message.id))) state.chat.push(msg.message);
           refreshOpenChat({ scroll: true });
         }
+      } else if (msg.type === "typing" || msg.type === "typing-stop") {
+        // Only the person in the open 1:1 chat can show as typing.
+        const inChat = state.overlay && state.overlay.type === "chat" && state.chatWith && Number(state.chatWith.id) === Number(msg.userId);
+        if (inChat && Number(msg.matchId) === Number(state.chatMatchId)) {
+          clearTimeout(typingHideTimer);
+          if (msg.type === "typing") {
+            const was = state.typingFrom;
+            state.typingFrom = Number(msg.userId);
+            typingHideTimer = setTimeout(() => { state.typingFrom = null; paintTyping(); }, 3500);
+            if (!was) paintTyping();
+          } else if (state.typingFrom) { state.typingFrom = null; paintTyping(); }
+        }
       } else if (msg.type === "messages-read") {
+        if (msg.readReceipts !== undefined) state.chatReadReceipts = msg.readReceipts !== false;
         if (Number(msg.matchId) === Number(state.chatMatchId)) {
           (msg.messageIds || []).forEach((id) => {
             const m = state.chat.find((x) => Number(x.id) === Number(id));
@@ -3274,6 +3291,40 @@
       }
     };
   }
+  // ---- Typing indicator + read receipts (Priority 2) ----
+  let typingHideTimer = null;
+  let typingSentAt = 0;
+  function wsSend(obj) {
+    try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); } catch (_) {}
+  }
+  function sendTyping() {
+    if (!(state.overlay && state.overlay.type === "chat" && state.chatWith)) return;
+    const now = Date.now();
+    if (now - typingSentAt < 2000) return;
+    typingSentAt = now;
+    wsSend({ type: "typing", toUserId: Number(state.chatWith.id) });
+  }
+  function sendTypingStop() {
+    if (!typingSentAt || !state.chatWith) return;
+    typingSentAt = 0;
+    wsSend({ type: "typing-stop", toUserId: Number(state.chatWith.id) });
+  }
+  function typingHtml() {
+    const on = Boolean(state.typingFrom && state.chatWith && Number(state.typingFrom) === Number(state.chatWith.id));
+    const name = state.chatWith ? String(state.chatWith.name || "").split(/\s+/)[0] : "";
+    return `<div class="typing-indicator${on ? " on" : ""}" data-testid="typing-indicator" aria-live="polite"${on ? "" : " hidden"}>${on ? `<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(name || "They")} is typing…` : ""}</div>`;
+  }
+  function paintTyping() {
+    const el = document.querySelector(".typing-indicator");
+    if (!el) return;
+    const tmp = document.createElement("div");
+    tmp.innerHTML = typingHtml();
+    if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+  }
+  function readReceiptsOn() {
+    return !(state.me && state.me.readReceiptsEnabled === false);
+  }
+
   function markChatRead(id) {
     if (!id) return;
     const pending = (state.chat || []).filter((m) => Number(m.fromId) !== Number(state.me && state.me.id) && m.attachType !== "system" && !m.readAt).map((m) => m.id);
@@ -3281,6 +3332,7 @@
       let changed = false;
       if (r && r.unread) { state.unreadMsgs = r.unread.total || 0; state.unreadByUser = r.unread.byUser || {}; changed = true; }
       const at = r && r.readAt;
+      if (r && r.readReceipts !== undefined) state.chatReadReceipts = r.readReceipts !== false;
       (r && r.readIds || []).forEach((mid) => {
         const m = state.chat.find((x) => Number(x.id) === Number(mid));
         if (m && !m.readAt) { m.readAt = at; changed = true; }
@@ -3963,6 +4015,7 @@
   }
   function applyMe(data) {
     state.me = data.user;
+    if (state.me && data.readReceiptsEnabled !== undefined) state.me.readReceiptsEnabled = data.readReceiptsEnabled !== false;
     if (data.navV2 !== undefined) state.navV2Server = Boolean(data.navV2);
     state.deletionBlocked = Boolean(data.deletionBlocked);
     if (state.me && Array.isArray(data.upcomingShows)) state.me.upcomingShows = data.upcomingShows;
@@ -5387,6 +5440,9 @@
     const data = await api("/api/blocks");
     state.blocked = data.blocked;
   }
+  async function loadBlockedContacts() {
+    try { const data = await api("/api/blocked-contacts"); state.blockedContacts = data.contacts || []; } catch (_) { state.blockedContacts = state.blockedContacts || []; }
+  }
   async function loadCrews() {
     const data = await api("/api/groups");
     state.crews = { mine: data.mine || [], discover: data.discover || [] };
@@ -5839,7 +5895,9 @@
         <button type="button" class="btn primary" style="margin-top:16px;width:100%" data-act="ack-mod-warning">I understand</button>
       </div></div></div>`;
   }
-  const MISCONDUCT_REASONS = ["Human trafficking / exploitation", "Sexual or dating violence", "Someone may be in danger or hurting themselves", "Behavior at or after a meetup", "Scam or asking for money", "Harassment or threats", "Under 18", "Fake or impersonation", "Something else"];
+  // Priority 2: one canonical report-reason list for every report surface (mirrors src/report-reasons.js).
+  const REPORT_REASONS = ["Human trafficking / exploitation", "Sexual or dating violence", "Nudity or sexual content", "Someone may be in danger or hurting themselves", "Under 18", "Harassment or threats", "Hate speech or discrimination", "Scam or asking for money", "Spam or selling", "Fake or impersonation", "Inappropriate content", "Behavior at or after a meetup", "Feels unsafe", "Something else"];
+  const MISCONDUCT_REASONS = REPORT_REASONS;
   // Report reasons added Dec 10 2026. Picking the danger reason shows the 911/988 line before sending.
   const DANGER_REASON = "Someone may be in danger or hurting themselves";
   const MEETUP_REASON = "Behavior at or after a meetup";
@@ -6861,6 +6919,8 @@
       state.chatMeetPlan = data.meetPlan || m.meetPlan || null;
       state.chatMatchId = data.matchId || m.matchId || null;
       state.chatDisappear = Boolean(data.disappear);
+      state.chatReadReceipts = data.readReceipts !== false;
+      state.typingFrom = null;
       state.chatSheet = null;
       state.chatLightbox = null;
       if (state.tab === "matches" && !state.overlay && isDuoLayout()) {
@@ -7290,6 +7350,7 @@
           <button type="button" data-act="pick-chat-video">Video</button>
           <button type="button" data-act="open-chat-music">Music link</button>
         </div>` : ""}
+        ${typingHtml()}
         <div class="chat-bar">
           <button type="button" class="icon-btn" data-act="chat-attach" aria-label="Attach" aria-expanded="${attach}">＋</button>
           <input data-field="chat" aria-label="Message" enterkeyhint="send" autocomplete="off" placeholder="Say something..." value="${esc(state.drafts.chat)}" />
@@ -7777,6 +7838,7 @@
     html += `<div class="scroll pad pf-scroll">`;
     // An active safety check stays pinned to the top; otherwise it lives under Safety & account.
     if (state.safetyCheck) html += safetyEventsCard();
+    html += profileCompletenessHtml("you");
     html += profilePreview(p, posts, { isMe: true, counts });
     html += `</div>`;
     return html;
@@ -8006,6 +8068,16 @@
           <button type="button" class="toggle${p.hideSets ? " on" : ""}" data-act="toggle-hide-sets" aria-pressed="${p.hideSets ? "true" : "false"}" aria-label="Hide the sets I'm catching"><i></i></button></div>
         ${(state.blocked || []).length ? state.blocked.map((b) => `<div class="set-row static"><div class="grow">Blocked: ${esc(b.name)}</div><button type="button" class="btn sm ghost" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join("") : `<div class="set-row static"><div class="grow"><div>Blocked people</div><div class="tiny">No one blocked</div></div></div>`}
         ${(state.blocked || []).length ? `<div class="tiny set-hint" style="margin:-4px 0 8px 4px">Blocked people can't see your profile or message you. Tap Unblock to undo.</div>` : ""}
+        <div class="blocked-contacts" data-testid="blocked-contacts">
+          <div class="label" style="margin:12px 0 6px 4px">Block contacts</div>
+          <p class="tiny set-hint" style="margin:0 0 8px 4px">Block someone you know by their phone number or email, even if they don't have an account yet. We only save a scrambled code and a masked label, never the number or email itself. If they join or are already here with that email, you won't see each other in Discover, Likes, or search.</p>
+          <div class="row" style="gap:8px"><input data-field="blockedContactInput" aria-label="Phone number or email to block" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Phone number or email" value="${esc(state.drafts.blockedContactInput || "")}" />
+            <button type="button" class="btn sm primary" data-act="blocked-contact-add">Block</button></div>
+          ${state.blockedContactErr ? `<div class="err" style="margin-top:6px">${esc(state.blockedContactErr)}</div>` : ""}
+          ${(state.blockedContacts || []).length ? (state.blockedContacts || []).map((c) => `<div class="set-row static"><div class="grow">Blocked ${c.kind === "phone" ? "phone" : "email"}: ${esc(c.label)}</div><button type="button" class="btn sm ghost" data-act="blocked-contact-remove" data-id="${c.id}">Remove</button></div>`).join("") : `<p class="tiny set-hint" style="margin:8px 0 0 4px">No blocked contacts</p>`}
+        </div>
+        <div class="set-row static"><div class="grow"><div>Read receipts</div><div class="tiny set-hint">When you and the other person both have this on, you each see "Read" under your latest message once it's been opened. Turning it off also hides theirs from you.</div></div>
+          <button type="button" class="toggle${readReceiptsOn() ? " on" : ""}" data-act="toggle-read-receipts" aria-pressed="${readReceiptsOn() ? "true" : "false"}" aria-label="Read receipts" data-testid="read-receipts-toggle"><i></i></button></div>
         ${navV2() ? `<details class="set-legal"><summary class="set-row"><div class="grow">Legal &amp; support</div><span aria-hidden="true">›</span></summary>${LEGAL_LINKS}</details>` : LEGAL_LINKS}
       </div>
       <div class="notice warn" style="margin-bottom:18px"><strong>Consent first.</strong> Ask, wait for a yes, and look out for each other. You never owe anyone a dance or a meetup.</div>`;
@@ -8044,6 +8116,36 @@
       return `<button type="button" class="chip${isOn(id) ? " on" : ""}" data-act="${act}" data-id="${esc(id)}">${esc(lab)}</button>`;
     }).join("");
     return `<div class="label" style="margin-top:14px">${esc(label)}</div><div class="chips">${chips}</div>`;
+  }
+
+  // ---- Profile completeness meter (Priority 2) ----
+  function profileCompleteness(me) {
+    me = me || {};
+    const media = mediaOf(me).filter((m) => m && (m.url || m.poster || typeof m === "string"));
+    const shows = (Array.isArray(me.upcomingShows) && me.upcomingShows.length) || (Array.isArray(me.events) && me.events.length);
+    const items = [
+      { key: "photo", done: media.length >= 1, nudge: "Add a profile photo", act: "ie-open", id: "photos", weight: 20 },
+      { key: "photo2", done: media.length >= 2, nudge: "Add a 2nd photo", act: "ie-open", id: "photos", weight: 10 },
+      { key: "bio", done: Boolean(String(me.bio || "").trim()), nudge: "Write a short bio", act: "ie-open", id: "bio", weight: 15 },
+      { key: "prompts", done: (me.prompts || []).some((pr) => pr && pr.a), nudge: "Answer a prompt", act: "ie-open", id: "prompts", weight: 15 },
+      { key: "genres", done: (me.vibes || me.genres || []).length > 0, nudge: "Add your favorite genres", act: "ie-open", id: "genres", weight: 15 },
+      { key: "shows", done: Boolean(shows), nudge: "Add a show you're going to", act: "ie-open", id: "shows", weight: 10 },
+      { key: "verified", done: Boolean(me.verified), nudge: "Get verified with a selfie", act: "open-get-verified", id: "", weight: 15 },
+    ];
+    const total = items.reduce((n, i) => n + i.weight, 0);
+    const got = items.reduce((n, i) => n + (i.done ? i.weight : 0), 0);
+    return { percent: Math.round((got / total) * 100), items, missing: items.filter((i) => !i.done) };
+  }
+  function profileCompletenessHtml(where) {
+    if (!state.me) return "";
+    const c = profileCompleteness(state.me);
+    if (c.percent >= 100) return "";
+    const nudges = c.missing.slice(0, 3).map((i) => `<button type="button" class="chip pc-nudge" data-act="pc-nudge" data-id="${esc(i.key)}" data-where="${esc(where || "")}">${esc(i.nudge)}</button>`).join("");
+    return `<section class="pc-meter" data-testid="profile-completeness" aria-label="Profile ${c.percent}% complete">
+      <div class="pc-head"><span class="pc-title">Profile strength</span><span class="pc-pct">${c.percent}%</span></div>
+      <div class="pc-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${c.percent}"><div class="pc-fill" style="width:${c.percent}%"></div></div>
+      <div class="chips pc-nudges">${nudges}</div>
+    </section>`;
   }
 
   function editProfileForm() {
@@ -8125,7 +8227,7 @@
       <input data-field="editInstagram" aria-label="Instagram handle" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="120" placeholder="Instagram @handle or link" value="${esc(state.drafts.editInstagram || "")}" />
       <input data-field="editSpotify" aria-label="Spotify profile" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" placeholder="Spotify profile URL or spotify:user:…" value="${esc(state.drafts.editSpotify || "")}" style="margin-top:8px" />
       <input data-field="editFacebook" aria-label="Facebook profile" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" placeholder="Facebook username or profile link" value="${esc(state.drafts.editFacebook || "")}" style="margin-top:8px" />`);
-    return `<div class="ef-page">${photosSec}${basicsSec}${aboutSec}${lookingSec}${musicSec}${showsSec}${raveSec}${socialsSec}
+    return `<div class="ef-page">${profileCompletenessHtml("edit")}${photosSec}${basicsSec}${aboutSec}${lookingSec}${musicSec}${showsSec}${raveSec}${socialsSec}
       ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
       <div class="edit-preview-actions">
         <button type="button" class="btn ghost" data-act="preview-profile">Preview</button>
@@ -8275,6 +8377,15 @@
     if (opts && opts.scroll) scrollChatToEnd();
     return true;
   }
+  function latestMineMessageId() {
+    const meId = Number(state.me && state.me.id);
+    let latest = 0;
+    for (const m of state.chat || []) {
+      if (Number(m.fromId) === meId && m.attachType !== "system" && Number(m.id) > latest) latest = Number(m.id);
+    }
+    return latest;
+  }
+
   function refreshOpenChat(opts) {
     if (isChatOpen() && document.querySelector(".chat-log") && syncChatLog(opts)) return true;
     // Never replace the composer node while the person is typing.
@@ -8338,10 +8449,11 @@
       inner = esc(m.text);
     }
     const opened = mine && m.disappear && m.readAt ? `<div class="bubble-meta">Opened</div>` : (mine && m.disappear && !m.readAt ? `<div class="bubble-meta">Sent</div>` : "");
+    const readLabel = mine && !m.disappear && m.readAt && m.id && state.chatReadReceipts !== false && readReceiptsOn() && Number(m.id) === latestMineMessageId() ? `<div class="bubble-meta read-receipt" data-testid="read-receipt">Read</div>` : "";
     const flag = !mine && m.id && typ !== "show_invite" ? `<button type="button" class="bubble-flag" data-act="report-msg" data-id="${m.id}" aria-label="Report this message">Report</button>` : "";
     const bother = !mine && m.id && m.flagged ? abusePromptHtml("chat", m.id, m.fromId) : "";
     const safety = !mine && m.id && m.nudge ? nudgePromptHtml("chat", m.id, m.fromId, m.nudge) : "";
-    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${flag}${bother}${safety}</div>`;
+    return `<div class="bubble ${side} ${typ}" data-msg="${m.id}" data-sig="${sig}">${inner}${opened}${readLabel}${flag}${bother}${safety}</div>`;
   }
   async function sendChatMedia(opts) {
     if (!state.chatWith) return null;
@@ -8710,7 +8822,7 @@
           <button class="btn sm primary" data-act="send-comment">Send</button></div></div></div>`;
     }
     if (o.type === "reportPost") {
-      const reasons = ["Human trafficking / exploitation", "Sexual or dating violence", "Scam or asking for money", "Under 18", "Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"];
+      const reasons = REPORT_REASONS;
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
         <h2 class="h2">Report post</h2>
         ${ncImageLink("post:" + o.postId)}
@@ -9054,6 +9166,9 @@
           <div class="set-row static" style="margin-top:12px"><div class="grow"><div>Share my last location if I miss a check-in</div><div class="tiny">Only on a missed check-in or I need help. Not live tracking. Turns off at 8:00 AM and is deleted.</div></div>
             <button type="button" class="toggle${state.drafts.safetyShareGps ? " on" : ""}" data-act="safety-toggle-gps" aria-pressed="${state.drafts.safetyShareGps ? "true" : "false"}" aria-label="Share last location"><i></i></button></div>
           ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+          <div class="label" style="margin-top:16px">Share My Date</div>
+          ${state.drafts.safetyDate && state.drafts.safetyDate.userId ? `<div class="share-date-card" data-testid="setup-date-card"><div style="font-weight:600">Date with ${esc(state.drafts.safetyDate.name || "your match")}</div><div class="tiny">${esc([state.drafts.safetyDate.time, state.drafts.safetyDate.spot].filter(Boolean).join(" · ") || "No time or meet spot added")}</div><button type="button" class="linkish tiny" data-act="share-date-clear">Remove</button></div>` : `<p class="tiny">Meeting a match? Add who, when, and where so your buddy knows.</p>`}
+          <button type="button" class="btn sm ghost" style="margin-top:6px;width:100%" data-act="share-date" data-testid="setup-share-date">${state.drafts.safetyDate && state.drafts.safetyDate.userId ? "Change date" : "Share My Date"}</button>
           <button type="button" class="btn primary" style="margin-top:16px" data-act="safety-start" ${canStart ? "" : "disabled"}>Start Safety Buddy</button>
         </div></div>`;
     }
@@ -9079,6 +9194,9 @@
           ${(c.buddies || []).map((u) => `<div class="row" style="margin-bottom:8px">${personAvatar(u, "av sm")}<div class="grow"><div style="font-weight:600">${esc(u.name)}</div><div class="tiny">${esc(safetySourceLabel(u.source))} · gets alerts tonight</div></div></div>`).join("") || `<p class="tiny">No one on Raveheart yet. Share a link below.</p>`}
           <button type="button" class="btn sm ghost" style="margin-top:6px;width:100%" data-act="safety-share-link" data-id="${c.id}">${links.count ? "Share another link" : "Share a link with someone not on Raveheart"}</button>
           ${links.count ? `<p class="tiny" style="margin-top:6px">${links.count} link${links.count === 1 ? "" : "s"} shared · ${links.lastViewedAt ? "last opened " + esc(timeAgo(links.lastViewedAt)) + " ago" : "not opened yet"}. They don't get texts or alerts from us, so tell them to check the page. <button type="button" class="linkish" data-act="safety-links-revoke" data-id="${c.id}">Stop sharing</button></p>` : `<p class="tiny" style="margin-top:6px">Sends a one-night link from your own Messages. It stops working when your night ends.</p>`}
+          <div class="label" style="margin-top:14px">Share My Date</div>
+          ${c.dateShare ? `<div class="share-date-card" data-testid="active-date-card"><div class="row">${c.dateShare.photo ? `<span class="av sm" style="background-image:url('${esc(c.dateShare.photo)}')"></span>` : ""}<div class="grow"><div style="font-weight:600">Date with ${esc(c.dateShare.name)}</div><div class="tiny">${esc([c.dateShare.time, c.dateShare.spot].filter(Boolean).join(" · ") || "No time or meet spot added")}</div></div></div><button type="button" class="linkish tiny" data-act="share-date-clear">Remove</button></div>` : `<p class="tiny">Not tied to a date yet.</p>`}
+          <button type="button" class="btn sm ghost" style="margin-top:6px;width:100%" data-act="share-date" data-testid="active-share-date">${c.dateShare ? "Change date" : "Share My Date"}</button>
           ${safetyVenueCard(c.venue)}
           <div class="label" style="margin-top:14px">Location note</div>
           <div class="row" style="gap:8px"><input data-field="safetyNote" maxlength="140" aria-label="Location note" placeholder="e.g. rail, left side" value="${esc(state.drafts.safetyNote != null && state.drafts.safetyNote !== "" ? state.drafts.safetyNote : (c.locationNote || ""))}" />
@@ -9128,22 +9246,33 @@
           <p class="safety-disclaimer">This alert is from Raveheart Safety Buddy. It is not an emergency service and does not contact police. If someone is in danger, <a href="tel:911">call 911</a>.</p>
         </div></div>`;
     }
-    if (o.type === "share") {
-      const evName = (state.events.find((e) => e.id === state.live.eventId) || {}).name || "your event";
-      const friends = ["Riley (trusted friend)"].concat(state.matches.map((m) => m.user.name));
-      return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
-        <h2 class="h2" style="font-size:22px">Share a meetup note with a friend</h2>
-        <p class="sub">In-app only. Nothing is actually sent or tracked. A real launch would share a live pin for 2 hours.</p>
-        <div class="label" style="margin-top:12px">Share with</div>
-        <div class="chips">${friends.map((n) => `<button class="chip${(o.with || friends[0]) === n ? " on" : ""}" data-act="share-with" data-id="${esc(n)}">${esc(n)}</button>`).join("")}</div>
-        <p class="muted" style="margin-top:12px">They'd see you at ${esc(evName)}${state.live.meetupSpot ? ", " + esc(state.live.meetupSpot) : ""}.</p>
-        <button class="btn primary" style="margin-top:16px" data-act="confirm-share">Share for 2 hours (demo)</button>
+    if (o.type === "share" || o.type === "shareDate") {
+      // Share My Date (Priority 2): replaces the old demo share sheet. Ties Safety Buddy to one of your matches.
+      const list = state.dateMatches || [];
+      const picked = list.find((m) => String(m.userId) === String(o.dateUserId || "")) || null;
+      const active = state.safetyCheck;
+      const photo = (m) => m.photo ? `<span class="av sm" style="background-image:url('${esc(m.photo)}')"></span>` : `<span class="av sm">${esc((m.name || "?")[0])}</span>`;
+      return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1" data-testid="share-my-date"><div class="grab"></div>
+        <h2 class="h2" style="font-size:22px">Share My Date</h2>
+        <p class="sub">Pick the match you're meeting. Your Safety Buddy sees who you're with, when, and where, and gets an alert if you miss a check-in.</p>
+        ${state.dateMatches == null ? `<p class="tiny" style="margin-top:12px">Loading your matches…</p>` : (list.length ? `<div class="label" style="margin-top:12px">Your matches</div>${list.map((m) => `<button type="button" class="safety-buddy${picked && picked.userId === m.userId ? " on" : ""}" data-act="share-date-pick" data-id="${m.userId}" aria-pressed="${picked && picked.userId === m.userId ? "true" : "false"}">
+            ${photo(m)}<div class="grow"><div style="font-weight:600">${esc(m.name)}</div><div class="src">${esc([m.time, m.spot].filter(Boolean).join(" · ") || "No meet plan yet")}</div></div>
+            <span class="safety-check">${picked && picked.userId === m.userId ? "✓" : ""}</span>
+          </button>`).join("")}` : `<p class="tiny" style="margin-top:12px">Match with someone first, then you can share your date.</p>`)}
+        ${picked ? `<div class="share-date-card" data-testid="share-date-card" style="margin-top:14px">
+          <div class="row">${photo(picked)}<div class="grow"><div style="font-weight:600">Date with ${esc(picked.name)}</div></div></div>
+          <div class="label" style="margin-top:10px">Date / time</div>
+          <input data-field="shareDateTime" maxlength="80" aria-label="Date and time" placeholder="e.g. Sat 10:30 PM" value="${esc(state.drafts.shareDateTime != null ? state.drafts.shareDateTime : (picked.time || ""))}" />
+          <div class="label" style="margin-top:10px">Meet spot / venue</div>
+          <input data-field="shareDateSpot" maxlength="80" aria-label="Meet spot or venue" placeholder="e.g. By the merch booth, Sky SLC" value="${esc(state.drafts.shareDateSpot != null ? state.drafts.shareDateSpot : (picked.spot || ""))}" />
+        </div>` : ""}
+        ${safetyDisclaimer()}
+        ${state.err ? `<div class="err">${esc(state.err)}</div>` : ""}
+        <button class="btn primary" style="margin-top:16px;width:100%" data-act="share-date-confirm" ${picked ? "" : "disabled"}>${active ? "Share with my Safety Buddy" : "Set up Safety Buddy for this date"}</button>
         <button class="btn ghost" style="margin-top:8px" data-act="close">Cancel</button></div></div>`;
     }
     if (o.type === "report") {
-      const reasons = o.context === "photo"
-        ? ["Human trafficking / exploitation", "Nudity or sexual content", "Not them / fake", "Under 18", "Violence or hate", "Something else"]
-        : ["Human trafficking / exploitation", "Inappropriate messages", "Fake or misleading", "Scam or asking for money", "Harassment or threats", "Sexual or dating violence", DANGER_REASON, MEETUP_REASON, "Under 18", "Feels unsafe", "Something else"];
+      const reasons = REPORT_REASONS;
       const title = o.context === "message" ? "Report this message" : (o.context === "photo" ? "Report this photo" : "Report misconduct or block");
       const ncRef = o.context === "message" && o.messageId ? "message:" + o.messageId : (o.context === "photo" && o.photoUrl ? o.photoUrl : "profile:" + o.id);
       return `<div class="sheet-bg" data-act="close"><div class="sheet" data-stop="1"><div class="grab"></div>
@@ -9917,7 +10046,7 @@
         }
         return;
       }
-      if (act === "open-settings") { state.overlay = { type: "settings" }; render(); quiet(Promise.all([loadBlocks(), loadReferral()]).then(() => render())); return; }
+      if (act === "open-settings") { state.overlay = { type: "settings" }; render(); quiet(Promise.all([loadBlocks(), loadBlockedContacts(), loadReferral()]).then(() => render())); return; }
       if (act === "chat-menu") {
         state.overlay = { type: "chatMenu", weMet: null, returnTo: state.overlay };
         render();
@@ -10182,7 +10311,7 @@
         state.overlay = { type: "editProfile", returnTo: state.overlay && state.overlay.type === "settings" ? state.overlay : null };
         render(); return;
       }
-      if (act === "settings") { state.overlay = { type: "settings" }; render(); quiet(Promise.all([loadBlocks(), loadReferral()]).then(() => render())); return; }
+      if (act === "settings") { state.overlay = { type: "settings" }; render(); quiet(Promise.all([loadBlocks(), loadBlockedContacts(), loadReferral()]).then(() => render())); return; }
       if (act === "photo-view") {
         const src = (el && el.getAttribute("data-src")) || "";
         const uid = (el && el.getAttribute("data-user")) || "";
@@ -11913,6 +12042,7 @@
       if (act === "send-chat") {
         const text = state.drafts.chat.trim();
         if (!text || !state.chatWith) return;
+        sendTypingStop();
         rememberFirstSend(act, id);
         const music = parseMusicLink(text);
         if (music && !/\s/.test(text)) {
@@ -12065,6 +12195,11 @@
           shareGps: Boolean(state.drafts.safetyShareGps),
           timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Denver"),
         };
+        if (state.drafts.safetyDate && state.drafts.safetyDate.userId) {
+          body.dateUserId = state.drafts.safetyDate.userId;
+          body.dateTime = state.drafts.safetyDate.time || "";
+          body.dateSpot = state.drafts.safetyDate.spot || "";
+        }
         if (kind === "interval") body.intervalMinutes = Number(state.drafts.safetyInterval || 120);
         else {
           const dueAt = safetyDueAtFromTime(state.drafts.safetyTime);
@@ -12078,6 +12213,7 @@
         }
         const data = await api("/api/safety", { method: "POST", body });
         state.safetyCheck = data.check;
+        state.drafts.safetyDate = null;
         state.err = "";
         state.overlay = { type: "safetyActive" };
         render();
@@ -12187,13 +12323,100 @@
         }));
         return;
       }
-      if (act === "share-loc") { state.overlay = { type: "share", with: "Riley (trusted friend)", returnTo: state.overlay && ["settings", "live"].includes(state.overlay.type) ? state.overlay : null }; render(); return; }
-      if (act === "share-with") { state.overlay = Object.assign({}, state.overlay, { with: id }); render(); return; }
-      if (act === "confirm-share") {
-        const evName = (state.events.find((e) => e.id === state.live.eventId) || {}).name || "";
-        const data = await api("/api/safety/share", { method: "POST", body: { with: (state.overlay && state.overlay.with) || "Riley (trusted friend)", event: evName } });
-        state.locationShare = { with: (state.overlay && state.overlay.with) || "Riley", event: evName };
-        state.overlay = null; render(); return;
+      if (act === "pc-nudge") {
+        const c = profileCompleteness(state.me);
+        const item = c.items.find((i) => i.key === id);
+        if (!item) return;
+        const inEdit = state.overlay && state.overlay.type === "editProfile";
+        if (item.act === "open-get-verified") { await handle("open-get-verified", el); return; }
+        if (inEdit) {
+          const titles = { photo: "Photos", photo2: "Photos", bio: "Basics", prompts: "Prompts", genres: "Genre badges", shows: "Shows" };
+          const want = titles[item.key] || "";
+          const target = Array.from(document.querySelectorAll(".ef-sec, .label")).find((n) => (n.textContent || "").trim().startsWith(want));
+          if (target && target.scrollIntoView) target.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+        if (item.key === "shows") {
+          const sec = document.querySelector('[data-pf="shows"]');
+          if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        if (item.id !== "shows") ieOpen(item.id);
+        return;
+      }
+      if (act === "toggle-read-receipts") {
+        const on = !readReceiptsOn();
+        if (state.me) state.me.readReceiptsEnabled = on;
+        render();
+        try { await api("/api/me/read-receipts", { method: "POST", body: { enabled: on } }); } catch (e) { if (state.me) state.me.readReceiptsEnabled = !on; render(); }
+        return;
+      }
+      if (act === "blocked-contact-add") {
+        const contact = String(state.drafts.blockedContactInput || "").trim();
+        state.blockedContactErr = "";
+        if (!contact) { state.blockedContactErr = "Enter a phone number or email address."; render(); return; }
+        try {
+          await api("/api/blocked-contacts", { method: "POST", body: { contact } });
+          state.drafts.blockedContactInput = "";
+          await loadBlockedContacts();
+          toast("Contact blocked.");
+        } catch (e) { state.blockedContactErr = (e && e.message) || "Enter a valid phone number or email address."; }
+        render();
+        return;
+      }
+      if (act === "blocked-contact-remove") {
+        try { await api("/api/blocked-contacts/" + Number(id) + "/remove", { method: "POST", body: {} }); await loadBlockedContacts(); } catch (_) {}
+        render();
+        return;
+      }
+      if (act === "share-loc" || act === "share-date") {
+        const prev = state.overlay;
+        state.err = "";
+        state.dateMatches = null;
+        state.drafts.shareDateTime = null;
+        state.drafts.shareDateSpot = null;
+        state.overlay = { type: "shareDate", dateUserId: id ? Number(id) : ((state.safetyCheck && state.safetyCheck.dateShare && state.safetyCheck.dateShare.userId) || null), returnTo: prev && ["settings", "live", "safetySetup", "safetyActive", "chat"].includes(prev.type) ? prev : null };
+        render();
+        try { const data = await api("/api/safety/date-matches"); state.dateMatches = data.matches || []; } catch (_) { state.dateMatches = []; }
+        if (state.overlay && state.overlay.type === "shareDate") render();
+        return;
+      }
+      if (act === "share-date-pick") {
+        state.drafts.shareDateTime = null;
+        state.drafts.shareDateSpot = null;
+        state.overlay = Object.assign({}, state.overlay, { dateUserId: Number(id) });
+        render();
+        return;
+      }
+      if (act === "share-date-confirm") {
+        const o = state.overlay || {};
+        const picked = (state.dateMatches || []).find((m) => String(m.userId) === String(o.dateUserId || ""));
+        if (!picked) return;
+        const dateTime = String(state.drafts.shareDateTime != null ? state.drafts.shareDateTime : (picked.time || "")).trim();
+        const dateSpot = String(state.drafts.shareDateSpot != null ? state.drafts.shareDateSpot : (picked.spot || "")).trim();
+        state.err = "";
+        try {
+          if (state.safetyCheck && state.safetyCheck.id) {
+            const data = await api("/api/safety/" + state.safetyCheck.id + "/date", { method: "POST", body: { dateUserId: picked.userId, dateTime, dateSpot } });
+            state.safetyCheck = data.check || state.safetyCheck;
+            state.overlay = { type: "safetyActive" };
+            render();
+            toast("Shared your date with " + picked.name + " with your Safety Buddy.");
+          } else {
+            state.drafts.safetyDate = { userId: picked.userId, name: picked.name, time: dateTime, spot: dateSpot };
+            state.overlay = { type: "safetySetup", eventId: state.drafts.safetyEvent || "" };
+            render();
+            quiet(Promise.all([loadSafetyBuddies(state.drafts.safetyEvent || ""), loadEvents(), loadSafety()]).then(() => render()));
+          }
+        } catch (e) { state.err = (e && e.message) || "Couldn't share your date. Try again."; render(); }
+        return;
+      }
+      if (act === "share-date-clear") {
+        if (state.safetyCheck && state.safetyCheck.id) {
+          try { const data = await api("/api/safety/" + state.safetyCheck.id + "/date", { method: "POST", body: { dateUserId: null } }); state.safetyCheck = data.check || state.safetyCheck; } catch (_) {}
+        }
+        state.drafts.safetyDate = null;
+        render();
+        return;
       }
       if (act === "report") {
         state.overlay = { type: "report", id: Number(id), reason: "" };
@@ -12698,6 +12921,7 @@
     }
     state.drafts[field] = v;
     if (field === "showPickQ" && state.showPicker) { state.showPicker.q = v; filterShowPicker(); }
+    if (field === "chat" && String(v || "").trim()) sendTyping();
     const cityCtx = e.target.getAttribute("data-city-input");
     if (cityCtx) { state.cityTyping = state.cityTyping || {}; state.cityTyping[cityCtx] = true; setCityErr(cityCtx, ""); paintCityResults(cityCtx, { typed: true }); }
   });

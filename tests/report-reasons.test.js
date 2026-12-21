@@ -59,8 +59,8 @@ describe("R. report reasons", () => {
   });
   test("both reasons are offered in the misconduct form and the person report sheet; danger shows the 911/988 line", () => {
     const js = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
-    assert.match(js, /const MISCONDUCT_REASONS = \[[^\]]*"Someone may be in danger or hurting themselves", "Behavior at or after a meetup"/);
-    assert.match(js, /"Sexual or dating violence", DANGER_REASON, MEETUP_REASON, "Under 18", "Feels unsafe"/);
+    assert.match(js, /const REPORT_REASONS = \[[^\]]*"Someone may be in danger or hurting themselves"[^\]]*"Behavior at or after a meetup"/);
+    assert.match(js, /"Sexual or dating violence", "Nudity or sexual content", "Someone may be in danger or hurting themselves", "Under 18"/);
     assert.ok(js.includes("If someone is in immediate danger, call <a href=\"tel:911\">911</a>. For suicide or crisis support, call or text <a href=\"tel:988\">988</a> (U.S.). We'll review your report within 24 hours, but this inbox is not monitored around the clock."));
     assert.match(js, /\$\{dangerLineHtml\(o\.reason\)\}/);
     assert.match(js, /\$\{o\.context === "photo" \? "" : dangerLineHtml\(o\.reason\)\}/);

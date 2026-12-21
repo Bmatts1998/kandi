@@ -78,7 +78,13 @@ function installSocialExtras({ app, getDb, auth, publicUser, blockedSet, broadca
     } catch (err) {
       console.error("disappear read:", err.message || err);
     }
-    res.json({ ok: true, unread: await unreadFor(req.user.id), ...extra });
+    let receipts = true;
+    try {
+      const otherUid = Number(m.a_id) === Number(req.user.id) ? m.b_id : m.a_id;
+      const prefs = await db().prepare(`SELECT read_receipts_enabled FROM users WHERE id=? OR id=?`).all(req.user.id, otherUid);
+      receipts = (prefs || []).length === 2 && (prefs || []).every((u) => u.read_receipts_enabled == null || Number(u.read_receipts_enabled) !== 0);
+    } catch (_) { receipts = true; }
+    res.json({ ok: true, unread: await unreadFor(req.user.id), ...extra, readReceipts: receipts });
   });
 
   app.post("/api/matches/:userId/unmatch", auth, async (req, res) => {

@@ -99,7 +99,7 @@ describe("S-U3: post report reasons", () => {
     c.state.overlay = { type: "reportPost", postId: 1 };
     const html = c.overlays();
     assert.match(html, /<h2 class="h2">Report post<\/h2>/);
-    for (const r of ["Human trafficking / exploitation", "Sexual or dating violence", "Scam or asking for money", "Under 18", "Spam", "Harassment", "Inappropriate", "Impersonation", "Something else"]) {
+    for (const r of ["Human trafficking / exploitation", "Sexual or dating violence", "Scam or asking for money", "Under 18", "Spam or selling", "Harassment or threats", "Inappropriate content", "Fake or impersonation", "Hate speech or discrimination", "Something else"]) {
       assert.ok(html.includes(`data-id="${r}"`), "post report reason: " + r);
     }
   });

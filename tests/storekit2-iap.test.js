@@ -464,7 +464,7 @@ describe("StoreKit 2 Apple IAP — JWS verification, endpoints, notifications & 
     assert.equal(bob.subscription_status, "refunded");
   });
 
-  test("native Swift StoreKit 2 plugin files, Xcode project, and SW cache kandi-v134 are wired", () => {
+  test("native Swift StoreKit 2 plugin files, Xcode project, and SW cache kandi-v135 are wired", () => {
     const pluginSwift = fs.readFileSync(path.join(rootDir, "mobile/ios/App/App/RaveheartIAPPlugin.swift"), "utf8");
     assert.ok(pluginSwift.includes("import StoreKit"));
     assert.ok(pluginSwift.includes("Product.products(for:"));
@@ -482,6 +482,6 @@ describe("StoreKit 2 Apple IAP — JWS verification, endpoints, notifications & 
     assert.ok(pbx.includes("RaveheartViewController.swift in Sources"));
 
     const sw = fs.readFileSync(path.join(rootDir, "public/sw.js"), "utf8");
-    assert.ok(sw.includes('const CACHE = "kandi-v134";'));
+    assert.ok(sw.includes('const CACHE = "kandi-v135";'));
   });
 });

@@ -218,7 +218,14 @@ async function markDisappearRead(db, { match, readerId, messageIds, broadcastToU
   if (newly.length && broadcastToUser) {
     const payload = { type: "messages-read", matchId: match.id, messageIds: newly, readAt: now };
     broadcastToUser(readerId, payload);
-    broadcastToUser(otherId, payload);
+    // Priority 2: read receipts. Disappearing messages still report "Opened"; the receipt flag tells
+    // the sender's app whether to show "Read" (both people must have read receipts on).
+    let receipts = true;
+    try {
+      const prefs = await db.prepare(`SELECT id, read_receipts_enabled FROM users WHERE id=? OR id=?`).all(readerId, otherId);
+      receipts = (prefs || []).every((u) => u.read_receipts_enabled == null || Number(u.read_receipts_enabled) !== 0) && (prefs || []).length === 2;
+    } catch (_) { receipts = true; }
+    broadcastToUser(otherId, Object.assign({}, payload, { readReceipts: receipts }));
     setTimeout(() => {
       purgeExpiredMessages(db, broadcastToUser).catch((err) => {
         console.error("disappear after read:", err.message || err);
@@ -307,8 +314,14 @@ function installChat({ app, getDb, auth, publicUser, blockedSet, pairIds, broadc
     if (!match) return;
     const rows = await db().prepare(`SELECT * FROM messages WHERE match_id=? ORDER BY id ASC`).all(match.id);
     const shared = sharedShows ? await sharedShows(db(), req.user.id, otherId) : [];
+    let readReceipts = true;
+    try {
+      const prefs = await db().prepare(`SELECT read_receipts_enabled FROM users WHERE id=? OR id=?`).all(req.user.id, otherId);
+      readReceipts = (prefs || []).length === 2 && (prefs || []).every((u) => u.read_receipts_enabled == null || Number(u.read_receipts_enabled) !== 0);
+    } catch (_) { readReceipts = true; }
     res.json({
       matchId: match.id,
+      readReceipts,
       // Safety nudges are for recipients only: never on the caller's own messages.
       messages: rows.map(publicMessage).map((m) => (m && m.nudge && Number(m.fromId) === Number(req.user.id) ? withoutNudge(m) : m)),
       disappear: Boolean(Number(match.disappear)),

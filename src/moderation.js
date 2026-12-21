@@ -332,7 +332,7 @@ function createModeration({ getDb, isAdminUser, notifyPush, publicBase, env }) {
   async function createReport({ reporter, target, targetUsername, reason, kind, postId, messageId, photoUrl, details }) {
     const k = KINDS.has(kind) ? kind : (postId ? "post" : "profile");
     const evidence = await buildEvidence(db(), { reporterId: reporter.id, target, postId, messageId, photoUrl });
-    const reasonText = clip(reason, 200) || "Something else";
+    const reasonText = require("./report-reasons").canonicalReason(clip(reason, 200));
     const priority = isHighPriorityReason(reasonText) ? 1 : 0;
     const info = await db().prepare(
       `INSERT INTO reports (reporter_id, target_id, reason, post_id, kind, status, details, message_id, photo_url, evidence, reporter_username, target_username, target_name, target_email, created_at, priority)

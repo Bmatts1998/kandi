@@ -212,7 +212,10 @@ async function ensureTables(db) {
     created_at TEXT ${nowDef}
   )`);
   // Safety Buddy upgrade (additive): reminder tracking, wipe stamp, and one-night share links.
-  for (const [col, type] of [["reminder_for", "TEXT"], ["reminder_stage", "INTEGER DEFAULT 0"], ["wiped_at", "TEXT"]]) {
+  // Share My Date (Priority 2): the match this Safety Buddy night is about, snapshotted at share time.
+  for (const [col, type] of [["reminder_for", "TEXT"], ["reminder_stage", "INTEGER DEFAULT 0"], ["wiped_at", "TEXT"],
+    ["date_user_id", "INTEGER"], ["date_name", "TEXT DEFAULT ''"], ["date_photo", "TEXT DEFAULT ''"],
+    ["date_time", "TEXT DEFAULT ''"], ["date_spot", "TEXT DEFAULT ''"]]) {
     try {
       await db.exec(pg
         ? `ALTER TABLE safety_checks ADD COLUMN IF NOT EXISTS ${col} ${type}`
@@ -497,6 +500,13 @@ function shapeCheck(row, buddies, extra) {
     endedAt: row.ended_at || null,
     endedReason: row.ended_reason || null,
     buddies: buddies || [],
+    dateShare: row.date_user_id ? {
+      userId: Number(row.date_user_id),
+      name: row.date_name || "",
+      photo: row.date_photo || "",
+      time: row.date_time || "",
+      spot: row.date_spot || "",
+    } : null,
     disclaimer: DISCLAIMER,
     ...(extra || {}),
   };
@@ -784,6 +794,53 @@ function checkStatusForClient(check, nowMs) {
   return { ...((typeof check.userId === "number" || check.id) ? {} : {}), phase, dueInMs: dueAt ? dueAt - now : null, graceEndsInMs: dueAt ? dueAt + graceMs - now : null };
 }
 
+async function matchRowBetween(db, a, b) {
+  const x = Math.min(Number(a), Number(b));
+  const y = Math.max(Number(a), Number(b));
+  return db.prepare(`SELECT * FROM matches WHERE a_id=? AND b_id=?`).get(x, y);
+}
+
+function photoOf(publicUser, u) {
+  try {
+    const p = publicUser ? publicUser(u) : null;
+    const first = p && Array.isArray(p.photos) ? p.photos[0] : null;
+    if (!first) return "";
+    return typeof first === "string" ? first : String(first.url || first.poster || "");
+  } catch (_) { return ""; }
+}
+
+async function meetEventName(db, key) {
+  if (!key) return "";
+  try {
+    const e = await db.prepare(`SELECT name FROM events WHERE id=? OR event_key=?`).get(String(key), String(key));
+    return (e && e.name) || "";
+  } catch (_) { return ""; }
+}
+
+async function listDateMatches(db, userId, blocked, publicUser) {
+  const rows = await db.prepare(`SELECT * FROM matches WHERE a_id=? OR b_id=? ORDER BY created_at DESC`).all(userId, userId);
+  const out = [];
+  for (const m of rows || []) {
+    const otherId = Number(m.a_id) === Number(userId) ? Number(m.b_id) : Number(m.a_id);
+    if (blocked && blocked.has(otherId)) continue;
+    const u = await db.prepare(`SELECT * FROM users WHERE id=?`).get(otherId);
+    if (!u || u.banned_at) continue;
+    const spot = m.meet_spot || (await meetEventName(db, m.meet_event_key)) || "";
+    out.push({ userId: otherId, matchId: Number(m.id), name: u.name || u.username || "", photo: photoOf(publicUser, u), time: m.meet_time || "", spot });
+  }
+  return out;
+}
+
+async function dateShareFor(db, userId, otherId, publicUser, timeOverride, spotOverride) {
+  if (!otherId || Number(otherId) === Number(userId)) return null;
+  const m = await matchRowBetween(db, userId, otherId);
+  if (!m) return null;
+  const u = await db.prepare(`SELECT * FROM users WHERE id=?`).get(otherId);
+  if (!u || u.banned_at) return null;
+  const spot = spotOverride || m.meet_spot || (await meetEventName(db, m.meet_event_key)) || "";
+  return { userId: Number(otherId), name: String(u.name || u.username || "").slice(0, 80), photo: photoOf(publicUser, u).slice(0, 300), time: timeOverride || m.meet_time || "", spot };
+}
+
 function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUser }) {
   const db = () => getDb();
   let ready = null;
@@ -873,6 +930,31 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     res.json({ people, disclaimer: DISCLAIMER });
   });
 
+  // Share My Date: matches to pick from, with the saved meet plan (time + spot) for each.
+  app.get("/api/safety/date-matches", auth, async (req, res) => {
+    await ensure();
+    const blocked = await blockedSet(req.user.id);
+    res.json({ matches: await listDateMatches(db(), req.user.id, blocked, publicUser) });
+  });
+
+  // Tie the active Safety Buddy night to a match (or clear it with dateUserId null).
+  app.post("/api/safety/:id/date", auth, async (req, res) => {
+    await ensure();
+    const check = await db().prepare(`SELECT * FROM safety_checks WHERE id=? AND user_id=? AND status='active'`).get(Number(req.params.id), req.user.id);
+    if (!check) return res.status(404).json({ error: "No active Safety Buddy night." });
+    const body = req.body || {};
+    const dateUserId = Number(body.dateUserId || body.date_user_id || 0);
+    if (!dateUserId) {
+      await db().prepare(`UPDATE safety_checks SET date_user_id=NULL, date_name='', date_photo='', date_time='', date_spot='' WHERE id=?`).run(check.id);
+      return res.json({ ok: true, check: await shapedActive(req.user.id) });
+    }
+    const d = await dateShareFor(db(), req.user.id, dateUserId, publicUser, clipNote(body.dateTime || body.date_time), clipNote(body.dateSpot || body.date_spot));
+    if (!d) return res.status(400).json({ error: "Pick one of your matches to share your date." });
+    await db().prepare(`UPDATE safety_checks SET date_user_id=?, date_name=?, date_photo=?, date_time=?, date_spot=? WHERE id=?`)
+      .run(d.userId, d.name, d.photo, d.time, d.spot, check.id);
+    res.json({ ok: true, check: await shapedActive(req.user.id) });
+  });
+
   app.post("/api/safety", auth, async (req, res) => {
     await ensure();
     const body = req.body || {};
@@ -933,6 +1015,13 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     }
     if (!accepted.length && !linkOnly) return res.status(400).json({ error: "That person isn't available as a Safety Buddy. Pick a friend, a match, or someone in your crew." });
 
+    let dateShare = null;
+    const dateUserId = Number(body.dateUserId || body.date_user_id || 0);
+    if (dateUserId) {
+      dateShare = await dateShareFor(db(), req.user.id, dateUserId, publicUser, clipNote(body.dateTime || body.date_time), clipNote(body.dateSpot || body.date_spot));
+      if (!dateShare) return res.status(400).json({ error: "Pick one of your matches to share your date." });
+    }
+
     const evKey = eventId;
     const info = await db().prepare(`
       INSERT INTO safety_checks (
@@ -946,6 +1035,10 @@ function installSafety({ app, getDb, auth, publicUser, blockedSet, broadcastToUs
     );
     const checkId = Number(info.lastInsertRowid);
     if (!checkId) return res.status(500).json({ error: "Couldn't start the safety check. Try again." });
+    if (dateShare) {
+      await db().prepare(`UPDATE safety_checks SET date_user_id=?, date_name=?, date_photo=?, date_time=?, date_spot=? WHERE id=?`)
+        .run(dateShare.userId, dateShare.name, dateShare.photo, dateShare.time, dateShare.spot, checkId);
+    }
     for (const b of accepted) {
       await db().prepare(`INSERT OR IGNORE INTO safety_buddies (check_id, user_id, source, created_at) VALUES (?,?,?,?)`)
         .run(checkId, b.id, b.source, nowIso(now));

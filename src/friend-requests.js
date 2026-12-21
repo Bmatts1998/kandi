@@ -179,7 +179,8 @@ function installFriendRequests({ app, getDb, auth, publicUser, blockedSet, broad
         if (st) { found.set(Number(u.id), compactPerson(publicUser, u, st)); exact = true; }
       }
     }
-    res.json({ people: Array.from(found.values()), exact });
+    const contactHidden = await require("./blocked-contacts").contactHiddenIds(db(), me);
+    res.json({ people: Array.from(found.values()).filter((p) => !contactHidden.has(Number(p.id))), exact });
   });
 
   app.get("/api/friends/state/:userId", auth, async (req, res) => {

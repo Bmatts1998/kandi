@@ -493,7 +493,7 @@ function installFeed({ app, getDb, auth, upload, uploadPost, publicUser, blocked
 
   app.post("/api/posts/:id/report", auth, async (req, res) => {
     const id = Number(req.params.id);
-    const reason = String(req.body.reason || "Something else").slice(0, 200);
+    const reason = require("./report-reasons").canonicalReason(String(req.body.reason || "Something else").slice(0, 200));
     const post = await db().prepare(`SELECT * FROM posts WHERE id=?`).get(id);
     if (!post) return res.status(404).json({ error: "Post not found." });
     if (Number(post.user_id) === Number(req.user.id)) return res.status(400).json({ error: "You can't report your own post." });

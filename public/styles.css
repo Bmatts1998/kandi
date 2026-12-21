@@ -1109,6 +1109,26 @@ body.sp-dock-on #app { padding-bottom: 130px; }
 body.chat-open .terms-banner, body.sheet-open .terms-banner { display: none; }
 
 
+/* Priority 2: profile completeness, typing indicator, read receipts, Share My Date */
+.pc-meter { background: #000; border: 1px solid rgba(255,106,0,.45); border-radius: 16px; padding: 12px 14px; margin: 0 0 14px; }
+.pc-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; }
+.pc-title { color: #ffffff; }
+.pc-pct { color: #ff5c00; }
+.pc-track { height: 8px; border-radius: 999px; background: #141414; overflow: hidden; margin-top: 8px; }
+.pc-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #ff8a1a, #ff5c00); transition: width .3s ease; }
+.pc-nudges { margin-top: 10px; }
+.pc-nudge { border-color: #ff5c00; color: #ff8a1a; }
+.typing-indicator { display: flex; align-items: center; gap: 6px; padding: 4px 18px; font-size: 13px; color: #ff8a1a; }
+.typing-indicator[hidden] { display: none; }
+.typing-dots { display: inline-flex; gap: 3px; }
+.typing-dots i { width: 5px; height: 5px; border-radius: 50%; background: #ff5c00; animation: typingBlink 1.2s infinite ease-in-out; }
+.typing-dots i:nth-child(2) { animation-delay: .2s; }
+.typing-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes typingBlink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+.read-receipt { color: #ff8a1a; }
+.share-date-card { background: #000; border: 1px solid rgba(255,106,0,.45); border-radius: 14px; padding: 10px 12px; }
+.blocked-contacts input { flex: 1; }
+
 /* =====================================================================
    iPhone Duo unfolded dual-pane & foldable display support
    Strictly black (#000 / #0f0f10 / #141414) + neon orange (#ff5c00 / #ff8a1a).
@@ -1535,3 +1555,4 @@ body.chat-open .terms-banner, body.sheet-open .terms-banner { display: none; }
     padding-left: 16px;
   }
 }
+

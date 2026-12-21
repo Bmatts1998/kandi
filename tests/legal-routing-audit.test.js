@@ -132,9 +132,9 @@ describe("legal/public page routing and copy audit", () => {
     assert.ok(!r.body.includes("Use this address for support"));
   });
 
-  test("SW cache is kandi-v134; NAV_V2 off and TERMS_VERSION unchanged", () => {
+  test("SW cache is kandi-v135; NAV_V2 off and TERMS_VERSION unchanged", () => {
     const sw = fs.readFileSync(path.join(root, "public", "sw.js"), "utf8");
-    assert.ok(sw.includes('const CACHE = "kandi-v134"'));
+    assert.ok(sw.includes('const CACHE = "kandi-v135"'));
     assert.ok(fs.readFileSync(path.join(root, "src", "terms.js"), "utf8").includes('const TERMS_VERSION = "2026-12-10"'));
     assert.ok(fs.readFileSync(path.join(root, "src", "server.js"), "utf8").includes('navV2: process.env.NAV_V2 === "1"'));
   });

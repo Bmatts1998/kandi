@@ -84,6 +84,7 @@ const showCrew = require("./show-crew");
 const { installFriendRequests } = require("./friend-requests");
 const { installShowFriends } = require("./show-friends");
 const { installSafety } = require("./safety");
+const blockedContactsLib = require("./blocked-contacts");
 const { installTrades, deleteTradesForUser } = require("./trade-routes");
 const sets = require("./sets");
 const pushLib = require("./push");
@@ -968,6 +969,7 @@ async function deleteAccountData(user, opts = {}) {
   await db.prepare(`DELETE FROM likes WHERE from_id=? OR to_id=?`).run(id, id);
   await db.prepare(`DELETE FROM passes WHERE from_id=? OR to_id=?`).run(id, id);
   await db.prepare(`DELETE FROM blocks WHERE user_id=? OR blocked_id=?`).run(id, id);
+  try { await db.prepare(`DELETE FROM blocked_contacts WHERE user_id=?`).run(id); } catch (_) {}
   // Reports are kept (with their snapshot and evidence) for safety review; only stamp who left.
   try { await moderation.onAccountDeleted(user); } catch (err) { console.error("report snapshot on account delete:", err && err.message); }
   await db.prepare(`DELETE FROM sessions WHERE user_id=?`).run(id);
@@ -1086,6 +1088,7 @@ app.get("/api/me", auth, async (req, res) => {
     upcomingShows: upcoming.shows,
     genreCatalog: genreCatalog(),
     // Five-tab nav + visual cleanup for everyone (default off: only iOS build 13+ gets it).
+    readReceiptsEnabled: req.user.read_receipts_enabled == null || Number(req.user.read_receipts_enabled) !== 0,
     navV2: process.env.NAV_V2 === "1",
     launchBanner: launchBanner.publicState(),
     // After-date check-in prompt (null unless AFTER_DATE_CHECKIN=1 and a Safety Buddy night or show meetup just ended).
@@ -1615,8 +1618,9 @@ app.get("/api/discover", auth, async (req, res) => {
     const theirs = showsByUser.get(Number(uid)) || [];
     return theirs.filter((e) => myIds.has(e.id) || myKeys.has(e.event_key || e.id)).map((e) => compactShow(e));
   }
+  const contactHidden = await blockedContactsLib.contactHiddenIds(db, req.user);
   let rows = (await db.prepare(`SELECT * FROM users WHERE id != ?`).all(req.user.id))
-    .filter((u) => isAdult(u) && !mailer.isLocked(u) && !excludedFromDiscover(u, rel));
+    .filter((u) => isAdult(u) && !mailer.isLocked(u) && !excludedFromDiscover(u, rel) && !contactHidden.has(Number(u.id)));
   const myGenres = normalizeGenreIds(parseJsonList(req.user.vibes, []));
   const sharedMap = new Map();
   const genreMap = new Map();
@@ -1695,6 +1699,7 @@ app.post("/api/like", auth, screeningNotice.memberComms({ selfieGate: blockIfSel
   if ((await blockedSet(req.user.id)).has(toId)) return res.status(400).json({ error: "You can't like this person." });
   const targetUser = await db.prepare(`SELECT * FROM users WHERE id=?`).get(toId);
   if (!targetUser) return res.status(404).json({ error: "That profile isn't available." });
+  if (await blockedContactsLib.contactHiddenBetween(db, req.user, targetUser)) return res.status(404).json({ error: "That profile isn't available." });
   const mode = resolveMode(req.user, req.body.mode || req.body.meetMode);
   const already = await db.prepare(`SELECT id FROM likes WHERE from_id=? AND to_id=?`).get(req.user.id, toId);
   if (already) {
@@ -1786,7 +1791,8 @@ app.get("/api/likes-received", auth, async (req, res) => {
     AND NOT EXISTS (SELECT 1 FROM passes ps WHERE ps.from_id=l.to_id AND ps.to_id=l.from_id AND ps.created_at >= l.created_at)
     ORDER BY l.created_at DESC
   `).all(req.user.id, req.user.id, req.user.id);
-  const visible = rows.filter((r) => !demoHide.demoHiddenFrom(req.user, r) && !accessHide.accessHiddenFrom(req.user, r) && canConnect(req.user, r));
+  const likesContactHidden = await blockedContactsLib.contactHiddenIds(db, req.user);
+  const visible = rows.filter((r) => !demoHide.demoHiddenFrom(req.user, r) && !accessHide.accessHiddenFrom(req.user, r) && canConnect(req.user, r) && !likesContactHidden.has(Number(r.id)));
   const count = visible.length;
   if (!isPlus(req.user)) {
     return res.json({ locked: true, count, people: visible.slice(0, 4).map((r) => ({ blurred: true, photos: publicUser(r).photos })) });
@@ -2743,6 +2749,8 @@ installGroups({
   broadcastToUser: (userId, payload) => broadcastToUser(userId, payload),
 });
 
+require("./blocked-contacts").installBlockedContacts({ app, getDb: () => db, auth });
+
 installSafety({
   app,
   getDb: () => db,
@@ -2860,6 +2868,23 @@ app.use((err, req, res, _next) => {
 process.on("unhandledRejection", (err) => console.error("unhandledRejection", err));
 
 const server = http.createServer(app);
+// Typing indicator: only between two people who are matched right now and not blocked.
+const typingLastSent = new Map();
+async function relayTyping(user, m, stop) {
+  const toId = Number(m.toUserId != null ? m.toUserId : m.to);
+  if (!Number.isInteger(toId) || toId < 1 || toId === Number(user.id)) return;
+  const key = user.id + ":" + toId + (stop ? ":stop" : "");
+  const now = Date.now();
+  if (!stop && now - (typingLastSent.get(key) || 0) < 800) return;
+  typingLastSent.set(key, now);
+  if (typingLastSent.size > 5000) typingLastSent.clear();
+  const [a, b] = pairIds(user.id, toId);
+  const match = await db.prepare(`SELECT id FROM matches WHERE a_id=? AND b_id=?`).get(a, b);
+  if (!match) return;
+  if ((await blockedSet(user.id)).has(toId)) return;
+  broadcastToUser(toId, { type: stop ? "typing-stop" : "typing", userId: Number(user.id), matchId: Number(match.id) });
+}
+
 const wss = new WebSocketServer({ server, path: "/ws" });
 
 wss.on("connection", (ws, req) => {
@@ -2884,6 +2909,9 @@ wss.on("connection", (ws, req) => {
       try {
         const m = JSON.parse(String(data).slice(0, 200));
         if (m && m.type === "visibility") ws.appVisible = m.visible === true;
+        // Priority 2: typing indicator, relayed only to a current 1:1 match.
+        if (m && m.type === "typing") relayTyping(user, m).catch(() => {});
+        if (m && m.type === "typing-stop") relayTyping(user, m, true).catch(() => {});
       } catch (_) { /* ignore */ }
     });
     const ping = setInterval(() => {
