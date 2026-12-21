@@ -142,7 +142,7 @@ describe("/delete-account page", () => {
       "If an account is banned, we keep a one-way coded copy of its email and username so it can't rejoin.",
     ]) assert.ok(plain.includes(t), "missing: " + t);
     assert.match(sec, /<a href="\/delete-account">raveheart\.app\/delete-account<\/a>/);
-    assert.match(h, /Last updated December 14, 2026\./);
+    assert.match(h, /Last updated December 20, 2026\./);
   });
 
   test("store apps get the same privacy deletion text, with the website-subscription sentence and no Stripe (Dec 14 2026)", () => {

@@ -46,8 +46,8 @@ describe("Privacy 'Age data' (Option A)", () => {
     assert.ok(section.includes("Other members see the age you show on your profile, never your date of birth.</li>"));
   });
 
-  test("Privacy 'Last updated' is December 14, 2026; the Terms version is 2026-12-10 (legal re-check bump)", () => {
-    assert.match(html, /<p>Last updated December 14, 2026\. Raveheart is an 18\+ app/);
+  test("Privacy 'Last updated' is December 20, 2026; the Terms version is 2026-12-10 (legal re-check bump)", () => {
+    assert.match(html, /<p>Last updated December 20, 2026\. Raveheart is an 18\+ app/);
     assert.equal(require("../src/terms").TERMS_VERSION, "2026-12-10");
   });
 });
